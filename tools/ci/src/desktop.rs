@@ -2738,6 +2738,7 @@ fn macos_native_runtime_targets(electron_arch: &str) -> Vec<(String, &'static st
         "@fluxer/platform-info/platform-info",
         "@fluxer/app-store/app-store",
         "@fluxer/gateway-socket/gateway-socket",
+        "@fluxer/vst3-host/vst3-host",
     ]
     .into_iter()
     .map(|prefix| {
@@ -3376,6 +3377,7 @@ const WINDOWS_NATIVE_ADDON_STEMS: &[&str] = &[
     "win-shell",
     "windows-input-hook",
     "platform-info",
+    "vst3-host",
 ];
 
 fn expected_windows_pe_inventory(arch: &str, main_exe: &str) -> Vec<String> {

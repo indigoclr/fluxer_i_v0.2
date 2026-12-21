@@ -220,6 +220,16 @@ const DESKTOP_NATIVE_ADDONS: &[DesktopNativeAddon] = &[
         special: DesktopNativeSpecialBuild::None,
     },
     DesktopNativeAddon {
+        package_dir: "vst3-host",
+        package_name: "@fluxer/vst3-host",
+        crate_name: "fluxer_vst3_host",
+        node_file_stem: "vst3-host",
+        required_platform: None,
+        features: &[],
+        pkg_config: &[],
+        special: DesktopNativeSpecialBuild::None,
+    },
+    DesktopNativeAddon {
         package_dir: "webauthn",
         package_name: "@fluxer/webauthn",
         crate_name: "fluxer_webauthn",

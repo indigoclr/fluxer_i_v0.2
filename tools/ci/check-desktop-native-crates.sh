@@ -25,6 +25,7 @@ linux_crates=(
 	"rt-thread:fluxer_rt_thread"
 	"sample-pool:fluxer_sample_pool"
 	"system-hunspell:fluxer_system_hunspell"
+	"vst3-host:fluxer_vst3_host"
 	"webauthn:fluxer_webauthn"
 )
 
