@@ -35,6 +35,8 @@ export interface EngineTrackConfig {
 	inserts: Array<{plugin: string; bypassed: boolean; inactive?: boolean}>;
 	sendToBusDb: number;
 	sendToMasterDb: number;
+	sendBypassBus?: boolean;
+	sendBypassMaster?: boolean;
 }
 
 export const STUDIO_PROFILE_STORAGE_KEY = 'studio2-profile-v1';
@@ -314,8 +316,8 @@ export class StudioMixerGraph {
 			n.panRightNode.pan.value = Math.min(1, Math.max(-1, (dual ? (cfg.panRight ?? 50) : cfg.pan) / 50));
 			n.outPreamp.gain.value = Math.min(200, Math.max(0, cfg.outputPreampPercent)) / 100;
 			n.muteGain.gain.value = effectiveAudible(configs, cfg) ? 1 : 0;
-			n.sendBus.gain.value = dbToGain(cfg.sendToBusDb);
-			n.sendMaster.gain.value = cfg.kind === 'master' ? 1 : dbToGain(cfg.sendToMasterDb);
+			n.sendBus.gain.value = cfg.sendBypassBus ? 0 : dbToGain(cfg.sendToBusDb);
+			n.sendMaster.gain.value = cfg.kind === 'master' ? 1 : cfg.sendBypassMaster ? 0 : dbToGain(cfg.sendToMasterDb);
 		}
 	}
 

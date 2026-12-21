@@ -14,7 +14,10 @@ const read = (p) => readFileSync(join(src, p), 'utf8');
 test('main screen user area has a visible mixer entry button', () => {
 	const userArea = read('features/app/components/layout/UserArea.tsx');
 	assert.match(userArea, /ミキサー/);
-	assert.match(userArea, /openStudioSettingsModal\('audio_settings'\)/);
+	assert.match(userArea, /studio-mixer-button/);
+	assert.match(userArea, /Discordモード/);
+	assert.match(userArea, /開発用デバッグログ/);
+	assert.match(userArea, /openStudioSettingsModal\('discord_settings'\)/);
 });
 
 test('settings sidebar tab labels are plain visible strings', () => {

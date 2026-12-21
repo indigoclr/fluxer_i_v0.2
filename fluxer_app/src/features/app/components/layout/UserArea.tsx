@@ -44,6 +44,9 @@ import LocalVoiceState from '@app/features/voice/state/LocalVoiceState';
 import StageChannels from '@app/features/voice/state/StageChannels';
 import StageStartDraft from '@app/features/voice/state/StageStartDraft';
 import {STAGE_ENDED_DESCRIPTOR} from '@app/features/voice/utils/StageMessageDescriptors';
+import {DebugLogPopup} from '@app/features/voice/studio2/DebugLogSection';
+import {DiscordMode} from '@app/features/voice/studio2/DiscordMode';
+import {StudioMixerOverlay} from '@app/features/voice/studio2/StudioPanel';
 import {isStageChannelId} from '@app/features/voice/utils/StageUtils';
 import {
 	getVoiceDeafenedByModeratorsStatusLabel,
@@ -55,7 +58,7 @@ import {
 import {StatusTypes} from '@fluxer/constants/src/StatusConstants';
 import {msg} from '@lingui/core/macro';
 import {useLingui} from '@lingui/react/macro';
-import {GearIcon, MicrophoneIcon, MicrophoneSlashIcon, SpeakerHighIcon, SpeakerSlashIcon} from '@phosphor-icons/react';
+import {GearIcon, MicrophoneIcon, MicrophoneSlashIcon, SlidersHorizontalIcon, SpeakerHighIcon, SpeakerSlashIcon} from '@phosphor-icons/react';
 import {clsx} from 'clsx';
 import {observer} from 'mobx-react-lite';
 import {useEffect, useRef, useState} from 'react';
@@ -163,6 +166,9 @@ const UserAreaInner = observer(
 		const hasVoiceConnection =
 			!MobileLayout.enabled && !!storeConnectedChannelId && !StageStartDraft.hidesConnection(storeConnectedChannelId);
 		const [endedStageSlot, setEndedStageSlot] = useState(false);
+		const [mixerOpen, setMixerOpen] = useState(false);
+		const [discordModeOpen, setDiscordModeOpen] = useState(false);
+		const [debugLogOpen, setDebugLogOpen] = useState(false);
 		if (hasVoiceConnection) {
 			lastStageRef.current =
 				storeConnectedChannelId && isStageChannelId(storeConnectedChannelId) ? storeConnectedChannelId : null;
@@ -301,42 +307,29 @@ const UserAreaInner = observer(
 				)}
 				<div
 					style={{display: 'flex', gap: 4, height: 36, minHeight: 36, alignItems: 'center', padding: '0 8px', overflow: 'hidden'}}
-					data-flx="app.user-area.studio-entry-row"
+					data-flx="app.user-area.discord-mode-row"
 				>
-					{(
-						[
-							{label: 'ミキサー', tab: 'audio_settings'},
-							{label: 'ビデオ設定', tab: 'video_settings'},
-							{label: 'Discord設定', tab: 'discord_settings'},
-							{label: '開発用デバッグログ', tab: 'audio_settings'},
-						] as const
-					).map((entry) => (
-						<button
-							key={entry.label}
-							type="button"
-							aria-label={entry.label}
-							onClick={() => (entry.tab === 'audio_settings' ? openStudioSettingsModal('audio_settings') : openStudioSettingsModal(entry.tab))}
-							style={{
-								height: 30,
-								flex: 1,
-								minWidth: 0,
-								padding: '0 2px',
-								borderRadius: 8,
-								overflow: 'hidden',
-								textOverflow: 'ellipsis',
-								border: '1px solid var(--background-modifier-accent)',
-								background: 'var(--background-secondary)',
-								color: 'var(--text-primary)',
-								fontSize: 11,
-								fontWeight: 700,
-								cursor: 'pointer',
-								whiteSpace: 'nowrap',
-							}}
-							data-flx={`app.user-area.studio-entry.${entry.tab}`}
-						>
-							{entry.label}
-						</button>
-					))}
+					<button
+						type="button"
+						aria-label="Discordモード"
+						aria-pressed={discordModeOpen}
+						title="Discordモード"
+						onClick={() => setDiscordModeOpen(true)}
+						style={{height: 30, flex: 1, minWidth: 0, padding: '0 8px', borderRadius: 8, border: '1px solid var(--background-modifier-accent)', background: 'var(--background-secondary)', color: 'var(--text-primary)', fontSize: 13, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis'}}
+						data-flx="discord.mode-button"
+					>
+						Discordモード
+					</button>
+					<button
+						type="button"
+						aria-label="開発用デバッグログ"
+						title="開発用デバッグログ"
+						onClick={() => setDebugLogOpen(true)}
+						style={{height: 30, flex: 'none', padding: '0 8px', borderRadius: 8, border: '1px solid var(--background-modifier-accent)', background: 'var(--background-secondary)', color: 'var(--text-primary)', fontSize: 11, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap'}}
+						data-flx="app.user-area.debug-log-button"
+					>
+						開発用デバッグログ
+					</button>
 				</div>
 				<div className={styles.userAreaContainer} data-flx="app.user-area.user-area-inner.user-area-container">
 					<Popout
@@ -500,6 +493,21 @@ const UserAreaInner = observer(
 								</div>
 							</FocusRing>
 						</Tooltip>
+						<Tooltip text={() => 'ミキサー'} data-flx="app.user-area.user-area-inner.tooltip.mixer">
+							<FocusRing offset={-2} data-flx="app.user-area.user-area-inner.focus-ring.mixer">
+								<button
+									type="button"
+									aria-label="ミキサー"
+									aria-pressed={mixerOpen}
+									title="ミキサー"
+									className={clsx(styles.controlButton, mixerOpen && styles.active)}
+									onClick={() => setMixerOpen(true)}
+									data-flx="app.user-area.user-area-inner.studio-mixer-button"
+								>
+									<SlidersHorizontalIcon weight="bold" className={styles.controlIcon} data-flx="app.user-area.user-area-inner.control-icon.mixer" />
+								</button>
+							</FocusRing>
+						</Tooltip>
 						<Tooltip
 							text={() => (
 								<TooltipWithKeybind
@@ -544,6 +552,15 @@ const UserAreaInner = observer(
 						</Tooltip>
 					</div>
 				</div>
+				{mixerOpen && <StudioMixerOverlay onClose={() => setMixerOpen(false)} data-flx="app.user-area.mixer-overlay" />}
+				{discordModeOpen && (
+					<DiscordMode
+						onClose={() => setDiscordModeOpen(false)}
+						onOpenSettings={() => { setDiscordModeOpen(false); openStudioSettingsModal('discord_settings'); }}
+						data-flx="app.user-area.discord-mode"
+					/>
+				)}
+				{debugLogOpen && <DebugLogPopup onClose={() => setDebugLogOpen(false)} data-flx="app.user-area.debug-log-popup" />}
 			</section>
 		);
 	},

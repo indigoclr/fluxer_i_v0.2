@@ -34,6 +34,8 @@ interface TrackState {
 	inserts: Array<InsertSlot>;
 	sendToBusDb: number;
 	sendToMasterDb: number;
+	sendBypassBus?: boolean;
+	sendBypassMaster?: boolean;
 	pan: number; // -50 (L) .. 50 (R), 0 = center
 	faderDb: number; // -60 .. +12, 0 = unity
 	inputPreampPercent: number; // 0 .. 200
@@ -286,7 +288,7 @@ const Knob: React.FC<KnobProps> = ({label, value, min, max, step, resetValue, on
 				const startY = event.clientY;
 				const startValue = value;
 				const move = (e: PointerEvent) => {
-					const delta = ((startY - e.clientY) / 120) * (max - min);
+					const delta = ((startY - e.clientY) / 120) * (max - min) * (e.shiftKey ? 0.1 : 1);
 					onChange(clamp(startValue + delta));
 				};
 				const up = () => {
@@ -350,6 +352,8 @@ const TrackStrip: React.FC<TrackStripProps> = ({track, fineStep, onChange, peakD
 	const kindColor = track.color ?? KIND_COLOR[track.kind];
 	const [renaming, setRenaming] = useState(false);
 	const [colorOpen, setColorOpen] = useState(false);
+	const [insertMenu, setInsertMenu] = useState<number | null>(null);
+	const [sendMenu, setSendMenu] = useState<string | null>(null);
 	const stateButton = (active: boolean, activeBg: string, activeColor: string): React.CSSProperties => ({
 		width: 26,
 		height: 22,
@@ -439,38 +443,76 @@ const TrackStrip: React.FC<TrackStripProps> = ({track, fineStep, onChange, peakD
 				data-flx={`voice.studio2.strip.${track.id}.inserts`}
 			>
 				{track.inserts.map((slot, index) => (
-					<div key={index} style={{display: 'flex', gap: 2, marginTop: 1, alignItems: 'center'}}>
+					<div
+						key={index}
+						draggable
+						onDragStart={(event) => {
+							// Alt-drag copies the slot, plain drag reorders (PT grammar)
+							event.dataTransfer.setData('text/plain', JSON.stringify({from: index, copy: event.altKey}));
+							event.dataTransfer.effectAllowed = event.altKey ? 'copy' : 'move';
+						}}
+						onDragOver={(event) => event.preventDefault()}
+						onDrop={(event) => {
+							event.preventDefault();
+							try {
+								const data = JSON.parse(event.dataTransfer.getData('text/plain')) as {from: number; copy: boolean};
+								if (data.from === index) return;
+								const inserts = [...track.inserts];
+								if (data.copy || event.altKey) inserts[index] = {...inserts[data.from]};
+								else { const [moved] = inserts.splice(data.from, 1); inserts.splice(index, 0, moved); }
+								set({inserts});
+							} catch {}
+						}}
+						style={{display: 'flex', gap: 2, marginTop: 1, alignItems: 'center', position: 'relative'}}
+						data-flx={`voice.studio2.strip.${track.id}.insert-row-${index}`}
+					>
 						<span style={{width: 10, color: '#8f8f8f', fontSize: 10, flex: 'none'}}>
 							{String.fromCharCode(65 + index)}
 						</span>
-						<select
+						<button
+							type="button"
 							className={slot.inactive ? 'studio2-slot slotInactive' : slot.plugin === 'なし' ? 'studio2-slot studio2-slot-empty' : 'studio2-slot'}
 							aria-label={`${track.name} インサート ${index + 1}`}
+							aria-haspopup="menu"
+							aria-expanded={insertMenu === index}
+							onClick={() => setInsertMenu(insertMenu === index ? null : index)}
 							style={{
 								...selectStyle,
 								flex: 1,
 								height: 18,
 								fontSize: 10,
 								padding: '0 4px',
+								textAlign: 'left',
+								cursor: 'pointer',
 								background: slot.inactive ? '#2a2a2c' : slot.bypassed ? '#323234' : slot.plugin === 'なし' ? '#1b1b1d' : '#3a3a3d',
 								color: slot.inactive ? '#767676' : slot.bypassed ? '#8a8a8a' : slot.plugin === 'なし' ? '#6f6f6f' : '#e2e2e2',
 								fontStyle: slot.inactive ? 'italic' : 'normal',
 							}}
-							value={slot.plugin}
-							onChange={(event) => {
-								const inserts = track.inserts.map((sl, i) =>
-									i === index ? {...sl, plugin: event.target.value as InsertOption} : sl,
-								);
-								set({inserts});
-							}}
 							data-flx={`voice.studio2.strip.${track.id}.insert-${index}`}
 						>
-							{INSERT_OPTIONS.map((option) => (
-								<option key={option} value={option}>
-									{option === 'なし' ? '—' : option}
-								</option>
-							))}
-						</select>
+							{slot.plugin === 'なし' ? '—' : slot.plugin}
+						</button>
+						{insertMenu === index && (
+							<div role="menu" aria-label={`${track.name} インサート ${index + 1} メニュー`} style={{position: 'absolute', left: 12, top: 19, zIndex: 50, minWidth: 140, padding: 4, borderRadius: 4, background: '#1e1e20', border: '1px solid #141415', boxShadow: '0 8px 24px rgba(0,0,0,0.5)'}} data-flx={`voice.studio2.strip.${track.id}.insert-menu-${index}`}>
+								{INSERT_OPTIONS.map((option) => (
+									<button key={option} type="button" role="menuitem" aria-pressed={slot.plugin === option}
+										onClick={() => { set({inserts: track.inserts.map((sl, i) => i === index ? {...sl, plugin: option} : sl)}); setInsertMenu(null); }}
+										style={{display: 'block', width: '100%', textAlign: 'left', padding: '4px 8px', border: 'none', borderRadius: 2, background: slot.plugin === option ? '#3a3a3d' : 'transparent', color: '#e2e2e2', fontSize: 11, cursor: 'pointer'}}>
+										{option === 'なし' ? 'No Insert（解除）' : option}
+									</button>
+								))}
+								<button type="button" role="menuitem" aria-pressed={slot.bypassed}
+									onClick={() => { set({inserts: track.inserts.map((sl, i) => i === index ? {...sl, bypassed: !sl.bypassed} : sl)}); setInsertMenu(null); }}
+									style={{display: 'block', width: '100%', textAlign: 'left', padding: '4px 8px', border: 'none', borderTop: '1px solid #333', borderRadius: 2, background: 'transparent', color: '#e2e2e2', fontSize: 11, cursor: 'pointer'}}>
+									バイパス{slot.bypassed ? '解除' : ''}
+								</button>
+								<button type="button" role="menuitem" aria-pressed={slot.inactive === true}
+									onClick={() => { set({inserts: track.inserts.map((sl, i) => i === index ? {...sl, inactive: !sl.inactive} : sl)}); setInsertMenu(null); }}
+									style={{display: 'block', width: '100%', textAlign: 'left', padding: '4px 8px', border: 'none', borderRadius: 2, background: 'transparent', color: '#e2e2e2', fontSize: 11, cursor: 'pointer'}}>
+									無効化{slot.inactive ? '解除' : ''}
+								</button>
+							</div>
+						)}
 						<button
 							type="button"
 							aria-label={`${track.name} インサート ${index + 1} バイパス`}
@@ -519,12 +561,19 @@ const TrackStrip: React.FC<TrackStripProps> = ({track, fineStep, onChange, peakD
 				) : (
 					(
 						[
-							{letter: 'A', name: 'Bus', value: track.sendToBusDb, key: 'sendToBusDb', reset: -60},
-							{letter: 'B', name: 'Master', value: track.sendToMasterDb, key: 'sendToMasterDb', reset: 0},
+							{letter: 'A', name: 'Bus', value: track.sendToBusDb, key: 'sendToBusDb', reset: -60, bypassKey: 'sendBypassBus', bypassed: track.sendBypassBus === true},
+							{letter: 'B', name: 'Master', value: track.sendToMasterDb, key: 'sendToMasterDb', reset: 0, bypassKey: 'sendBypassMaster', bypassed: track.sendBypassMaster === true},
 						] as const
 					).map((send) => (
-						<div key={send.key} style={{marginTop: 1}}>
+						<div key={send.key} style={{marginTop: 1, position: 'relative'}}>
 							<div
+								role="button"
+								tabIndex={0}
+								aria-haspopup="menu"
+								aria-expanded={sendMenu === send.key}
+								aria-label={`${track.name} センド ${send.name} メニュー`}
+								onClick={() => setSendMenu(sendMenu === send.key ? null : send.key)}
+								data-flx={`voice.studio2.strip.${track.id}.send-menu-${send.name.toLowerCase()}`}
 								style={{
 									display: 'flex',
 									gap: 2,
@@ -532,8 +581,9 @@ const TrackStrip: React.FC<TrackStripProps> = ({track, fineStep, onChange, peakD
 									height: 18,
 									padding: '0 4px',
 									borderRadius: 2,
-									background: send.value <= -60 ? '#1b1b1d' : '#3a3a3d',
-									color: send.value <= -60 ? '#6f6f6f' : '#e2e2e2',
+									background: send.value <= -60 || send.bypassed ? '#1b1b1d' : '#3a3a3d',
+									color: send.value <= -60 || send.bypassed ? '#6f6f6f' : '#e2e2e2',
+									cursor: 'pointer',
 									fontSize: 10,
 								}}
 							>
@@ -541,6 +591,13 @@ const TrackStrip: React.FC<TrackStripProps> = ({track, fineStep, onChange, peakD
 								<span style={{flex: 1, overflow: 'hidden', whiteSpace: 'nowrap'}}>{send.name}</span>
 								<span style={{fontVariantNumeric: 'tabular-nums'}}>{formatDb(send.value)}</span>
 							</div>
+							{sendMenu === send.key && (
+								<div role="menu" style={{position: 'absolute', left: 12, top: 19, zIndex: 50, minWidth: 150, padding: 4, borderRadius: 4, background: '#1e1e20', border: '1px solid #141415', boxShadow: '0 8px 24px rgba(0,0,0,0.5)'}} data-flx={`voice.studio2.strip.${track.id}.send-menu`}>
+									<button type="button" role="menuitem" aria-pressed={send.bypassed} onClick={() => { set({[send.bypassKey]: !send.bypassed} as Partial<TrackState>); setSendMenu(null); }} style={{display: 'block', width: '100%', textAlign: 'left', padding: '4px 8px', border: 'none', background: 'transparent', color: '#e2e2e2', fontSize: 11, cursor: 'pointer'}}>バイパス{send.bypassed ? '解除' : ''}</button>
+									<button type="button" role="menuitem" onClick={() => { set({[send.key]: -60} as Partial<TrackState>); setSendMenu(null); }} style={{display: 'block', width: '100%', textAlign: 'left', padding: '4px 8px', border: 'none', background: 'transparent', color: '#e2e2e2', fontSize: 11, cursor: 'pointer'}}>割り当て解除（-∞）</button>
+									<button type="button" role="menuitem" onClick={() => { set({[send.key]: send.reset, [send.bypassKey]: false} as Partial<TrackState>); setSendMenu(null); }} style={{display: 'block', width: '100%', textAlign: 'left', padding: '4px 8px', border: 'none', background: 'transparent', color: '#e2e2e2', fontSize: 11, cursor: 'pointer'}}>割り当て（初期値）</button>
+								</div>
+							)}
 							<input
 								type="range"
 								aria-label={`${track.name} センド ${send.name}`}
@@ -1009,6 +1066,8 @@ const PluginEditor: React.FC<{tracks: Array<TrackState>}> = ({tracks}) => {
 										step={param.max - param.min > 100 ? 1 : 0.01}
 										value={value}
 										onChange={(event) => setValue(key, Number(event.target.value))}
+										onClick={(event) => { if (event.altKey) setValue(key, param.def); }}
+										title="Alt+クリックで初期値"
 										style={{flex: 1}}
 										aria-label={`${slot.plugin} ${param.label}`}
 									/>
@@ -1197,3 +1256,27 @@ export const StudioPanel: React.FC = () => {
 };
 
 export default StudioPanel;
+
+
+// Mixer overlay (CHECKLIST: ミキサーが同じ入口から開き、閉じて戻れる).
+// Same StudioPanel / same single profile as settings; Esc or ✕ returns.
+export const StudioMixerOverlay: React.FC<{onClose: () => void}> = ({onClose}) => {
+	useEffect(() => {
+		const key = (e: KeyboardEvent) => {
+			if (e.key === 'Escape') onClose();
+		};
+		window.addEventListener('keydown', key);
+		return () => window.removeEventListener('keydown', key);
+	}, [onClose]);
+	return (
+		<div role="dialog" aria-label="ミキサー" style={{position: 'fixed', inset: 0, zIndex: 900, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'flex-end', justifyContent: 'center'}} onClick={onClose} data-flx="voice.studio2.mixer-overlay">
+			<div style={{width: 'min(96vw, 760px)', maxHeight: '92vh', overflowY: 'auto', background: '#262628', color: '#d9d9d9', borderRadius: '8px 8px 0 0', padding: 12, boxSizing: 'border-box'}} onClick={(e) => e.stopPropagation()}>
+				<div style={{display: 'flex', alignItems: 'center', height: 32}}>
+					<strong style={{flex: 1}}>ミキサー</strong>
+					<button type="button" aria-label="ミキサーを閉じる" title="閉じる (Esc)" onClick={onClose} style={{border: 'none', background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: 16}} data-flx="voice.studio2.mixer-overlay.close">✕</button>
+				</div>
+				<StudioPanel data-flx="voice.studio2.mixer-overlay.panel" />
+			</div>
+		</div>
+	);
+};

@@ -91,10 +91,20 @@ function buildReport(): string {
 export const DebugLogSection: React.FC = () => {
 	const [report, setReport] = useState<string>('');
 	const [copyStatus, setCopyStatus] = useState<string>('');
+	const [paused, setPaused] = useState(false);
 	const refresh = useCallback(() => {
 		setReport(buildReport());
 	}, []);
 	useEffect(() => {
+		refresh();
+		if (paused) return;
+		const timer = window.setInterval(refresh, 1000);
+		return () => window.clearInterval(timer);
+	}, [refresh, paused]);
+	const clearSavedLog = useCallback(() => {
+		try {
+			window.localStorage.removeItem(DEBUG_LOG_STORAGE_KEY);
+		} catch {}
 		refresh();
 	}, [refresh]);
 	const copyAll = useCallback(async () => {
@@ -118,7 +128,13 @@ export const DebugLogSection: React.FC = () => {
 				<button type="button" style={{minHeight: 36, padding: '7px 12px', borderRadius: 8, border: '1px solid var(--background-modifier-accent)', background: 'var(--background-secondary)', color: 'var(--text-primary)', fontSize: 13, fontWeight: 600, cursor: 'pointer'}} onClick={() => void copyAll()} data-flx="voice.studio2.debug-log.copy-all">
 					全てコピー
 				</button>
-				<span style={{color: '#9c9c9c', fontSize: 12}}>トークン等の秘密情報は表示・コピーとも遮断します</span>
+				<button type="button" style={{minHeight: 36, padding: '7px 12px', borderRadius: 8, border: '1px solid var(--background-modifier-accent)', background: 'var(--background-secondary)', color: 'var(--text-primary)', fontSize: 13, fontWeight: 600, cursor: 'pointer'}} onClick={() => setPaused((v) => !v)} data-flx="voice.studio2.debug-log.freeze">
+					{paused ? '更新を再開' : '更新を一時停止'}
+				</button>
+				<button type="button" style={{minHeight: 36, padding: '7px 12px', borderRadius: 8, border: '1px solid var(--background-modifier-accent)', background: 'var(--background-secondary)', color: 'var(--text-primary)', fontSize: 13, fontWeight: 600, cursor: 'pointer'}} onClick={clearSavedLog} data-flx="voice.studio2.debug-log.clear-log">
+					保存ログ削除
+				</button>
+				<span role="status" style={{color: '#9c9c9c', fontSize: 12}}>{paused ? '一時停止中（表示時刻の値）' : '1秒更新中'} / トークン等の秘密情報は表示・コピーとも遮断します</span>
 			</div>
 			<div
 				style={{height: 20, minHeight: 20, overflow: 'hidden', color: '#9c9c9c', fontSize: 12}}
@@ -153,3 +169,26 @@ export const DebugLogSection: React.FC = () => {
 };
 
 export default DebugLogSection;
+
+
+// Popup form (CHECKLIST/reference: 音声デバッグ popup, same single entry).
+export const DebugLogPopup: React.FC<{onClose: () => void}> = ({onClose}) => {
+	useEffect(() => {
+		const key = (e: KeyboardEvent) => {
+			if (e.key === 'Escape') onClose();
+		};
+		window.addEventListener('keydown', key);
+		return () => window.removeEventListener('keydown', key);
+	}, [onClose]);
+	return (
+		<div role="dialog" aria-label="開発用デバッグログ" style={{position: 'fixed', inset: 0, zIndex: 900, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center'}} onClick={onClose} data-flx="voice.studio2.debug-log.popup">
+			<div style={{width: 'min(94vw, 860px)', maxHeight: '90vh', overflowY: 'auto', background: 'var(--background-primary, #121214)', color: 'var(--text-primary)', borderRadius: 8, padding: 16, boxSizing: 'border-box'}} onClick={(e) => e.stopPropagation()}>
+				<div style={{display: 'flex', alignItems: 'center', height: 32}}>
+					<strong style={{flex: 1}}>開発用デバッグログ</strong>
+					<button type="button" aria-label="開発用デバッグログを閉じる" title="閉じる (Esc)" onClick={onClose} style={{border: 'none', background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: 16}}>✕</button>
+				</div>
+				<DebugLogSection data-flx="voice.studio2.debug-log.popup.section" />
+			</div>
+		</div>
+	);
+};
