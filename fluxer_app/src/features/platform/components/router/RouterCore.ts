@@ -245,12 +245,28 @@ class RouterImpl implements Router {
 			const exec = route.pattern.exec(url);
 			if (!exec) continue;
 			const search = url.searchParams;
+			const leafGroups = (exec.pathname.groups ?? {}) as Record<string, string | undefined>;
 			const chain: Array<Match> = [];
 			let current: Route | undefined = route;
 			while (current) {
-				const currentExec =
-					current === route ? exec : (current.pattern.exec(url) ?? ({pathname: {groups: {}}} as URLPatternResult));
-				const params = (currentExec.pathname.groups ?? {}) as Record<string, string>;
+				// An ancestor path is a prefix of the leaf path
+				// (/channels/:guildId under /channels/:guildId/:channelId),
+				// so re-exec'ing its pattern against the full leaf URL
+				// fails and must not yield params={}: ancestor guards
+				// would read their declared params as undefined. Take
+				// the ancestor's declared param names from leafGroups.
+				const ownExec = current === route ? exec : current.pattern.exec(url);
+				let params: Record<string, string>;
+				if (ownExec) {
+					params = {...((ownExec.pathname.groups ?? {}) as Record<string, string>)};
+				} else {
+					const paramNames = [...(current.path ?? '').matchAll(/:([A-Za-z0-9_]+)/g)].map((m) => m[1]);
+					params = {};
+					for (const name of paramNames) {
+						const value = leafGroups[name];
+						if (value !== undefined) params[name] = value;
+					}
+				}
 				chain.push({
 					route: current,
 					params,

@@ -239,7 +239,7 @@ const DEBUG_LOG_DESCRIPTOR = msg({
 export const voiceVideoSections = [
 	{
 		id: 'audio',
-		tabType: 'voice_video',
+		tabType: 'audio_settings',
 		label: AUDIO_DESCRIPTOR,
 		description: CONFIGURE_YOUR_MICROPHONE_SPEAKERS_INPUT_MODE_PROCESSING_AND_DESCRIPTOR,
 		keywords: [
@@ -281,9 +281,9 @@ export const voiceVideoSections = [
 		isAdvanced: false,
 	},
 	{
-		id: 'video',
-		tabType: 'voice_video',
-		label: VIDEO_DESCRIPTOR,
+		id: 'studio-camera',
+		tabType: 'video_settings',
+		label: STUDIO_CAMERA_DESCRIPTOR,
 		description: CONFIGURE_YOUR_CAMERA_SCREEN_SHARING_QUALITY_PREVIEWS_AND_DESCRIPTOR,
 		keywords: [
 			CAMERA_DESCRIPTOR,
@@ -315,7 +315,7 @@ export const voiceVideoSections = [
 	},
 	{
 		id: 'in-call-behavior',
-		tabType: 'voice_video',
+		tabType: 'audio_settings',
 		label: IN_CALL_BEHAVIOR_DESCRIPTOR,
 		description: CHOOSE_WHETHER_JOINING_A_PEER_TO_PEER_CALL_DESCRIPTOR,
 		keywords: [],
@@ -340,13 +340,6 @@ export const voiceVideoSections = [
 		tabType: 'video_settings',
 		label: STUDIO_VIDEO_DESCRIPTOR,
 		keywords: ['ビデオ設定', '画面共有', '音声共有', VIDEO_2_DESCRIPTOR, CAMERA_DESCRIPTOR],
-		isAdvanced: false,
-	},
-	{
-		id: 'studio-camera',
-		tabType: 'video_settings',
-		label: STUDIO_CAMERA_DESCRIPTOR,
-		keywords: ['ビデオ設定', 'カメラ', VIDEO_2_DESCRIPTOR, CAMERA_DESCRIPTOR],
 		isAdvanced: false,
 	},
 	{

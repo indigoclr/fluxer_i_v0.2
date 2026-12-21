@@ -363,6 +363,9 @@ export const GuildChannelView = observer(({channelId, guildId}: GuildChannelView
 	}, [handleOpenVoiceTextChat, showVoiceCallFullscreenView]);
 	useEffect(() => {
 		if (!chatRevealRequested) return;
+		// 参加展開effectが先に消費していたら何もしない（effect順序に
+		// 依らない単一遷移: 参加時は展開が勝ち、参加後のrevealだけ畳む）。
+		if (!ChannelChatReveal.isRequested(channelId)) return;
 		ChannelChatReveal.consume(channelId);
 		if (!isVoiceChannel) return;
 		if (showVoiceCallFullscreenView) {

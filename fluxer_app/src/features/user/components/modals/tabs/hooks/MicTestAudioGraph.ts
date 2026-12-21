@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import {createVoiceSoftClipNode} from '@app/features/voice/engine/VoiceSharedAudioContext';
 import {
 	type VoiceInputChannelCount,
 	type VoiceInputConfig,
@@ -10,7 +9,7 @@ import {
 export interface MicTestAudioGraph {
 	analyser: AnalyserNode;
 	outputGain: GainNode;
-	softClipOutput: AudioNode;
+	outputNode: AudioNode;
 	playbackTarget: AudioNode;
 	configure: () => Promise<void>;
 	dispose: () => void;
@@ -48,14 +47,13 @@ export function createMicTestAudioGraph({
 	analyser.smoothingTimeConstant = 0.2;
 	delay.delayTime.value = playbackDelaySeconds;
 	outputGainNode.gain.value = outputGain;
-	const softClip = createVoiceSoftClipNode(audioContext);
-	const softClipInput = softClip?.input ?? outputGainNode;
-	const softClipOutput: AudioNode = softClip?.output ?? outputGainNode;
+	// No soft clip in the mic-test graph: the playback target is the
+	// shared voice context destination (already master-soft-clipped),
+	// so a second waveshaper here would double-process the test signal.
 	inputGraph.output.connect(analyser);
 	analyser.connect(delay);
 	delay.connect(outputGainNode);
-	if (softClip) outputGainNode.connect(softClip.input);
-	softClipOutput.connect(playbackTarget);
+	outputGainNode.connect(playbackTarget);
 	void inputGraph.configure();
 
 	let disposed = false;
@@ -67,15 +65,13 @@ export function createMicTestAudioGraph({
 		analyser.disconnect();
 		delay.disconnect();
 		outputGainNode.disconnect();
-		softClipInput.disconnect();
-		softClipOutput.disconnect();
 	};
 	signal.addEventListener('abort', dispose, {once: true});
 
 	return {
 		analyser,
 		outputGain: outputGainNode,
-		softClipOutput,
+		outputNode: outputGainNode,
 		playbackTarget,
 		configure: () => inputGraph.configure(),
 		dispose,

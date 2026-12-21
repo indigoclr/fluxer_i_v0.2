@@ -58,14 +58,27 @@ export function dynTransferDb(params, inputDb) {
 	const threshold = params.threshold;
 	const knee = Math.min(40, Math.max(0, params.knee ?? 0));
 	if (params.kind === 'iGATE') {
-		const range = Math.max(-100, Math.min(0, params.range ?? -100));
-		const below = Math.max(-100, inputDb + range);
+		// Range -100 is the UI -∞ sentinel: closed gain is exactly 0 and
+		// the curve (and GR) go to -∞, matching the worklet gate DSP.
+		const range = Math.min(0, params.range ?? -100);
+		const closedGain = range <= -100 ? 0 : 10 ** (range / 20);
+		const below = closedGain === 0 ? -Infinity : inputDb + range;
 		if (knee <= 0) return inputDb >= threshold ? inputDb : below;
 		if (inputDb >= threshold + knee / 2) return inputDb;
 		if (inputDb <= threshold - knee / 2) return below;
 		const t = (inputDb - (threshold - knee / 2)) / knee; // 0..1 across knee
 		const blend = t * t * (3 - 2 * t);
-		return below + (inputDb - below) * blend;
+		const gain = closedGain + (1 - closedGain) * blend;
+		return gain <= 0 ? -Infinity : inputDb + 20 * Math.log10(gain);
+	}
+	if (params.kind === 'iLIMIT') {
+		// True limiter static curve: unity below the ceiling, flat at the
+		// ceiling above (infinite ratio), soft-knee blend between.
+		const over = inputDb - threshold;
+		if (knee <= 0) return Math.min(inputDb, threshold);
+		if (over <= -knee / 2) return inputDb;
+		if (over >= knee / 2) return threshold;
+		return inputDb - ((over + knee / 2) ** 2) / (2 * knee);
 	}
 	const ratio = Math.min(20, Math.max(1, params.ratio ?? 3));
 	const slope = 1 / ratio;

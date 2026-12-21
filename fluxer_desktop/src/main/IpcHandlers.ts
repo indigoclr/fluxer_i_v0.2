@@ -31,7 +31,6 @@ import {DesktopTabsStorageBroker} from '@electron/main/DesktopTabsStorageBroker'
 import {
 	applyDesktopWindowBehaviorSettings,
 	desktopTrayChangePendingRestart,
-	hasActiveDesktopTray,
 	setDesktopTrayUnreadBadge,
 	updateTrayRuntimeState,
 } from '@electron/main/DesktopTray';
@@ -193,12 +192,6 @@ function normalizeDesktopWindowBehaviorUpdate(value: unknown): Partial<DesktopWi
 	}
 	if (typeof value.unreadLauncherBadge === 'boolean') {
 		update.unreadLauncherBadge = value.unreadLauncherBadge;
-	}
-	if (typeof value.minimizeToTray === 'boolean') {
-		update.minimizeToTray = value.minimizeToTray;
-	}
-	if (typeof value.closeToTray === 'boolean') {
-		update.closeToTray = value.closeToTray;
 	}
 	if (typeof value.startMinimized === 'boolean') {
 		update.startMinimized = value.startMinimized;
@@ -464,11 +457,6 @@ export function registerIpcHandlers(): void {
 	ipcMain.on('window-minimize', (event) => {
 		const win = windowForAppContents(event.sender);
 		if (!win) return;
-		const settings = getDesktopWindowBehaviorSettings();
-		if (win === getMainWindow() && hasActiveDesktopTray() && settings.showTrayIcon && settings.minimizeToTray) {
-			win.hide();
-			return;
-		}
 		win.minimize();
 	});
 	ipcMain.on('window-maximize', (event) => {

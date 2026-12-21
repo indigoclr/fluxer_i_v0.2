@@ -33,3 +33,146 @@ export async function discordApi(
 	}
 	return res.status === 204 ? null : res.json();
 }
+
+// --- Discord administration REST (spec: モデレーション・チャンネル管理・
+// ボイス移動・サーバーミュート). Every helper goes through discordApi so
+// failures keep the API status/message (401 token invalid, 403 missing
+// permission) and callers surface the reason in the status line instead
+// of failing silently. IDs are used on the wire only, never shown.
+
+const jsonBody = (value: Record<string, unknown>): string => JSON.stringify(value);
+
+/** Timeout (or clear with minutes=0) via communication_disabled_until. */
+export async function timeoutMember(
+	token: string,
+	guildId: string,
+	userId: string,
+	minutes: number,
+): Promise<unknown> {
+	const until = minutes > 0 ? new Date(Date.now() + minutes * 60_000).toISOString() : null;
+	return discordApi(token, `/guilds/${guildId}/members/${userId}`, {
+		method: 'PATCH',
+		body: jsonBody({communication_disabled_until: until}),
+	});
+}
+
+export async function kickMember(token: string, guildId: string, userId: string): Promise<unknown> {
+	return discordApi(token, `/guilds/${guildId}/members/${userId}`, {method: 'DELETE'});
+}
+
+export async function banMember(
+	token: string,
+	guildId: string,
+	userId: string,
+	deleteMessageSeconds = 0,
+): Promise<unknown> {
+	return discordApi(token, `/guilds/${guildId}/bans/${userId}`, {
+		method: 'PUT',
+		body: jsonBody({delete_message_seconds: deleteMessageSeconds}),
+	});
+}
+
+/** Server mute/deafen state of a member (voice). */
+export async function setMemberServerMute(
+	token: string,
+	guildId: string,
+	userId: string,
+	mute: boolean,
+): Promise<unknown> {
+	return discordApi(token, `/guilds/${guildId}/members/${userId}`, {
+		method: 'PATCH',
+		body: jsonBody({mute}),
+	});
+}
+
+export async function setMemberServerDeafen(
+	token: string,
+	guildId: string,
+	userId: string,
+	deaf: boolean,
+): Promise<unknown> {
+	return discordApi(token, `/guilds/${guildId}/members/${userId}`, {
+		method: 'PATCH',
+		body: jsonBody({deaf}),
+	});
+}
+
+/** Move a member to a voice channel, or disconnect with channelId=null. */
+export async function moveMemberToVoiceChannel(
+	token: string,
+	guildId: string,
+	userId: string,
+	channelId: string | null,
+): Promise<unknown> {
+	return discordApi(token, `/guilds/${guildId}/members/${userId}`, {
+		method: 'PATCH',
+		body: jsonBody({channel_id: channelId}),
+	});
+}
+
+export async function createGuildChannel(
+	token: string,
+	guildId: string,
+	name: string,
+	type: number,
+	parentId?: string | null,
+): Promise<unknown> {
+	return discordApi(token, `/guilds/${guildId}/channels`, {
+		method: 'POST',
+		body: jsonBody({name, type, ...(parentId ? {parent_id: parentId} : {})}),
+	});
+}
+
+export async function deleteChannel(token: string, channelId: string): Promise<unknown> {
+	return discordApi(token, `/channels/${channelId}`, {method: 'DELETE'});
+}
+
+/** Edit channel name/topic (either may be omitted). */
+export async function editChannel(
+	token: string,
+	channelId: string,
+	patch: {name?: string; topic?: string | null},
+): Promise<unknown> {
+	return discordApi(token, `/channels/${channelId}`, {method: 'PATCH', body: jsonBody({...patch})});
+}
+
+/** Slowmode seconds (0 disables). Discord allows 0..21600. */
+export async function setChannelSlowmode(
+	token: string,
+	channelId: string,
+	seconds: number,
+): Promise<unknown> {
+	const clamped = Math.min(21600, Math.max(0, Math.round(seconds)));
+	return discordApi(token, `/channels/${channelId}`, {
+		method: 'PATCH',
+		body: jsonBody({rate_limit_per_user: clamped}),
+	});
+}
+
+export interface DiscordInvite {
+	code: string;
+}
+
+export async function createChannelInvite(
+	token: string,
+	channelId: string,
+	maxAgeSeconds = 86400,
+): Promise<DiscordInvite> {
+	return (await discordApi(token, `/channels/${channelId}/invites`, {
+		method: 'POST',
+		body: jsonBody({max_age: maxAgeSeconds, max_uses: 0, unique: true}),
+	})) as DiscordInvite;
+}
+
+/** Grant/revoke a role on a member (display names in UI, IDs on wire). */
+export async function setMemberRole(
+	token: string,
+	guildId: string,
+	userId: string,
+	roleId: string,
+	grant: boolean,
+): Promise<unknown> {
+	return discordApi(token, `/guilds/${guildId}/members/${userId}/roles/${roleId}`, {
+		method: grant ? 'PUT' : 'DELETE',
+	});
+}

@@ -40,6 +40,7 @@ import LocalVoiceState from '@app/features/voice/state/LocalVoiceState';
 import StageChannels from '@app/features/voice/state/StageChannels';
 import StageStartDraft from '@app/features/voice/state/StageStartDraft';
 import {STAGE_ENDED_DESCRIPTOR} from '@app/features/voice/utils/StageMessageDescriptors';
+import {installDebugActionRecorder, recordDebugAction} from '@app/features/voice/studio2/debugLogger';
 import {DiscordMode} from '@app/features/voice/studio2/DiscordMode';
 import {StudioMixerOverlay} from '@app/features/voice/studio2/StudioPanel';
 import {isStageChannelId} from '@app/features/voice/utils/StageUtils';
@@ -56,6 +57,7 @@ import {useLingui} from '@lingui/react/macro';
 import {GearIcon, MicrophoneIcon, SlidersHorizontalIcon, SpeakerHighIcon, SpeakerSlashIcon} from '@phosphor-icons/react';
 import {clsx} from 'clsx';
 import {observer} from 'mobx-react-lite';
+import type React from 'react';
 import {useEffect, useRef, useState} from 'react';
 
 const UserAreaPopout = createNamedLoadableComponent<Record<string, never>>({
@@ -156,7 +158,11 @@ const UserAreaInner = observer(
 		const pttEnabled = Keybind.isPushToTalkEnabled();
 		const handlePttToggle = () => {
 			Keybind.toggleTransmitMode();
+			recordDebugAction('PTT有効/無効切替');
 		};
+		useEffect(() => {
+			installDebugActionRecorder();
+		}, []);
 		if (hasVoiceConnection) {
 			lastStageRef.current =
 				storeConnectedChannelId && isStageChannelId(storeConnectedChannelId) ? storeConnectedChannelId : null;
@@ -269,7 +275,7 @@ const UserAreaInner = observer(
 						aria-label="Discordモード"
 						aria-pressed={discordModeOpen}
 						title="Discordモード"
-						onClick={() => setDiscordModeOpen(true)}
+						onClick={() => { setDiscordModeOpen((open) => !open); recordDebugAction('Discordモードボタン（トグル）'); }}
 						style={{height: 30, flex: 1, minWidth: 0, padding: '0 8px', borderRadius: 8, border: '1px solid var(--background-modifier-accent)', background: 'var(--background-secondary)', color: 'var(--text-primary)', fontSize: 13, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis'}}
 						data-flx="discord.mode-button"
 					>
@@ -415,7 +421,7 @@ const UserAreaInner = observer(
 									aria-pressed={mixerOpen}
 									title="ミキサー"
 									className={clsx(styles.controlButton, mixerOpen && styles.active)}
-									onClick={() => setMixerOpen(true)}
+									onClick={() => { setMixerOpen((open) => !open); recordDebugAction('ミキサーボタン（トグル）'); }}
 									data-flx="app.user-area.user-area-inner.studio-mixer-button"
 								>
 									<SlidersHorizontalIcon weight="bold" className={styles.controlIcon} data-flx="app.user-area.user-area-inner.control-icon.mixer" />
@@ -478,6 +484,87 @@ const UserAreaInner = observer(
 		);
 	},
 );
+
+// Mobile layout entry: the desktop user area is hidden on mobile, so
+// mixer / Discord / PTT get a fixed bottom bar instead of disappearing.
+// Buttons toggle (re-click closes), same as desktop.
+const MobileStudioEntries = observer(() => {
+	const [mixerOpen, setMixerOpen] = useState(false);
+	const [discordModeOpen, setDiscordModeOpen] = useState(false);
+	const pttEnabled = Keybind.isPushToTalkEnabled();
+	useEffect(() => {
+		installDebugActionRecorder();
+	}, []);
+	const buttonStyle = (active: boolean): React.CSSProperties => ({
+		flex: 1,
+		minHeight: 48,
+		border: 'none',
+		background: active ? 'var(--background-modifier-selected, rgba(255,255,255,0.12))' : 'transparent',
+		color: 'var(--text-primary)',
+		fontSize: 13,
+		fontWeight: 700,
+		cursor: 'pointer',
+	});
+	return (
+		<>
+			<nav
+				aria-label="スタジオ"
+				style={{
+					position: 'fixed',
+					left: 0,
+					right: 0,
+					bottom: 0,
+					zIndex: 900,
+					display: 'flex',
+					background: 'var(--background-secondary, #2b2d31)',
+					borderTop: '1px solid var(--background-modifier-accent)',
+					paddingBottom: 'env(safe-area-inset-bottom)',
+				}}
+				data-flx="app.user-area.mobile-studio-entries"
+			>
+				<button
+					type="button"
+					aria-label="ミキサー"
+					aria-pressed={mixerOpen}
+					style={buttonStyle(mixerOpen)}
+					onClick={() => { setMixerOpen((open) => !open); recordDebugAction('モバイル: ミキサーボタン（トグル）'); }}
+					data-flx="app.user-area.mobile-studio-entries.mixer"
+				>
+					ミキサー
+				</button>
+				<button
+					type="button"
+					aria-label="Discordモード"
+					aria-pressed={discordModeOpen}
+					style={buttonStyle(discordModeOpen)}
+					onClick={() => { setDiscordModeOpen((open) => !open); recordDebugAction('モバイル: Discordボタン（トグル）'); }}
+					data-flx="app.user-area.mobile-studio-entries.discord"
+				>
+					Discord
+				</button>
+				<button
+					type="button"
+					aria-label="PTT有効/無効切替"
+					aria-pressed={pttEnabled}
+					style={buttonStyle(pttEnabled)}
+					onClick={() => { Keybind.toggleTransmitMode(); recordDebugAction('モバイル: PTT有効/無効切替'); }}
+					data-flx="app.user-area.mobile-studio-entries.ptt"
+				>
+					PTT{pttEnabled ? '有効' : '無効'}
+				</button>
+			</nav>
+			{mixerOpen && <StudioMixerOverlay onClose={() => setMixerOpen(false)} data-flx="app.user-area.mobile-mixer-overlay" />}
+			{discordModeOpen && (
+				<DiscordMode
+					onClose={() => setDiscordModeOpen(false)}
+					onOpenSettings={() => openStudioSettingsModal('discord_settings')}
+					data-flx="app.user-area.mobile-discord-mode"
+				/>
+			)}
+		</>
+	);
+});
+
 export const UserArea = observer(function UserArea({user}: {user: User}) {
 	const connectedGuildId = VoiceRuntime.guildId;
 	const draftHidden = StageStartDraft.hidesConnection(VoiceRuntime.channelId);
@@ -486,7 +573,7 @@ export const UserArea = observer(function UserArea({user}: {user: User}) {
 	const localSelfDeaf = LocalVoiceState.getSelfDeaf();
 	const isMobile = MobileLayout.isMobileLayout();
 	if (isMobile) {
-		return null;
+		return <MobileStudioEntries data-flx="app.user-area.mobile-studio-entries-root" />;
 	}
 	const isGuildMuted = voiceState?.mute ?? false;
 	const isGuildDeafened = voiceState?.deaf ?? false;

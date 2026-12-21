@@ -1,23 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import Keybind from '@app/features/input/state/InputKeybind';
 import {Logger} from '@app/features/platform/utils/AppLogger';
 import {
 	acquireVoiceInputSource,
-	discardVoiceInputContext,
 	type VoiceInputContextLease,
 } from '@app/features/voice/engine/VoiceInputAudioContext';
-import {createVoiceSoftClipNode} from '@app/features/voice/engine/VoiceSharedAudioContext';
 import {loadStudioTrackConfigs, registerLiveStudioMixer, StudioMixerGraph} from '@app/features/voice/studio2/engine';
-import {getLocalSpeakingThresholdRms} from '@app/features/voice/engine/VoiceSpeakingThreshold';
 import VoiceSettings from '@app/features/voice/state/VoiceSettings';
-import {
-	createVoiceActivityGate,
-	loadVoiceActivityGate,
-	type VoiceActivityGateConfig,
-	type VoiceInputLevel,
-} from '@app/features/voice/utils/VoiceActivityGate';
-import {resolveVoiceProcessingFromState} from '@app/features/voice/utils/VoiceProcessingProfile';
 import {inputVoiceVolumePercentToGain} from '@app/features/voice/utils/VoiceVolumeUtils';
 import type {ProcessorOptions, Track, TrackProcessor} from 'livekit-client';
 
@@ -29,29 +18,12 @@ export type VoiceInputChannelCount = 1 | 2;
 
 export interface VoiceInputConfig {
 	inputVolumePercent: number;
-	gateEnabled: boolean;
-	gateAuto: boolean;
-	gateThresholdRms: number;
-}
-
-export function isVoiceActivityGateEnabled(): boolean {
-	const profile = resolveVoiceProcessingFromState(VoiceSettings);
-	return Keybind.transmitMode === 'voice_activity' && !profile.stereoCapture;
 }
 
 function resolveVoiceInputConfig(): VoiceInputConfig {
 	return {
 		inputVolumePercent: VoiceSettings.getInputVolume(),
-		gateEnabled: isVoiceActivityGateEnabled(),
-		gateAuto: VoiceSettings.getVadAutoSensitivity(),
-		gateThresholdRms: getLocalSpeakingThresholdRms(VoiceSettings.getVadThreshold()),
 	};
-}
-
-function disconnectEdge(from: AudioNode, to: AudioNode): void {
-	try {
-		from.disconnect(to);
-	} catch {}
 }
 
 
@@ -61,41 +33,28 @@ export class VoiceInputGraph {
 	private sourceTrack: MediaStreamTrack | null = null;
 	private source: MediaStreamAudioSourceNode | null = null;
 	private readonly inputMix: GainNode;
-	private readonly gate: GainNode;
 	private readonly volume: GainNode;
-	private readonly softClip: {input: GainNode; output: WaveShaperNode} | null;
-	private gateNode: AudioWorkletNode | null = null;
 	// When the mixer owns mic gain (fixed-mono preamp = inputVolume),
 	// this graph's volume stage is unity so the value applies once.
 	private mixerOwnsInputVolume = false;
-	private gateLoad: Promise<void> | null = null;
-	private gateFailed = false;
-	private level: VoiceInputLevel | null = null;
-	private readonly buildController = new AbortController();
 	private disposed = false;
 
 	constructor(
 		readonly context: AudioContext,
 		private readonly channelCount: VoiceInputChannelCount,
 		private readonly resolveConfig: () => VoiceInputConfig,
-		private readonly onLevel: (level: VoiceInputLevel) => void = () => {},
-		private readonly onGateFailure: () => void = () => {},
 	) {
 		this.inputMix = context.createGain();
 		this.inputMix.channelCount = channelCount;
 		this.inputMix.channelCountMode = 'explicit';
 		this.inputMix.channelInterpretation = 'speakers';
-		this.gate = context.createGain();
 		this.volume = context.createGain();
-		this.softClip = createVoiceSoftClipNode(context);
-		this.inputMix.connect(this.gate);
-		this.gate.connect(this.volume);
-		if (this.softClip) this.volume.connect(this.softClip.input);
-		this.output = this.softClip?.output ?? this.volume;
+		// 画面チェーン=実信号: source -> inputMix -> volume -> fixed-mono。
+		// VADゲート・ソフトクリップ等の画面に無い段は存在しない。
+		this.inputMix.connect(this.volume);
+		this.output = this.volume;
 		const config = resolveConfig();
-		this.gate.gain.value = 1;
 		this.volume.gain.value = inputVoiceVolumePercentToGain(config.inputVolumePercent);
-		this.applyParameters(config);
 	}
 
 	setSource(track: MediaStreamTrack): void {
@@ -121,42 +80,27 @@ export class VoiceInputGraph {
 		this.source?.disconnect();
 		this.source = source;
 		this.sourceTrack = track;
-		this.gateNode?.port.postMessage({type: 'reset'});
 	}
 
-
-
-
+	// VADゲート除去済み: 発話表示はレベル計測側が担う。
 	readGateOpen(): boolean | null {
-		if (!this.gateNode || !this.level?.gated) return null;
-		return this.level.open;
+		return null;
 	}
-
 
 	setMixerOwnsInputVolume(owns: boolean): void {
 		if (this.mixerOwnsInputVolume === owns) return;
 		this.mixerOwnsInputVolume = owns;
-		this.applyParameters(this.resolveConfig());
+		// 単一所有への切替は即時確定する。ランプを残すとミキサー
+		// プリアンプと過渡的に二重適用になる。
+		const target = inputVoiceVolumePercentToGain(owns ? 100 : this.resolveConfig().inputVolumePercent);
+		this.volume.gain.cancelScheduledValues(this.context.currentTime);
+		this.volume.gain.setValueAtTime(target, this.context.currentTime);
 	}
 
 	configure(): Promise<void> {
 		if (this.disposed) return Promise.resolve();
 		this.applyParameters(this.resolveConfig());
-		return this.loadGate();
-	}
-
-	loadGate(): Promise<void> {
-		this.gateLoad ??= this.installGate();
-		return this.gateLoad;
-	}
-
-
-	private gateConfig(config: VoiceInputConfig): VoiceActivityGateConfig {
-		return {
-			apply: config.gateEnabled && this.channelCount === 1,
-			auto: config.gateAuto,
-			manualThresholdRms: config.gateThresholdRms,
-		};
+		return Promise.resolve();
 	}
 
 	private applyParameters(config: VoiceInputConfig): void {
@@ -165,70 +109,14 @@ export class VoiceInputGraph {
 			this.context.currentTime,
 			VOLUME_TIME_CONSTANT,
 		);
-		if (this.gateNode) this.gateNode.port.postMessage({type: 'config', ...this.gateConfig(config)});
-	}
-
-	private async installGate(): Promise<void> {
-		try {
-			await loadVoiceActivityGate(this.context, this.buildController.signal);
-			if (this.disposed) return;
-			const node = createVoiceActivityGate(
-				this.context,
-				this.channelCount,
-				this.gateConfig(this.resolveConfig()),
-				(level) => {
-					if (this.disposed) return;
-					this.level = level;
-					this.onLevel(level);
-				},
-				() => this.failGate(),
-			);
-			this.gateNode = node;
-			disconnectEdge(this.gate, this.volume);
-			this.gate.connect(node);
-			node.connect(this.volume);
-			this.gate.gain.value = 1;
-		} catch (error) {
-			if (this.disposed || this.buildController.signal.aborted) return;
-			logger.warn('Voice activity gate could not start', {error});
-			this.failGate();
-		}
-	}
-
-	private failGate(): void {
-		if (this.disposed || this.gateFailed) return;
-		this.gateFailed = true;
-		discardVoiceInputContext(this.context);
-		this.destroyGate();
-		this.gate.disconnect();
-		this.gate.connect(this.volume);
-		this.gate.gain.value = 1;
-		this.onGateFailure();
-	}
-
-	private destroyGate(): void {
-		const node = this.gateNode;
-		if (!node) return;
-		disconnectEdge(this.gate, node);
-		node.onprocessorerror = null;
-		node.port.onmessage = null;
-		node.port.postMessage({type: 'dispose'});
-		node.port.close();
-		node.disconnect();
-		this.gateNode = null;
 	}
 
 	dispose(): void {
 		if (this.disposed) return;
 		this.disposed = true;
-		this.buildController.abort(new DOMException('Voice input graph disposed', 'AbortError'));
-		this.destroyGate();
 		this.clearSource();
 		this.inputMix.disconnect();
-		this.gate.disconnect();
 		this.volume.disconnect();
-		this.softClip?.input.disconnect();
-		this.softClip?.output.disconnect();
 	}
 }
 
@@ -242,7 +130,6 @@ export class VoiceInputTrackProcessor implements TrackProcessor<Track.Kind.Audio
 	readonly name = 'fluxer-voice-input-processor';
 	processedTrack?: MediaStreamTrack;
 	private state: 'idle' | 'live' | 'destroyed' = 'idle';
-	private hasRunningLevel = false;
 	private lease: VoiceInputContextLease | null = null;
 	private graph: VoiceInputGraph | null = null;
 	private destination: MediaStreamAudioDestinationNode | null = null;
@@ -264,25 +151,19 @@ export class VoiceInputTrackProcessor implements TrackProcessor<Track.Kind.Audio
 		if (!acquired) throw new Error('Voice input processor has no AudioContext');
 		this.lease = acquired.lease;
 		const context = acquired.lease.context;
-		this.graph = new VoiceInputGraph(
-			context,
-			this.channelCount,
-			resolveVoiceInputConfig,
-			() => this.noteLevel(),
-			() => this.events.onGraphFailed(this),
-		);
+		this.graph = new VoiceInputGraph(context, this.channelCount, resolveVoiceInputConfig);
+		// 入力音量の所有をソース接続前に固定する（過渡の二重適用防止）。
+		this.graph.setMixerOwnsInputVolume(true);
 		this.graph.setSourceNode(opts.track, acquired.source);
-		await this.graph.loadGate();
 		if (this.state !== 'idle') throw new Error(`Voice input processor cannot start while ${this.state}`);
 		this.destination = context.createMediaStreamDestination();
 		// Master OUTはステレオ(単一Master送信)。ミキサーは常に経由し、
-		// 有効/無効も迂回経路も存在しない: graph -> fixed-mono -> Master
+		// 有効/無効も別経路も存在しない: graph -> fixed-mono -> Master
 		// OUT -> destination の単一経路だけが送信される。
 		this.destination.channelCount = 2;
 		this.destination.channelCountMode = 'explicit';
 		this.destination.channelInterpretation = 'speakers';
 		this.mixer = new StudioMixerGraph(context, loadStudioTrackConfigs());
-		this.graph.setMixerOwnsInputVolume(true);
 		this.graph.output.connect(this.mixer.inputNode('fixed-mono'));
 		this.mixer.masterOut.connect(this.destination);
 		this.unregisterMixer = registerLiveStudioMixer(this.mixer, 'publish');
@@ -317,11 +198,6 @@ export class VoiceInputTrackProcessor implements TrackProcessor<Track.Kind.Audio
 	readGateOpen(): boolean | null {
 		if (this.state !== 'live') return null;
 		return this.graph?.readGateOpen() ?? null;
-	}
-
-	private noteLevel(): void {
-		if (this.state !== 'live' || this.hasRunningLevel || this.lease?.context.state !== 'running') return;
-		this.hasRunningLevel = true;
 	}
 
 	private watchContextState(): void {

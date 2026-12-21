@@ -5,7 +5,6 @@ import type {ScreenShareCaptureOptions, TrackPublishOptions} from 'livekit-clien
 
 const OPUS_MAX_AUDIO_BITRATE_BPS = 510000;
 const VOICE_CHANNEL_MIN_AUDIO_BITRATE_BPS = 8000;
-const STEREO_VOICE_MIN_AUDIO_BITRATE_BPS = 64000;
 const SCREEN_SHARE_AUDIO_BITRATE_BPS = 128000;
 
 export const SCREEN_SHARE_AUDIO_CAPTURE_CONSTRAINTS = {
@@ -23,15 +22,9 @@ function normaliseAudioBitrateBps(value: number | null | undefined): number | un
 	return Math.min(Math.max(bitsPerSecond, VOICE_CHANNEL_MIN_AUDIO_BITRATE_BPS), OPUS_MAX_AUDIO_BITRATE_BPS);
 }
 
-export function sendsStereoMicrophone(channelBitrate: number | null | undefined, stereoCapture: boolean): boolean {
-	const maxBitrate = normaliseAudioBitrateBps(channelBitrate);
-	return stereoCapture && maxBitrate !== undefined && maxBitrate >= STEREO_VOICE_MIN_AUDIO_BITRATE_BPS;
-}
-
 export function buildMicrophonePublishOptions(
 	channelBitrate: number | null | undefined,
-	stereoCapture = false,
-	// AF1: studio2有効時は単一Master OUT(48kHzステレオ)をそのまま送る
+	// AF1: 単一Master OUT(48kHzステレオ)をそのまま送る
 	forceStereoMaster = false,
 ): TrackPublishOptions | undefined {
 	const maxBitrate = normaliseAudioBitrateBps(channelBitrate);
@@ -45,7 +38,7 @@ export function buildMicrophonePublishOptions(
 		},
 		dtx: false,
 		red: true,
-		forceStereo: forceStereoMaster || sendsStereoMicrophone(maxBitrate, stereoCapture),
+		forceStereo: forceStereoMaster,
 	};
 }
 

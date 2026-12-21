@@ -139,8 +139,6 @@ const NOT_MIGRATED_LEGACY_KEYS: ReadonlyArray<string> = Object.freeze([
 	'entranceSound:guilds',
 	'entranceSound:dms',
 	'enabledThemeIds',
-	'closeToTrayV2',
-	'minimizeToTrayV2',
 	'fluxer:domain-migration',
 	'fluxer:domain-migration:device',
 	'fluxer:domain-migration:notifications',

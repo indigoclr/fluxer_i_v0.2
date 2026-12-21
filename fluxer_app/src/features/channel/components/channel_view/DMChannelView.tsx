@@ -229,6 +229,9 @@ export const DMChannelView = observer(({channelId}: DMChannelViewProps) => {
 	}, [setCompactCallExpanded, showVoiceCallViewForFullscreen]);
 	useEffect(() => {
 		if (!chatRevealRequested || currentChannelId == null) return;
+		// 参加展開effectが先に消費していたら何もしない（effect順序に
+		// 依らない単一遷移: 参加時は展開が勝ち、参加後のrevealだけ畳む）。
+		if (!ChannelChatReveal.isRequested(currentChannelId)) return;
 		ChannelChatReveal.consume(currentChannelId);
 		if (showVoiceCallViewForFullscreen) {
 			handleCloseVoiceCallFullscreenView();

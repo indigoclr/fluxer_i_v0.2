@@ -24,7 +24,6 @@ export interface MicTestSettings {
 	outputDeviceId: string;
 	inputVolume: number;
 	outputVolume: number;
-	stereoMicrophone: boolean;
 }
 
 
@@ -56,13 +55,8 @@ export const useMicTest = (settings: MicTestSettings) => {
 			JSON.stringify({
 				inputDeviceId: settings.inputDeviceId,
 				outputDeviceId: settings.outputDeviceId,
-				stereoMicrophone: settings.stereoMicrophone,
 			}),
-		[
-			settings.inputDeviceId,
-			settings.outputDeviceId,
-			settings.stereoMicrophone,
-		],
+		[settings.inputDeviceId, settings.outputDeviceId],
 	);
 	const updateLevel = useCallback(() => {
 		if (!graphRef.current || !timeDomainDataRef.current) {
@@ -156,7 +150,7 @@ export const useMicTest = (settings: MicTestSettings) => {
 				noiseSuppression: false,
 				autoGainControl: false,
 				voiceIsolation: false,
-				...(settings.stereoMicrophone ? {channelCount: {ideal: 2}} : {}),
+				channelCount: {ideal: 1},
 			};
 			const useExactDeviceId = settings.inputDeviceId !== 'default';
 			const buildAudioConstraints = (exact: boolean): MediaTrackConstraints =>
@@ -200,13 +194,8 @@ export const useMicTest = (settings: MicTestSettings) => {
 				signal: controller.signal,
 				source: acquired.source,
 				sourceTrack,
-				channelCount: settings.stereoMicrophone ? 2 : 1,
-				resolveConfig: () => ({
-					inputVolumePercent: inputVolumeRef.current,
-					gateEnabled: false,
-					gateAuto: true,
-					gateThresholdRms: 0,
-				}),
+				channelCount: 1,
+				resolveConfig: () => ({inputVolumePercent: inputVolumeRef.current}),
 				outputGain: boostedVoiceVolumePercentToTrackVolume(settings.outputVolume),
 				playbackTarget,
 				playbackDelaySeconds: MIC_TEST_MONITOR_DELAY_SECONDS,
@@ -237,9 +226,9 @@ export const useMicTest = (settings: MicTestSettings) => {
 				playbackDestination.disconnect();
 				playbackDestination.stream.getTracks().forEach((track) => track.stop());
 				playbackDestinationRef.current = null;
-				graphRef.current.softClipOutput.disconnect();
+				graphRef.current.outputNode.disconnect();
 				playbackTarget = audioContext.destination;
-				graphRef.current.softClipOutput.connect(playbackTarget);
+				graphRef.current.outputNode.connect(playbackTarget);
 				graphRef.current.playbackTarget = playbackTarget;
 			}
 			if (!isCurrent()) return;

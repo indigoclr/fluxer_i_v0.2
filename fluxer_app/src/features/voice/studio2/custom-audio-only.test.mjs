@@ -86,8 +86,9 @@ test('既知信号: 画面チェーン順でピーク・波形が無変化（除
 		'pan',
 		'mute',
 	]);
-	// 入力グラフ側も抑制スロットを挟まず source→inputMix→gate→volume の順であること
+	// 入力グラフ側も抑制スロット/VADゲート/ソフトクリップを挟まず
+	// source→inputMix→volume の順であること（全部修正Dでゲート除去）
 	const processor = readFileSync(join(srcRoot, 'features/voice/utils/VoiceInputProcessor.ts'), 'utf8');
-	assert.match(processor, /this\.inputMix\.connect\(this\.gate\)/);
-	assert.match(processor, /this\.gate\.connect\(this\.volume\)/);
+	assert.match(processor, /this\.inputMix\.connect\(this\.volume\)/);
+	assert.doesNotMatch(processor, /createVoiceActivityGate|createVoiceSoftClipNode/);
 });

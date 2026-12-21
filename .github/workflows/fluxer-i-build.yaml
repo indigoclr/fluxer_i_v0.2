@@ -12,6 +12,8 @@ on:
 
 permissions:
   contents: read
+  # Delete older artifacts after upload (storage guard below).
+  actions: write
 
 concurrency:
   group: fluxer-i-build
@@ -103,4 +105,19 @@ jobs:
           # unless this is set (build #26 artifact had no .portable).
           include-hidden-files: true
           if-no-files-found: error
-          retention-days: 14
+          # 356MB/build: 14-day retention filled Actions storage to 100%
+          # (2026-12-22). Real-device checks happen same/next day.
+          retention-days: 3
+
+      # Storage guard: keep only this run's artifact. Older builds are
+      # superseded and must not accumulate (build-count/storage最小化).
+      - name: Delete older artifacts
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/${{ github.repository }}/actions/artifacts?per_page=100" \
+            --jq ".artifacts[] | select(.workflow_run.id != ${{ github.run_id }}) | .id" \
+          | while read -r id; do
+              gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$id"
+            done

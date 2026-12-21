@@ -25,6 +25,32 @@ export function createIGate(opts?: { rangeDb?: number; thresholdDb?: number }): 
 export function createIComp(opts?: Record<string, unknown>): Readonly<{ kind: string; knee: 'soft'; attackMs: number; releaseMs: number }>;
 export function createILimit(opts?: { gainDb?: number; attackMs?: number; releaseMs?: number }):
   Readonly<{ kind: string; gainDb: number; attackMs: number; releaseMs: number; attackLabel: string; releaseLabel: string }>;
+export function linearPanGains(pan: number): { left: number; right: number };
+export function sampleRateGuard(sampleRate: number):
+  { ok: boolean; sampleRate: number; expected: number; warning: string | null };
+export function gateStaticGainDb(opts: {
+  levelDb: number; thresholdDb?: number; rangeDb?: number; kneeDb?: number;
+}): number;
+export interface GateProcessor {
+  params: Readonly<{ thresholdDb: number; rangeDb: number; kneeDb: number; attackMs: number; releaseMs: number; sampleRate: number }>;
+  readonly grDb: number;
+  process(channels: number[][]): { channels: number[][]; grDb: number };
+}
+export function createGateProcessor(opts?: {
+  thresholdDb?: number; rangeDb?: number; kneeDb?: number;
+  attackMs?: number; releaseMs?: number; sampleRate?: number;
+}): GateProcessor;
+export function clampCompAttackRelease(attackMs?: number, releaseMs?: number):
+  { attackMs: number; releaseMs: number };
+export interface LimiterProcessor {
+  params: Readonly<{ gainDb: number; ceilingDb: number; kneeDb: number; attackMs: number; releaseMs: number; sampleRate: number }>;
+  readonly grDb: number;
+  process(channels: number[][]): { channels: number[][]; grDb: number };
+}
+export function createLimiterProcessor(opts?: {
+  gainDb?: number; ceilingDb?: number; kneeDb?: number;
+  attackMs?: number; releaseMs?: number; sampleRate?: number;
+}): LimiterProcessor;
 export function formatNumber5(value: number): string;
 export function formatDb(db: number): string;
 export interface Vst3Plugin { name: string; classId: string; latencySamples: number; shellName: string | null }

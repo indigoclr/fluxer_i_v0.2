@@ -2,48 +2,19 @@
 
 import type React from 'react';
 import {useEffect, useState} from 'react';
+import {recordDebugAction, recordDebugError} from './debugLogger';
 import {discordApi} from './discordApi';
-import {loadStudioProfile, updateStudioProfile} from './engine';
+import {deleteDiscordToken, loadDiscordSettings, saveDiscordToken, subscribeStudioSettings} from './studioSettings';
 
-// Discord mode settings. Self-contained UI sharing the single studio profile
-// in localStorage with StudioPanel. Users and channels are shown by display
-// name, never by ID. The bot token is persisted in the single studio profile (which lives
-// in the portable data folder) so settings and mode share it; it is
-// never echoed into the debug log.
-
-interface DiscordSettings {
-	botToken: string;
-	botDisplayName: string;
-	serverDisplayName: string;
-	dmSameServerOnly: boolean;
-	receiveFollowOutputDevice: boolean;
-}
-
-const defaultSettings = (): DiscordSettings => ({
-	botToken: '',
-	botDisplayName: '',
-	serverDisplayName: '',
-	dmSameServerOnly: true,
-	receiveFollowOutputDevice: true,
-});
-
-function loadSettings(): DiscordSettings {
-	const parsed = loadStudioProfile() as {discord?: Partial<DiscordSettings>};
-	return {...defaultSettings(), ...(parsed.discord ?? {})};
-}
-
-function saveSettings(settings: DiscordSettings): void {
-	// Shared profile updater: token persists in the portable profile and
-	// is never clobbered by track/plugin writers (or vice versa). An empty
-	// initial mount must not erase a saved token.
-	updateStudioProfile((profile) => {
-		const existing = (profile.discord as Partial<DiscordSettings> | undefined) ?? {};
-		profile.discord = {
-			...settings,
-			botToken: settings.botToken || existing.botToken || '',
-		};
-	});
-}
+// Discord mode settings. Single studio profile shared with Discord mode;
+// changes reflect immediately in both surfaces via subscribeStudioSettings.
+// Users and channels are shown by display name, never by ID. The bot
+// token can be deleted explicitly; it is never echoed into the debug log.
+// Former display-only settings (bot/server display name, DM same-server
+// only, receive-follow-output) were removed: they changed nothing.
+// Discord voice send/receive is not implemented yet and is shown as
+// 未接続; the send source stays fixed to Master OUT for when it lands,
+// but nothing is being sent now.
 
 const fieldStyle: React.CSSProperties = {display: 'block', marginBottom: 14, maxWidth: 480};
 const inputStyle: React.CSSProperties = {
@@ -60,70 +31,88 @@ const inputStyle: React.CSSProperties = {
 	fontSize: 14,
 };
 const noteStyle: React.CSSProperties = {color: 'var(--text-secondary)', fontSize: 14, marginTop: 4, lineHeight: 1.5};
+const buttonStyle: React.CSSProperties = {
+	minHeight: 36,
+	padding: '7px 12px',
+	borderRadius: 8,
+	border: '1px solid var(--background-modifier-accent)',
+	background: 'var(--background-secondary)',
+	color: 'var(--text-primary)',
+	fontSize: 13,
+	fontWeight: 600,
+	cursor: 'pointer',
+};
 
 export const DiscordSettingsTab: React.FC = () => {
-	const [settings, setSettings] = useState<DiscordSettings>(loadSettings);
-	const token = settings.botToken;
-	const setToken = (v: string) => setSettings((prev) => ({...prev, botToken: v}));
+	const [token, setTokenState] = useState(() => loadDiscordSettings().botToken);
 	const [guilds, setGuilds] = useState<Array<{id: string; name: string}>>([]);
 	const [channels, setChannels] = useState<Array<{id: string; name: string; type: number}>>([]);
 	const [connStatus, setConnStatus] = useState('未接続');
-	const discordApiGet = (path: string) => discordApi(token, path);
+	useEffect(
+		() =>
+			subscribeStudioSettings(() => {
+				setTokenState(loadDiscordSettings().botToken);
+			}),
+		[],
+	);
+	const setToken = (value: string) => {
+		setTokenState(value);
+		if (value.trim() && !saveDiscordToken(value)) {
+			setConnStatus('トークンの保存に失敗しました（プロファイルへ書き込めません）');
+		}
+	};
+	const removeToken = () => {
+		if (!window.confirm('保存済みのボットトークンを削除しますか？Discordモードも未ログインに戻ります。')) return;
+		if (deleteDiscordToken()) {
+			setTokenState('');
+			setGuilds([]);
+			setChannels([]);
+			setConnStatus('未接続（トークン削除済み）');
+			recordDebugAction('Discord設定: トークンを削除');
+		} else {
+			setConnStatus('トークンの削除に失敗しました（プロファイルへ書き込めません）');
+		}
+	};
 	const connect = async () => {
 		try {
 			setConnStatus('接続中…');
-			const list = (await discordApiGet('/users/@me/guilds')) as Array<{id: string; name: string}>;
+			const list = (await discordApi(token, '/users/@me/guilds')) as Array<{id: string; name: string}>;
 			setGuilds(list);
 			setConnStatus(`接続済み: サーバー${list.length}件（表示名で一覧）`);
+			recordDebugAction(`Discord設定: 接続テスト成功 サーバー${list.length}件`);
 			if (list[0]) {
-				const ch = (await discordApiGet(`/guilds/${list[0].id}/channels`)) as Array<{id: string; name: string; type: number}>;
+				const ch = (await discordApi(token, `/guilds/${list[0].id}/channels`)) as Array<{
+					id: string;
+					name: string;
+					type: number;
+				}>;
 				setChannels(ch);
 			}
-		} catch (e) { setConnStatus(`接続失敗: ${e instanceof Error ? e.message : String(e)}`); }
+		} catch (e) {
+			setConnStatus(`接続失敗: ${e instanceof Error ? e.message : String(e)}`);
+			recordDebugError('Discord設定 接続テスト', e);
+		}
 	};
 	const sendMessage = async (channelId: string, content: string) => {
-		await discordApi(token, `/channels/${channelId}/messages`, {method: 'POST', body: JSON.stringify({content})});
+		try {
+			await discordApi(token, `/channels/${channelId}/messages`, {
+				method: 'POST',
+				body: JSON.stringify({content}),
+			});
+			setConnStatus('送信テスト成功');
+		} catch (e) {
+			setConnStatus(`送信失敗: ${e instanceof Error ? e.message : String(e)}`);
+			recordDebugError('Discord設定 送信テスト', e);
+		}
 	};
-	useEffect(() => {
-		saveSettings(settings);
-	}, [settings]);
-	const set = (patch: Partial<DiscordSettings>) => setSettings((prev) => ({...prev, ...patch}));
 	return (
 		<div data-flx="voice.studio2.discord-settings">
 			<div
-				style={{
-					height: 40,
-					minHeight: 40,
-					overflow: 'hidden',
-					display: 'flex',
-					alignItems: 'center',
-					fontWeight: 700,
-				}}
-				data-flx="voice.studio2.discord-settings.master-out"
+				style={{minHeight: 40, display: 'flex', alignItems: 'center', fontWeight: 700}}
+				data-flx="voice.studio2.discord-settings.voice-state"
 			>
-				Discord 送信は Master OUT のみ（変更不可）
+				Discordボイス: 未接続（音声送受信は未実装。送信源はMaster OUTのみに固定され、現在は何も送信されていません）
 			</div>
-			<label style={fieldStyle} data-flx="voice.studio2.discord-settings.bot-name">
-				ボット表示名
-				<input
-					type="text"
-					style={inputStyle}
-					value={settings.botDisplayName}
-					placeholder="表示名で指定（ID は使いません）"
-					onChange={(event) => set({botDisplayName: event.target.value})}
-				/>
-				<span style={noteStyle}>DM はボット名義で送られます。ユーザーとチャンネルは表示名で示します。</span>
-			</label>
-			<label style={fieldStyle} data-flx="voice.studio2.discord-settings.server-name">
-				サーバー表示名
-				<input
-					type="text"
-					style={inputStyle}
-					value={settings.serverDisplayName}
-					placeholder="ボットが参加しているサーバーの表示名"
-					onChange={(event) => set({serverDisplayName: event.target.value})}
-				/>
-			</label>
 			<label style={fieldStyle} data-flx="voice.studio2.discord-settings.token">
 				ボットトークン
 				<input
@@ -135,46 +124,40 @@ export const DiscordSettingsTab: React.FC = () => {
 					onChange={(event) => setToken(event.target.value)}
 				/>
 				<span style={noteStyle}>
-					{token ? '保存済み（Discordモードと共有・次回起動時も保持）' : '未入力。入力すると自動保存され、Discordモードでも使われます。'}
+					{token
+						? '保存済み（Discordモードと共有・変更は即時反映・次回起動時も保持）'
+						: '未入力。入力すると自動保存され、Discordモードでも使われます。'}
 				</span>
 			</label>
-			<label style={{...fieldStyle, display: 'flex', gap: 8, alignItems: 'flex-start'}}>
-				<input
-					type="checkbox"
-					checked={settings.dmSameServerOnly}
-					onChange={(event) => set({dmSameServerOnly: event.target.checked})}
-					data-flx="voice.studio2.discord-settings.dm-same-server"
-				/>
-				<span>
-					DM は同じサーバーのユーザーへ直接送る
-					<span style={{...noteStyle, display: 'block'}}>
-						同じサーバーに参加しているユーザーへ、ボット名義で DM できます。
-					</span>
-				</span>
-			</label>
-			<label style={{...fieldStyle, display: 'flex', gap: 8, alignItems: 'flex-start'}}>
-				<input
-					type="checkbox"
-					checked={settings.receiveFollowOutputDevice}
-					onChange={(event) => set({receiveFollowOutputDevice: event.target.checked})}
-					data-flx="voice.studio2.discord-settings.receive-follow-output"
-				/>
-				<span>
-					Discord 受信は標準の再生デバイスで再生し、出力切替に追随する
-					<span style={{...noteStyle, display: 'block'}}>再生中に出力を切り替えたら、再生先も切り替わります。</span>
-				</span>
-			</label>
+			{token && (
+				<div style={{marginBottom: 14}} data-flx="voice.studio2.discord-settings.token-delete">
+					<button type="button" style={buttonStyle} onClick={removeToken}>
+						トークンを削除
+					</button>
+					<span style={{...noteStyle, marginLeft: 8}}>削除するとDiscordモードも未ログインに戻ります。</span>
+				</div>
+			)}
 			<div style={{marginTop: 12}} data-flx="voice.studio2.discord-settings.connect">
-				<button type="button" disabled={!token} style={{minHeight: 36, padding: '7px 12px', borderRadius: 8, border: '1px solid var(--background-modifier-accent)', background: 'var(--background-secondary)', color: 'var(--text-primary)', fontSize: 13, fontWeight: 600, cursor: 'pointer'}} onClick={() => void connect()}>Discordへ接続（サーバー・チャンネル取得）</button>
+				{token && (
+					<button type="button" style={buttonStyle} onClick={() => void connect()}>
+						Discordへ接続（サーバー・チャンネル取得）
+					</button>
+				)}
 				<span style={{marginLeft: 8}}>{connStatus}</span>
 				{guilds.length > 0 && <div style={noteStyle}>サーバー: {guilds.map((g) => g.name).join(' / ')}</div>}
 				{channels.length > 0 && (
 					<div style={noteStyle}>
 						チャンネル: {channels.map((c) => `${c.type === 2 ? '🔊' : '#'}${c.name}`).join(' / ')}
-						<button type="button" style={{marginLeft: 8, minHeight: 36, padding: '7px 12px', borderRadius: 8, border: '1px solid var(--background-modifier-accent)', background: 'var(--background-secondary)', color: 'var(--text-primary)', fontSize: 13, fontWeight: 600, cursor: 'pointer'}} onClick={() => {
-							const text = channels.find((c) => c.type === 0);
-							if (text) void sendMessage(text.id, 'Fluxer Discordモード接続テスト');
-						}}>先頭テキストチャンネルへ送信テスト</button>
+						<button
+							type="button"
+							style={{...buttonStyle, marginLeft: 8}}
+							onClick={() => {
+								const text = channels.find((c) => c.type === 0);
+								if (text) void sendMessage(text.id, 'Fluxer Discordモード接続テスト');
+							}}
+						>
+							先頭テキストチャンネルへ送信テスト
+						</button>
 					</div>
 				)}
 			</div>
@@ -182,14 +165,21 @@ export const DiscordSettingsTab: React.FC = () => {
 				{(
 					[
 						['サーバー', 'ボットが参加しているサーバーを表示名で一覧します'],
-						['チャンネル', 'メッセージ・モデレーション・チャンネル管理を表示名で操作します'],
+						['チャンネル', 'メッセージ・モデレーション・チャンネル管理を表示名で操作します（右クリックメニュー）'],
 						['DM', '同じサーバーのユーザーへボット名義で直接送ります'],
-						['ボイス', 'ボイス参加・音声送受信は未実装（次母集団）。送信源は Master OUT のみに固定'],
+						['ボイス', '未接続（ボイス参加・音声送受信は未実装）。メンバー移動・サーバーミュートは右クリックから操作できます'],
 					] as const
 				).map(([title, body]) => (
 					<div
 						key={title}
-						style={{minHeight: 52, border: '1px solid var(--background-modifier-accent)', borderRadius: 8, background: 'var(--background-secondary)', padding: '12px 16px', marginBottom: 8}}
+						style={{
+							minHeight: 52,
+							border: '1px solid var(--background-modifier-accent)',
+							borderRadius: 8,
+							background: 'var(--background-secondary)',
+							padding: '12px 16px',
+							marginBottom: 8,
+						}}
 						data-flx={`voice.studio2.discord-settings.section.${title}`}
 					>
 						<strong>{title}</strong>

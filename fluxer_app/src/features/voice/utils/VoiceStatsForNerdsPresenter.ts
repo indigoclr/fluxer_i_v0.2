@@ -70,9 +70,6 @@ export interface StatsForNerdsData {
 		voiceServerEndpoint: string;
 		reconnectionCount: number;
 	};
-	audio: {
-		stereoMicrophone: boolean;
-	};
 	screenShareSettings: {
 		resolution: string;
 		frameRate: number;

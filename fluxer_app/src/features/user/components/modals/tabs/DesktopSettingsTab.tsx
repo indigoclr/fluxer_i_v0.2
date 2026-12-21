@@ -346,13 +346,6 @@ const DesktopSettingsTab: React.FC = observer(() => {
 								data-flx="user.desktop-settings-tab.switch.dark-taskbar-badge-change"
 							/>
 						)}
-						<Switch
-							label={isMac ? <Trans>Minimize to menu bar</Trans> : <Trans>Minimize to tray</Trans>}
-							value={desktopWindowBehavior.minimizeToTray}
-							disabled={desktopWindowBehaviorBusy || !desktopWindowBehavior.showTrayIcon}
-							onChange={(value) => handleDesktopWindowBehaviorChange({minimizeToTray: value})}
-							data-flx="user.desktop-settings-tab.switch.desktop-window-behavior-change--2"
-						/>
 					</>
 				)}
 			</SettingsSection>

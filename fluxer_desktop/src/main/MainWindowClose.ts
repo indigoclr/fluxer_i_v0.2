@@ -4,7 +4,6 @@ export interface MainWindowCloseContext {
 	platform: NodeJS.Platform;
 	isQuitting: boolean;
 	closingForUpdate: boolean;
-	keepInTray: boolean;
 	externalCloseRequest: boolean;
 }
 
@@ -17,7 +16,7 @@ export function getMainWindowCloseAction(context: MainWindowCloseContext): MainW
 	if (context.platform === 'win32' && context.externalCloseRequest) {
 		return 'quit';
 	}
-	if (context.platform === 'darwin' || context.keepInTray) {
+	if (context.platform === 'darwin') {
 		return 'hide';
 	}
 	return 'quit';

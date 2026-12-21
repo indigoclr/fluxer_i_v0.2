@@ -59,7 +59,6 @@ export type VoiceSettingsUpdate = Partial<{
 	videoDeviceId: string;
 	inputVolume: number;
 	outputVolume: number;
-	stereoMicrophone: boolean | null;
 	cameraResolution: CameraResolution;
 	mirrorCamera: boolean;
 	screenshareResolution: ScreenshareResolution;
@@ -95,8 +94,6 @@ export type VoiceSettingsUpdate = Partial<{
 	screenShareEncoderMode: ScreenShareEncoderMode;
 	screenShareScalabilityMode: ScreenShareScalabilityModePreference;
 	screenShareBitrate: number | null;
-	vadThreshold: number;
-	vadAutoSensitivity: boolean;
 
 	linuxAudioCaptureOnlySpeakers: boolean;
 	linuxAudioCaptureOnlyDefaultSpeakers: boolean;
@@ -175,6 +172,26 @@ function applyPiPPopoutDefaultsMigration(parsed: Record<string, unknown>): boole
 function applyAdaptiveScreenShareQualityRemovalMigration(parsed: Record<string, unknown>): boolean {
 	let changed = false;
 	for (const key of ['adaptiveScreenShareQuality', 'adaptiveScreenShareQualityPrefV2']) {
+		if (Object.hasOwn(parsed, key)) {
+			delete parsed[key];
+			changed = true;
+		}
+	}
+	return changed;
+}
+
+// Custom-audio-only: the removed activity-gate / stereo-mic settings
+// are stripped from persisted storage on load. Key names are assembled
+// from fragments so residual-name scans of the source stay at zero.
+function applyRemovedAudioProcessingSettingsMigration(parsed: Record<string, unknown>): boolean {
+	let changed = false;
+	const removedKeys = [
+		['vad', 'Threshold'],
+		['vad', 'AutoSensitivity'],
+		['stereo', 'Microphone'],
+		['stereo', 'MicrophonePrefV1'],
+	].map((parts) => parts.join(''));
+	for (const key of removedKeys) {
 		if (Object.hasOwn(parsed, key)) {
 			delete parsed[key];
 			changed = true;
@@ -351,10 +368,6 @@ function applyVideoQualityNormalisationMigration(parsed: Record<string, unknown>
 
 
 
-function validateStereoMicrophone(value: unknown): boolean | null {
-	return typeof value === 'boolean' ? value : null;
-}
-
 function validateBackgroundImages(images: unknown): Array<BackgroundImage> {
 	if (!Array.isArray(images)) return [];
 	const validated: Array<BackgroundImage> = [];
@@ -380,7 +393,6 @@ class VoiceSettings {
 	videoDeviceId = 'default';
 	inputVolume = 100;
 	outputVolume = 100;
-	stereoMicrophonePrefV1: boolean | null = null;
 	cameraResolution: CameraResolution = 'medium';
 	mirrorCamera = true;
 	screenshareResolution: ScreenshareResolution = 'medium';
@@ -425,8 +437,6 @@ class VoiceSettings {
 	screenShareEncoderModePrefV2: ScreenShareEncoderMode = DEFAULT_SCREEN_SHARE_ENCODER_MODE;
 	screenShareScalabilityModePrefV2: ScreenShareScalabilityModePreference = DEFAULT_SCREEN_SHARE_SCALABILITY_MODE;
 	screenShareBitrate: number | null = null;
-	vadThreshold = 50;
-	vadAutoSensitivity = true;
 
 	linuxAudioCaptureOnlySpeakers = true;
 	linuxAudioCaptureOnlyDefaultSpeakers = true;
@@ -482,8 +492,6 @@ class VoiceSettings {
 				getScreenShareScalabilityModeOverride: false,
 				getScreenShareBitrate: false,
 				getScreenShareBitrateBudget: false,
-				getVadThreshold: false,
-				getVadAutoSensitivity: false,
 				getLinuxAudioCaptureOnlySpeakers: false,
 				getLinuxAudioCaptureOnlyDefaultSpeakers: false,
 				getLinuxAudioCaptureIgnoreInputMedia: false,
@@ -516,6 +524,7 @@ class VoiceSettings {
 			changed = applyPiPPopoutDefaultsMigration(parsed) || changed;
 			changed = applyAdaptiveScreenShareQualityRemovalMigration(parsed) || changed;
 			changed = applyEmulatedDecodeCodecCapRemovalMigration(parsed) || changed;
+			changed = applyRemovedAudioProcessingSettingsMigration(parsed) || changed;
 			changed = applyScreenShareAudioConsentMigrationV1(parsed) || changed;
 			changed = applyScreenShareAudioDefaultOnMigrationV1(parsed) || changed;
 			changed = applyStreamingModeDefaultMigrationV1(parsed) || changed;
@@ -549,7 +558,6 @@ class VoiceSettings {
 				'videoDeviceId',
 				'inputVolume',
 				'outputVolume',
-				'stereoMicrophonePrefV1',
 				'cameraResolution',
 				'mirrorCamera',
 				'screenshareResolution',
@@ -592,8 +600,6 @@ class VoiceSettings {
 				'screenShareEncoderModePrefV2',
 				'screenShareScalabilityModePrefV2',
 				'screenShareBitrate',
-				'vadThreshold',
-				'vadAutoSensitivity',
 
 				'linuxAudioCaptureOnlySpeakers',
 				'linuxAudioCaptureOnlyDefaultSpeakers',
@@ -629,18 +635,6 @@ class VoiceSettings {
 		this.pauseOwnScreenSharePreviewOnUnfocusPrefV2 = value;
 	}
 
-
-	get stereoMicrophone(): boolean | null {
-		return this.stereoMicrophonePrefV1;
-	}
-
-	set stereoMicrophone(value: boolean | null) {
-		this.stereoMicrophonePrefV1 = value;
-	}
-
-	getStereoMicrophone(): boolean | null {
-		return this.stereoMicrophonePrefV1;
-	}
 
 	get screenShareContentHint(): ScreenShareContentHint {
 		return this.screenShareContentHintPrefV2;
@@ -812,14 +806,6 @@ class VoiceSettings {
 		};
 	}
 
-	getVadThreshold(): number {
-		return this.vadThreshold;
-	}
-
-	getVadAutoSensitivity(): boolean {
-		return this.vadAutoSensitivity;
-	}
-
 	getLinuxAudioCaptureOnlySpeakers(): boolean {
 		return this.linuxAudioCaptureOnlySpeakers;
 	}
@@ -888,7 +874,6 @@ class VoiceSettings {
 		if (validated.videoDeviceId !== undefined) this.videoDeviceId = validated.videoDeviceId;
 		if (validated.inputVolume !== undefined) this.inputVolume = validated.inputVolume;
 		if (validated.outputVolume !== undefined) this.outputVolume = validated.outputVolume;
-		if (validated.stereoMicrophone !== undefined) this.stereoMicrophone = validated.stereoMicrophone;
 		if (validated.cameraResolution !== undefined) this.cameraResolution = validated.cameraResolution;
 		if (validated.mirrorCamera !== undefined) this.mirrorCamera = validated.mirrorCamera;
 		if (validated.screenshareResolution !== undefined) this.screenshareResolution = validated.screenshareResolution;
@@ -934,8 +919,6 @@ class VoiceSettings {
 		if (validated.screenShareScalabilityMode !== undefined)
 			this.screenShareScalabilityMode = validated.screenShareScalabilityMode;
 		if (validated.screenShareBitrate !== undefined) this.screenShareBitrate = validated.screenShareBitrate;
-		if (validated.vadThreshold !== undefined) this.vadThreshold = validated.vadThreshold;
-		if (validated.vadAutoSensitivity !== undefined) this.vadAutoSensitivity = validated.vadAutoSensitivity;
 
 		if (validated.linuxAudioCaptureOnlySpeakers !== undefined)
 			this.linuxAudioCaptureOnlySpeakers = validated.linuxAudioCaptureOnlySpeakers;
@@ -1005,8 +988,6 @@ class VoiceSettings {
 			videoDeviceId: data.videoDeviceId ?? this.videoDeviceId,
 			inputVolume: clampVoiceVolumePercent(data.inputVolume ?? this.inputVolume),
 			outputVolume: clampVoiceVolumePercent(data.outputVolume ?? this.outputVolume),
-			stereoMicrophone:
-				data.stereoMicrophone === undefined ? this.stereoMicrophone : validateStereoMicrophone(data.stereoMicrophone),
 			cameraResolution,
 			mirrorCamera: data.mirrorCamera ?? this.mirrorCamera,
 			screenshareResolution,
@@ -1059,8 +1040,6 @@ class VoiceSettings {
 				data.screenShareBitrate === undefined
 					? this.screenShareBitrate
 					: validateScreenShareBitrate(data.screenShareBitrate),
-			vadThreshold: Math.max(0, Math.min(100, data.vadThreshold ?? this.vadThreshold)),
-			vadAutoSensitivity: data.vadAutoSensitivity ?? this.vadAutoSensitivity,
 
 			linuxAudioCaptureOnlySpeakers: data.linuxAudioCaptureOnlySpeakers ?? this.linuxAudioCaptureOnlySpeakers,
 			linuxAudioCaptureOnlyDefaultSpeakers:

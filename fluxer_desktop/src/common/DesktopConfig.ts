@@ -27,8 +27,6 @@ export type {DesktopTroubleshootingSettings, DesktopWindowBehaviorSettings} from
 
 const CONFIG_FILE_NAME = 'settings.json';
 export const THEME_FOLDERS_MAX = 20;
-const MINIMIZE_TO_TRAY_STORAGE_KEY_V2 = 'minimizeToTrayV2';
-const CLOSE_TO_TRAY_STORAGE_KEY_V2 = 'closeToTrayV2';
 const UNREAD_LAUNCHER_BADGE_STORAGE_KEY_V2 = 'unreadLauncherBadgeV2';
 
 interface DesktopConfig extends Record<string, unknown> {
@@ -86,8 +84,6 @@ interface PersistedDesktopWindowBehaviorSettings {
 	darkTaskbarBadge?: boolean;
 	unreadLauncherBadgeV2?: boolean;
 	useNativeTitleBar?: boolean;
-	minimizeToTrayV2?: boolean;
-	closeToTrayV2?: boolean;
 	startMinimized?: boolean;
 	rememberWindowState?: boolean;
 	allowTransparency?: boolean;
@@ -126,9 +122,6 @@ function getDefaultDesktopWindowBehaviorSettings(): DesktopWindowBehaviorSetting
 		monochromeTrayIconTone: 'auto',
 		darkTaskbarBadge: false,
 		unreadLauncherBadge: false,
-		minimizeToTray: false,
-		// Closing the window must not store the app in the task tray (io instruction).
-		closeToTray: false,
 		startMinimized: false,
 		useNativeTitleBar: false,
 		activeUseNativeTitleBar: false,
@@ -182,14 +175,6 @@ function sanitizePersistedDesktopWindowBehaviorSettings(
 	}
 	if (typeof value.startMinimized === 'boolean') {
 		settings.startMinimized = value.startMinimized;
-	}
-	const minimizeToTrayV2 = value[MINIMIZE_TO_TRAY_STORAGE_KEY_V2];
-	if (typeof minimizeToTrayV2 === 'boolean') {
-		settings.minimizeToTrayV2 = minimizeToTrayV2;
-	}
-	const closeToTrayV2 = value[CLOSE_TO_TRAY_STORAGE_KEY_V2];
-	if (typeof closeToTrayV2 === 'boolean') {
-		settings.closeToTrayV2 = closeToTrayV2;
 	}
 	return Object.keys(settings).length > 0 ? settings : undefined;
 }
@@ -436,9 +421,6 @@ function normalizeDesktopWindowBehaviorSettings(
 			settings?.unreadLauncherBadge,
 			settings?.unreadLauncherBadgeV2,
 		),
-		minimizeToTray: firstBoolean(defaults.minimizeToTray, settings?.minimizeToTray, settings?.minimizeToTrayV2),
-		// Forced off: persisted true from an existing install must not re-enable tray storage on close.
-		closeToTray: false,
 		startMinimized: firstBoolean(defaults.startMinimized, settings?.startMinimized),
 		useNativeTitleBar: firstBoolean(defaults.useNativeTitleBar, settings?.useNativeTitleBar),
 		activeUseNativeTitleBar: firstBoolean(
@@ -466,9 +448,7 @@ function normalizeDesktopWindowBehaviorSettings(
 			settings?.middleClickAutoscroll,
 		),
 	};
-	normalized.closeToTray = false;
 	if (!normalized.showTrayIcon) {
-		normalized.minimizeToTray = false;
 		normalized.startMinimized = false;
 	}
 	return normalized;
@@ -488,8 +468,6 @@ function serializeDesktopWindowBehaviorSettings(
 		smoothScrolling: settings.smoothScrolling,
 		middleClickAutoscroll: settings.middleClickAutoscroll,
 		startMinimized: settings.startMinimized,
-		[MINIMIZE_TO_TRAY_STORAGE_KEY_V2]: settings.minimizeToTray,
-		[CLOSE_TO_TRAY_STORAGE_KEY_V2]: settings.closeToTray,
 		[UNREAD_LAUNCHER_BADGE_STORAGE_KEY_V2]: settings.unreadLauncherBadge,
 	};
 }

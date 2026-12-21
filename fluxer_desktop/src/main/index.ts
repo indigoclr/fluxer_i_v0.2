@@ -2,7 +2,6 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import {getDesktopWindowBehaviorSettings} from '@electron/common/DesktopConfig';
 import {DESKTOP_APP_NAME} from '@electron/common/DesktopIdentity';
 import {errorMessage} from '@electron/common/ErrorMessage';
 import {configureUserDataPath} from '@electron/common/UserDataPath';
@@ -68,7 +67,7 @@ import {cleanupDesktopOutboundHTTP} from '@electron/main/DesktopOutboundHTTP';
 import {registerDesktopRuntimeConfigHandlers} from '@electron/main/DesktopRuntimeConfigIpc';
 import {installDesktopCertificateVerifier} from '@electron/main/DesktopSystemTrustVerifier';
 import {registerDesktopTabsIpc} from '@electron/main/DesktopTabsIpc';
-import {destroyDesktopTray, hasActiveDesktopTray, initializeDesktopTray} from '@electron/main/DesktopTray';
+import {destroyDesktopTray, initializeDesktopTray} from '@electron/main/DesktopTray';
 import {cleanupDesktopTrustedCertificates} from '@electron/main/DesktopTrustedCertificates';
 import {registerDisplayMediaHandlers} from '@electron/main/DisplayMedia';
 import {initializeDockMenu} from '@electron/main/DockMenu';
@@ -491,11 +490,8 @@ export function initializeMainWindowStartup(): void {
 			log.info('[Shutdown] All windows closed before startup created the main window, keeping app alive');
 			return;
 		}
-		const settings = getDesktopWindowBehaviorSettings();
-		if (process.platform !== 'darwin' && !(hasActiveDesktopTray() && settings.showTrayIcon && settings.closeToTray)) {
+		if (process.platform !== 'darwin') {
 			app.quit();
-		} else if (process.platform !== 'darwin') {
-			log.info('[Shutdown] All windows closed; keeping app alive because close-to-tray is enabled');
 		}
 	});
 	autoUpdater.on('before-quit-for-update', () => {

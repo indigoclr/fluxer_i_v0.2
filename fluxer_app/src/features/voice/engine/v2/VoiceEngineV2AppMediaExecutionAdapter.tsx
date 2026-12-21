@@ -92,7 +92,7 @@ import EntranceSoundLibrary from '@app/features/voice/state/EntranceSoundLibrary
 import LocalVoiceState from '@app/features/voice/state/LocalVoiceState';
 import ParticipantVolume from '@app/features/voice/state/ParticipantVolume';
 import VoiceSettings from '@app/features/voice/state/VoiceSettings';
-import {buildMicrophonePublishOptions, sendsStereoMicrophone} from '@app/features/voice/utils/AudioPublishOptions';
+import {buildMicrophonePublishOptions} from '@app/features/voice/utils/AudioPublishOptions';
 import {
 	buildCameraPublishOptions,
 	findVideoPublishCodecPolicyViolation,
@@ -100,7 +100,6 @@ import {
 import {applyBackgroundProcessor, clearCameraVideoProcessor} from '@app/features/voice/utils/VideoBackgroundProcessor';
 import {readVoiceInputProcessor, VoiceInputTrackProcessor} from '@app/features/voice/utils/VoiceInputProcessor';
 import {isVoiceSpeakPermissionDenied} from '@app/features/voice/utils/VoicePermissionUtils';
-import {type ResolvedVoiceProcessing, resolveVoiceProcessingFromState} from '@app/features/voice/utils/VoiceProcessingProfile';
 import {NO_MICROPHONE_FOUND_DESCRIPTOR} from '@app/features/voice/utils/VoiceSharedMessageDescriptors';
 import {resolveVoiceChannelBitrate} from '@fluxer/constants/src/GuildConstants';
 import type {
@@ -563,10 +562,6 @@ class VoiceEngineV2AppMediaExecutionAdapter extends Store {
 	}
 
 
-	private resolveActiveMicrophoneProfile(): ResolvedVoiceProcessing {
-		return resolveVoiceProcessingFromState(VoiceSettings);
-	}
-
 	private resolveMicrophoneChannelBitrate(channelId: string | null): number {
 		const channel = channelId ? Channels.getChannel(channelId) : null;
 		const guild = channel?.guildId ? Guilds.getGuild(channel.guildId) : null;
@@ -577,27 +572,24 @@ class VoiceEngineV2AppMediaExecutionAdapter extends Store {
 		options: VoiceEngineV2MicrophoneOptions = {},
 		channelId: string | null = this.getActiveChannelId(),
 	): AudioCaptureOptions {
-		const profile = this.resolveActiveMicrophoneProfile();
-		const stereo = sendsStereoMicrophone(this.resolveMicrophoneChannelBitrate(channelId), profile.stereoCapture);
+		// 固定モノラル入力(spec): マイクは入口でセンターモノラル化される。
+		// ステレオマイク切替はこの畳みと矛盾するため存在しない。
+		void channelId;
 		return {
 			deviceId: options.deviceId ?? this.resolveInputDeviceId(),
 			echoCancellation: false,
 			noiseSuppression: false,
 			autoGainControl: false,
 			voiceIsolation: false,
-			...(stereo ? {channelCount: {ideal: 2}} : {}),
+			channelCount: {ideal: 1},
 		};
 	}
 
 	private getMicrophonePublishOptions(channelId: string | null): TrackPublishOptions | undefined {
-		const profile = this.resolveActiveMicrophoneProfile();
-		// Master OUT is the single send (mixer enabled or bypassed), so
-		// stereo encoding is unconditional: sampling the enabled flag at
-		// publish time would leave a mono encoder if the mixer is turned
-		// on mid-call (refresh only updates bitrate, not opus stereo).
+		// Master OUT is the single send through the always-on mixer, so
+		// stereo encoding is unconditional (Master OUT is stereo).
 		return buildMicrophonePublishOptions(
 			this.resolveMicrophoneChannelBitrate(channelId),
-			profile.stereoCapture,
 			true,
 		);
 	}
@@ -712,33 +704,41 @@ class VoiceEngineV2AppMediaExecutionAdapter extends Store {
 	}
 
 	private createMicrophoneProcessor(room: Room, channelId: string | null): VoiceInputTrackProcessor {
-		const profile = this.resolveActiveMicrophoneProfile();
-		const stereo = sendsStereoMicrophone(this.resolveMicrophoneChannelBitrate(channelId), profile.stereoCapture);
-		return new VoiceInputTrackProcessor(stereo ? 2 : 1, {
+		void channelId;
+		return new VoiceInputTrackProcessor(1, {
 			onSourceRateChanged: () => {
 				void this.requestMicrophoneRefresh(room, {republish: true});
 			},
 			onGraphFailed: (processor) => {
-				const removeProcessor = async (): Promise<void> => {
-					await this.microphoneEnablePromise?.catch(() => {});
-					const track = this.getLocalAudioTrack(room);
-					await track?.stopProcessorIfCurrent(processor);
-				};
-				void removeProcessor().catch((error) => {
-					logger.warn('Failed to remove the unavailable voice input processor', {error});
+				void this.handleVoiceInputProcessorFailure(room, processor).catch((error) => {
+					logger.warn('Failed to handle voice input processor failure', {error});
 				});
 			},
 			onGraphStalled: (processor) => {
-				logger.warn('Voice input AudioContext is not running; sending the microphone without processing');
-				void (async () => {
-					await this.microphoneEnablePromise?.catch(() => {});
-					const track = this.getLocalAudioTrack(room);
-					if (await track?.stopProcessorIfCurrent(processor)) this.beginVoiceInputRecovery(room);
-				})().catch((error) => {
-					logger.warn('Failed to remove the stalled voice input processor', {error});
+				logger.warn('Voice input AudioContext is not running; muting until the processor is rebuilt');
+				void this.handleVoiceInputProcessorFailure(room, processor).catch((error) => {
+					logger.warn('Failed to handle stalled voice input processor', {error});
 				});
 			},
 		});
+	}
+
+	// プロセッサ失敗時の単一遷移: 無音(mute) -> エラー表示 -> 再構築。
+	// 生マイクをpublishしたままにする経路は存在しない。ミキサーを
+	// 通らない音は相手へ届かない。
+	private async handleVoiceInputProcessorFailure(
+		room: Room,
+		processor: VoiceInputTrackProcessor | null,
+	): Promise<void> {
+		await this.microphoneEnablePromise?.catch(() => {});
+		const track = this.getLocalAudioTrack(room);
+		if (track) await track.mute().catch(() => {});
+		ToastCommands.createToast({
+			type: 'info',
+			children: 'マイク処理（ミキサー経路）が停止したため無音にしました。再構築しています。',
+		});
+		if (processor) await track?.stopProcessorIfCurrent(processor);
+		this.beginVoiceInputRecovery(room);
 	}
 
 	private beginVoiceInputRecovery(room: Room): void {
@@ -776,9 +776,16 @@ class VoiceEngineV2AppMediaExecutionAdapter extends Store {
 			try {
 				await audioTrack.setProcessor(this.createMicrophoneProcessor(room, this.getActiveChannelId()));
 				this.endVoiceInputRecovery();
+				if (this.shouldMuteMicrophonePublication()) await audioTrack.mute();
+				else await audioTrack.unmute();
 				logger.debug('Voice input processor reinstalled');
 			} catch (error) {
-				logger.warn('Voice input processor reinstall failed; the microphone stays unprocessed', {error});
+				logger.warn('Voice input processor reinstall failed; microphone stays muted', {error});
+				await audioTrack.mute().catch(() => {});
+				ToastCommands.createToast({
+					type: 'info',
+					children: 'マイク処理（ミキサー経路）の再構築に失敗したため無音のままです。',
+				});
 			}
 		};
 		const pending = this.microphoneRefreshQueue.then(reinstall);
@@ -927,15 +934,22 @@ class VoiceEngineV2AppMediaExecutionAdapter extends Store {
 			const audioTrack = this.getLocalAudioTrack(ctx.room);
 			state.audioTrack = audioTrack;
 			if (audioTrack) {
-				let muted: boolean;
-				do {
-					muted = this.shouldMuteMicrophonePublication();
-					if (muted) await audioTrack.mute();
-					else await audioTrack.unmute();
-				} while (muted !== this.shouldMuteMicrophonePublication());
 				if (!readVoiceInputProcessor(audioTrack)) {
-					logger.warn('Voice input processor unavailable; publishing the raw mic track');
+					// プロセッサ無しでは生マイクを送らない: 無音+エラー+再構築。
+					logger.warn('Voice input processor unavailable; microphone stays muted until rebuilt');
+					await audioTrack.mute().catch(() => {});
+					ToastCommands.createToast({
+						type: 'info',
+						children: 'マイク処理（ミキサー経路）を開始できないため無音にしました。再構築しています。',
+					});
 					this.beginVoiceInputRecovery(ctx.room);
+				} else {
+					let muted: boolean;
+					do {
+						muted = this.shouldMuteMicrophonePublication();
+						if (muted) await audioTrack.mute();
+						else await audioTrack.unmute();
+					} while (muted !== this.shouldMuteMicrophonePublication());
 				}
 			}
 			this.bindMicrophoneLifecycle(audioTrack?.mediaStream?.getAudioTracks()[0]);

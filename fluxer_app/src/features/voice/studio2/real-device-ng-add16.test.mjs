@@ -64,12 +64,14 @@ test('built-in plugins: EQ III / Dyn III dynamic UI at 30FPS, every param wired 
 test('Discord token persists via shared profile updater and auto-connects', () => {
 	for (const f of ['DiscordSettingsTab.tsx', 'DiscordMode.tsx', 'StudioPanel.tsx']) {
 		const src = hereRead(f);
-		assert.match(src, /updateStudioProfile|loadStudioProfile/, f);
+		// Token persistence goes through studioSettings (shared profile
+		// updater underneath); other surfaces use it directly.
+		assert.match(src, /updateStudioProfile|loadStudioProfile|saveDiscordToken|loadDiscordSettings/, f);
 		assert.doesNotMatch(src, /const STUDIO_PROFILE_STORAGE_KEY = 'studio2-profile-v1'/, f);
 	}
 	const mode = hereRead('DiscordMode.tsx');
-	assert.match(mode, /loadStudioProfile/);
-	assert.match(mode, /botToken/);
+	assert.match(mode, /loadDiscordSettings|loadStudioProfile/);
+	assert.match(hereRead('studioSettings.ts'), /botToken/);
 	// DM chat transition + voice display exist in Discord mode.
 	assert.match(mode, /\/users\/@me\/channels/);
 	assert.match(mode, /通話/);

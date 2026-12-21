@@ -276,8 +276,6 @@ async function collectVoiceSettingsMetadata(): Promise<Record<string, unknown>> 
 		effectiveScreenShareAudioDeviceIdHash: hashString(VoiceSettings.getEffectiveScreenShareAudioDeviceId()),
 		inputVolume: VoiceSettings.getInputVolume(),
 		outputVolume: VoiceSettings.getOutputVolume(),
-		vadThreshold: VoiceSettings.getVadThreshold(),
-		vadAutoSensitivity: VoiceSettings.getVadAutoSensitivity(),
 		cameraResolution: VoiceSettings.getCameraResolution(),
 		screenshareResolution: VoiceSettings.getScreenshareResolution(),
 		videoFrameRate: VoiceSettings.getVideoFrameRate(),
@@ -507,7 +505,6 @@ export function collectStatsForNerdsSnapshot(): StatsForNerdsData {
 			voiceServerEndpoint: MediaEngine.voiceServerEndpoint ?? 'n/a',
 			reconnectionCount: MediaEngine.reconnectionCount,
 		},
-		audio: {stereoMicrophone: VoiceSettings.getStereoMicrophone() === true},
 		screenShareSettings: {
 			resolution: effectiveScreenShareSettings.resolution,
 			frameRate: effectiveScreenShareSettings.frameRate,

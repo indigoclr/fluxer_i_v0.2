@@ -119,8 +119,6 @@ export interface DesktopWindowBehaviorSettings {
 	monochromeTrayIconTone?: MonochromeTrayIconTone;
 	darkTaskbarBadge?: boolean;
 	unreadLauncherBadge?: boolean;
-	minimizeToTray: boolean;
-	closeToTray: boolean;
 	startMinimized?: boolean;
 	useNativeTitleBar: boolean;
 	activeUseNativeTitleBar: boolean;

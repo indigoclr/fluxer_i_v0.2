@@ -52,7 +52,6 @@ import {
 	type Icon,
 	type IconWeight,
 	KeyboardIcon,
-	MicrophoneIcon,
 	PaintBrushIcon,
 	PaletteIcon,
 	PersonSimpleCircleIcon,
@@ -92,10 +91,6 @@ const CONNECTIONS_DESCRIPTOR = msg({
 	comment: 'User settings tab for linked external accounts.',
 });
 
-const AUDIO_AND_VIDEO_DESCRIPTOR = msg({
-	message: 'Voice & video',
-	comment: 'User settings tab for microphone, speaker, camera, and call stats.',
-});
 const NOTIFICATIONS_DESCRIPTOR = msg({
 	message: 'Notifications',
 	context: 'user-settings-tab',
@@ -221,14 +216,8 @@ const ALL_TABS_DESCRIPTORS: Array<SettingsTabDescriptor> = [
 		label: FAVORITES_DESCRIPTOR,
 		icon: StarIcon,
 	},
-	{
-		type: 'voice_video',
-		category: 'app_settings',
-		label: AUDIO_AND_VIDEO_DESCRIPTOR,
-		icon: MicrophoneIcon,
-	},
-	// registry are wired here; the desktop/mobile normal view resolves tab
-	// components through DesktopSettingsTabs.ts, which is outside this
+	// Single entry per area: audio / video / Discord only (no voice_video
+	// duplicate). Components resolve through DesktopSettingsTabs.ts.
 	{
 		type: 'audio_settings',
 		category: 'app_settings',

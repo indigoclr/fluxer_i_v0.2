@@ -67,3 +67,210 @@ export const STUDIO_Z = Object.freeze({
 	appPicker: 11000,
 	menu: 11500,
 });
+
+// ---- 全部修正B pure logic (reference-parity-audit-f466233) ----
+// Fader taper: reference piecewise-linear dB->fraction (0dB at 75%).
+export const FADER_TAPER = Object.freeze([
+	[-60, 0.06], [-40, 0.18], [-30, 0.28], [-20, 0.42], [-15, 0.52],
+	[-10, 0.62], [-5, 0.69], [0, 0.75], [6, 0.88], [12, 1],
+].map((point) => Object.freeze(point)));
+
+export function faderDbToFraction(db) {
+	if (!Number.isFinite(db)) return FADER_TAPER[0][1];
+	if (db <= FADER_TAPER[0][0]) return FADER_TAPER[0][1];
+	for (let i = 1; i < FADER_TAPER.length; i += 1) {
+		const [db1, f1] = FADER_TAPER[i];
+		if (db <= db1) {
+			const [db0, f0] = FADER_TAPER[i - 1];
+			return f0 + ((db - db0) / (db1 - db0)) * (f1 - f0);
+		}
+	}
+	return 1;
+}
+
+export function faderFractionToDb(fraction) {
+	if (!Number.isFinite(fraction) || fraction <= FADER_TAPER[0][1]) return -60;
+	for (let i = 1; i < FADER_TAPER.length; i += 1) {
+		const [db1, f1] = FADER_TAPER[i];
+		if (fraction <= f1) {
+			const [db0, f0] = FADER_TAPER[i - 1];
+			return db0 + ((fraction - f0) / (f1 - f0)) * (db1 - db0);
+		}
+	}
+	return 12;
+}
+
+export function snapFaderDb(db) {
+	return Math.abs(db) <= 0.25 ? 0 : db;
+}
+
+// Single 5-character fader readout formatter (tabular, sign included).
+export function formatFaderDb(db) {
+	if (!Number.isFinite(db) || db <= -60) return '  -∞ ';
+	const sign = db > 0 ? '+' : db < 0 ? '-' : ' ';
+	return sign + Math.abs(db).toFixed(1).padStart(4, ' ');
+}
+
+// Incremental drag: delta from the last pointer position, so toggling
+// Shift mid-drag changes only the rate, never the value (no jump).
+// deltaPx is signed screen movement (up = negative = louder).
+// The returned value is the raw accumulator and must NOT be snapped
+// here: snapping each increment traps fine (Shift) drags at 0 dB,
+// because every small step lands inside the +-0.25 dB snap window and
+// is reset to 0 before the next step can accumulate past it
+// (2026-12-22 CHECKLIST撮影で実測: Shift+drag 60pxで0.0dBのまま).
+// Callers snap only the emitted value via snapFaderDb.
+export function faderDragDb({startDb, deltaPx, heightPx, fine}) {
+	if (!Number.isFinite(heightPx) || heightPx <= 0) return startDb;
+	const fraction = faderDbToFraction(startDb) - (deltaPx / heightPx) * (fine ? 0.1 : 1);
+	return Math.min(12, Math.max(-60, faderFractionToDb(fraction)));
+}
+
+// Pan display L100/C/R100 for the -50..50 internal value.
+export function formatPan(pan) {
+	const scaled = Math.round(pan * 2);
+	if (scaled === 0) return 'C';
+	return scaled < 0 ? `L${-scaled}` : `R${scaled}`;
+}
+
+export function parsePanInput(text) {
+	if (typeof text !== 'string') return null;
+	const trimmed = text.trim().toUpperCase();
+	if (trimmed === 'C' || trimmed === 'CENTER') return 0;
+	const match = /^([LR])?\s*(-?\d+(?:\.\d+)?)$/.exec(trimmed);
+	if (!match) return null;
+	const magnitude = Number(match[2]);
+	if (!Number.isFinite(magnitude)) return null;
+	const scaled = match[1] === 'L' ? -Math.abs(magnitude) : match[1] === 'R' ? Math.abs(magnitude) : magnitude;
+	return Math.min(50, Math.max(-50, scaled / 2));
+}
+
+export function snapKnobValue(value, snapPoints, threshold) {
+	for (const point of snapPoints) {
+		if (Math.abs(value - point) <= threshold) return point;
+	}
+	return value;
+}
+
+// Incremental knob drag (pan 140px / preamp 200px full scale).
+export function knobDragValue({startValue, deltaPx, fullScalePx, min, max, fine}) {
+	if (!Number.isFinite(fullScalePx) || fullScalePx <= 0) return startValue;
+	const delta = (-deltaPx / fullScalePx) * (max - min) * (fine ? 0.1 : 1);
+	return Math.min(max, Math.max(min, startValue + delta));
+}
+
+// Escape layer stack: only the topmost layer consumes one Escape.
+export function createEscapeStack() {
+	const layers = [];
+	return {
+		push(id, close) {
+			const layer = {id, close};
+			layers.push(layer);
+			return () => {
+				const at = layers.indexOf(layer);
+				if (at >= 0) layers.splice(at, 1);
+			};
+		},
+		handleEscape() {
+			const top = layers[layers.length - 1];
+			if (!top) return false;
+			layers.pop();
+			top.close();
+			return true;
+		},
+		get size() {
+			return layers.length;
+		},
+	};
+}
+
+// A scroll inside the open menu must not close it; outside scroll does.
+export function menuScrollCloses(target, menuRoot) {
+	if (!target || !menuRoot || typeof menuRoot.contains !== 'function') return true;
+	return !menuRoot.contains(target);
+}
+
+// Insert drop payload validation (never trust dataTransfer JSON).
+export function parseInsertDragData(text, slotCount) {
+	if (typeof text !== 'string' || !text) return null;
+	let data;
+	try {
+		data = JSON.parse(text);
+	} catch {
+		return null;
+	}
+	if (!data || typeof data !== 'object') return null;
+	if (!Number.isInteger(data.from) || data.from < 0 || data.from >= slotCount) return null;
+	if (data.copy !== undefined && typeof data.copy !== 'boolean') return null;
+	return {from: data.from, copy: data.copy === true};
+}
+
+// Plugin params live under "<track>.<slot>.<plugin>.<param>". When slots
+// move/copy, params must follow the slot; overwritten/removed slots must
+// not leave params behind. order[newIndex] = oldIndex (repeat = copy).
+export function remapInsertParams(params, trackId, order) {
+	const prefix = `${trackId}.`;
+	const next = {};
+	for (const [key, value] of Object.entries(params ?? {})) {
+		if (!key.startsWith(prefix)) next[key] = value;
+	}
+	order.forEach((oldIndex, newIndex) => {
+		if (!Number.isInteger(oldIndex)) return;
+		const oldPrefix = `${prefix}${oldIndex}.`;
+		for (const [key, value] of Object.entries(params ?? {})) {
+			if (key.startsWith(oldPrefix)) {
+				next[`${prefix}${newIndex}.${key.slice(oldPrefix.length)}`] = value;
+			}
+		}
+	});
+	return next;
+}
+
+export function clearInsertParams(params, trackId, slotIndex) {
+	const prefix = `${trackId}.${slotIndex}.`;
+	const next = {};
+	for (const [key, value] of Object.entries(params ?? {})) {
+		if (!key.startsWith(prefix)) next[key] = value;
+	}
+	return next;
+}
+
+// Clip latch: 0dBFS lights it and it stays until manually cleared.
+export function updateClipLatch(latched, peakDb) {
+	return latched || peakDb >= 0;
+}
+
+// Meter dB scale -60..0: fraction from the bottom (-6dB = 0.9).
+export function meterDbToFraction(db) {
+	if (!Number.isFinite(db)) return 0;
+	return Math.min(1, Math.max(0, (db + 60) / 60));
+}
+
+// PTT indicator derived from the real transmit state, not the raw key.
+export function derivePttState({pttEffective, held, selfMuted, publishing}) {
+	if (!pttEffective) return 'off';
+	if (!held) return 'standby';
+	if (selfMuted) return 'held-muted';
+	return publishing ? 'transmitting' : 'held-preview';
+}
+
+// Single-owner shared store: every mounted surface reads/writes the same
+// value; onChange (save/apply) fires once per real change, so a second
+// mount can never roll the profile back with its own stale copy.
+export function createSharedStore(initial, onChange) {
+	let value = initial;
+	const listeners = new Set();
+	return {
+		get: () => value,
+		set(next) {
+			if (next === value) return;
+			value = next;
+			onChange?.(next);
+			for (const listener of [...listeners]) listener();
+		},
+		subscribe(listener) {
+			listeners.add(listener);
+			return () => listeners.delete(listener);
+		},
+	};
+}

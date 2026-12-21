@@ -47,7 +47,7 @@ test('profile button toggles PTT enable, SE only from keybind while effective', 
 	assert.doesNotMatch(panel, /tone\(880\)|tone\(660\)|new window\.AudioContext/);
 });
 
-test('tray-close stays disabled (io real-device confirmed)', () => {
+test('tray storage removed entirely (io real-device confirmed, residual 0)', () => {
 	const config = readFileSync(join(root, 'fluxer_desktop/src/common/DesktopConfig.ts'), 'utf8');
-	assert.match(config, /normalized\.closeToTray = false/);
+	assert.doesNotMatch(config, /minimizeToTray|closeToTray/);
 });

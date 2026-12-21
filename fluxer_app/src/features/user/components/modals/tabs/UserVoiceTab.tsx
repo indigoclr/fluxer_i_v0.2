@@ -84,10 +84,6 @@ const PUSH_TO_TALK_DESCRIPTOR = msg({
 	message: 'Push-to-talk',
 	comment: 'Switch label in the voice tab toggling push-to-talk mode. Keep it concise.',
 });
-const AUTO_SET_ACTIVITY_THRESHOLD_DESCRIPTOR = msg({
-	message: 'Auto-set activity threshold',
-	comment: 'Short label in the voice tab. Keep it concise.',
-});
 const ENABLE_PLATFORM_PERMISSION_DESCRIPTOR = msg({
 	message: 'Enable {permissionName} permission',
 	comment: 'Voice settings CTA label for opening a platform permission prompt.',
@@ -138,14 +134,8 @@ const INPUT_AND_OUTPUT_DESCRIPTOR = msg({
 	message: 'Input and output',
 	comment: 'Subsection title in the voice tab. Keep it concise.',
 });
-const STEREO_MICROPHONE_DESCRIPTOR = msg({
-	message: 'Stereo microphone',
-	comment: 'Switch label in the voice settings that sends both channels of a stereo microphone. Keep it concise.',
-});
-const STEREO_MICROPHONE_DESCRIPTION_DESCRIPTOR = msg({
-	message: 'Sends both channels of a stereo microphone. Needs a channel at 64 kbps or higher.',
-	comment: 'Description for the stereo microphone switch in the voice settings.',
-});
+// ステレオマイク切替は固定モノラル入力(spec: 入口でセンターモノラル化)と
+// 矛盾するため削除。VAD閾値設定もゲート除去に伴い削除（画面=実信号）。
 
 interface VoiceTabProps {
 	voiceSettings: typeof VoiceSettings;
@@ -157,14 +147,7 @@ export const VoiceTab: React.FC<VoiceTabProps> = observer(({voiceSettings}) => {
 		(value: number) => formatRoundedPercentage(getFormattingLocale(), value),
 		[i18n, i18n.locale],
 	);
-	const {
-		inputDeviceId,
-		outputDeviceId,
-		inputVolume,
-		outputVolume,
-		vadThreshold,
-		vadAutoSensitivity,
-	} = voiceSettings;
+	const {inputDeviceId, outputDeviceId, inputVolume, outputVolume} = voiceSettings;
 	const {devices, deviceState, status: permissionStatus, requestPermission} = useMediaPermission('audio');
 	const isNativeDesktop = NativePermission.isDesktop;
 	const isNativeMac = NativePermission.isMacOS;
@@ -359,58 +342,9 @@ export const VoiceTab: React.FC<VoiceTabProps> = observer(({voiceSettings}) => {
 			)}
 		</>
 	);
-	const renderStereoMicrophoneSwitch = (dataFlx: string) => (
-			<Switch
-				label={i18n._(STEREO_MICROPHONE_DESCRIPTOR)}
-				description={i18n._(STEREO_MICROPHONE_DESCRIPTION_DESCRIPTOR)}
-				value={voiceSettings.getStereoMicrophone() === true}
-				onChange={(value) => VoiceSettingsCommands.update({stereoMicrophone: value})}
-				ariaLabel={i18n._(STEREO_MICROPHONE_DESCRIPTOR)}
-				data-flx={dataFlx}
-			/>
-		);
 	const renderCustomProfile = () => (
 		<div className={styles.profileSubSection} data-flx="user.voice-tab.render-custom-profile.profile-sub-section">
 			{renderPttControls()}
-			<Switch
-				label={<Trans>Auto-set activity threshold</Trans>}
-				value={vadAutoSensitivity}
-				onChange={(value) => VoiceSettingsCommands.update({vadAutoSensitivity: value})}
-				ariaLabel={i18n._(AUTO_SET_ACTIVITY_THRESHOLD_DESCRIPTOR)}
-				data-flx="user.voice-tab.render-custom-profile.switch.update"
-			/>
-			{!vadAutoSensitivity && (
-				<div
-					className={styles.sensitivitySliderWrapper}
-					data-flx="user.voice-tab.render-custom-profile.sensitivity-slider-wrapper"
-				>
-					<div className={styles.sliderLabelRow} data-flx="user.voice-tab.render-custom-profile.slider-label-row">
-						<div className={styles.sliderLabel} data-flx="user.voice-tab.render-custom-profile.slider-label">
-							<Trans>Activity threshold</Trans>
-						</div>
-						<SliderResetIconButton
-							canReset={canResetSliderValue(vadThreshold, 50)}
-							onReset={() => VoiceSettingsCommands.update({vadThreshold: 50})}
-							ariaLabel={resetSliderLabel}
-							dataFlx="user.voice-tab.render-custom-profile.reset-button.vad-threshold"
-							data-flx="user.user-voice-tab.render-custom-profile.slider-reset-icon-button"
-						/>
-					</div>
-					<Slider
-						value={vadThreshold}
-						defaultValue={vadThreshold}
-						factoryDefaultValue={50}
-						minValue={0}
-						maxValue={100}
-						step={1}
-						onValueRender={formatPercentage}
-						asValueChanges={(value) => VoiceSettingsCommands.update({vadThreshold: value})}
-						onValueChange={(value) => VoiceSettingsCommands.update({vadThreshold: value})}
-						data-flx="user.voice-tab.render-custom-profile.slider"
-					/>
-				</div>
-			)}
-			{renderStereoMicrophoneSwitch('user.voice-tab.render-custom-profile.switch.set-stereo-microphone')}
 		</div>
 	);
 	const devicesSectionTitle = i18n._(INPUT_AND_OUTPUT_DESCRIPTOR);
@@ -581,7 +515,6 @@ export const VoiceTab: React.FC<VoiceTabProps> = observer(({voiceSettings}) => {
 						outputDeviceId: effectiveOutputDeviceId,
 						inputVolume,
 						outputVolume,
-														stereoMicrophone: voiceSettings.getStereoMicrophone() === true,
 					}}
 					data-flx="user.voice-tab.mic-test-section"
 				/>

@@ -16,7 +16,6 @@ import {
 import VoicePrompts from '@app/features/voice/state/VoicePrompts';
 import VoiceSettings from '@app/features/voice/state/VoiceSettings';
 import {DebugLogSection} from '@app/features/voice/studio2/DebugLogSection';
-import {DiscordSettingsTab} from '@app/features/voice/studio2/DiscordSettingsTab';
 import {StudioPanel} from '@app/features/voice/studio2/StudioPanel';
 import MediaEngine, {useMediaEngineVersion} from '@app/features/voice/engine/MediaEngineFacade';
 import LocalVoiceState from '@app/features/voice/state/LocalVoiceState';
@@ -29,25 +28,15 @@ import {
 import {useLingui} from '@lingui/react/macro';
 import {observer} from 'mobx-react-lite';
 import type React from 'react';
-import {useEffect, useRef, useState} from 'react';
+import {useEffect, useState} from 'react';
 
-// Entry wiring: the existing voice_video tab stays reachable from normal
-// startup (設定 > Voice & video) and now hosts the studio panels behind a
-// fixed-height オーディオ設定 / ビデオ設定 / Discord設定 switcher, so every
-// panel is discoverable today. The same components are registered as the
-// audio_settings / video_settings / discord_settings tabs (type, tab list,
-// AllSettingsRenderer, section registry, search index) and resolve in the
-// normal desktop/mobile settings view through DesktopSettingsTabs. Rendered
-// section ids must match the section registry ids for each tab.
+// Single settings entry per area (spec: オーディオ/ビデオ/Discordへ集約・
+// 単一化). There is no voice_video tab and no in-tab pill switcher: the
+// three registered tabs audio_settings / video_settings /
+// discord_settings are the only entries. Legacy voice_video deep links
+// resolve to the audio panel below as an alias, never a second entry.
+// Rendered section ids must match the section registry ids for each tab.
 // The debug log has exactly one entry: the オーディオ設定 panel below.
-
-type StudioSettingsPanel = 'audio' | 'video' | 'discord';
-
-const PANEL_TABS: Array<{id: StudioSettingsPanel; label: string}> = [
-	{id: 'audio', label: 'オーディオ設定'},
-	{id: 'video', label: 'ビデオ設定'},
-	{id: 'discord', label: 'Discord設定'},
-];
 
 const AudioSettingsPanel = observer(() => {
 	const {i18n} = useLingui();
@@ -94,6 +83,31 @@ const AudioSettingsPanel = observer(() => {
 const ShareControls: React.FC = observer(() => {
 	useMediaEngineVersion();
 	const [audioSource, setAudioSource] = useState<'input' | 'output' | 'app'>('app');
+	// 共有デバイス粒度: 入力/出力はデバイス単位で選び、deviceIdを
+	// startConfiguredSoundOnlyShareへ伝達する（未選択=既定デバイス）。
+	const [shareDevices, setShareDevices] = useState<Array<MediaDeviceInfo>>([]);
+	const [shareInputDeviceId, setShareInputDeviceId] = useState('');
+	const [shareOutputDeviceId, setShareOutputDeviceId] = useState('');
+	useEffect(() => {
+		let cancelled = false;
+		const load = () => {
+			navigator.mediaDevices
+				?.enumerateDevices()
+				.then((devices) => {
+					if (!cancelled) setShareDevices(devices);
+				})
+				.catch(() => {});
+		};
+		load();
+		navigator.mediaDevices?.addEventListener?.('devicechange', load);
+		return () => {
+			cancelled = true;
+			navigator.mediaDevices?.removeEventListener?.('devicechange', load);
+		};
+	}, []);
+	const shareDeviceOptions = shareDevices.filter(
+		(d) => d.kind === (audioSource === 'input' ? 'audioinput' : 'audiooutput'),
+	);
 	const [lastAction, setStatus] = useState('');
 	// Live publish state is the confirmation source of truth: a local
 	// useState reset on remount and disagreed with shares started or
@@ -115,7 +129,11 @@ const ShareControls: React.FC = observer(() => {
 	};
 	const startAudio = async () => {
 		try {
-			const didStart = await startConfiguredSoundOnlyShare({sourceKind: audioSource});
+			const didStart = await startConfiguredSoundOnlyShare({
+				sourceKind: audioSource,
+				audioDeviceId: audioSource === 'input' && shareInputDeviceId ? shareInputDeviceId : undefined,
+				outputDeviceId: audioSource === 'output' && shareOutputDeviceId ? shareOutputDeviceId : undefined,
+			});
 			setStatus(didStart ? '音声共有中（相手側は黒画面にSound Only表示）' : '音声共有を開始できませんでした（通話中か、選択がキャンセルされました）');
 		} catch (e) { setStatus(`音声共有失敗: ${e instanceof Error ? e.message : String(e)}`); }
 	};
@@ -140,12 +158,29 @@ const ShareControls: React.FC = observer(() => {
 					<option value="input">共有入力</option>
 					<option value="output">共有出力</option>
 				</select>
+				{audioSource !== 'app' && (
+					<select
+						style={selectStyle}
+						value={audioSource === 'input' ? shareInputDeviceId : shareOutputDeviceId}
+						onChange={(e) =>
+							audioSource === 'input' ? setShareInputDeviceId(e.target.value) : setShareOutputDeviceId(e.target.value)
+						}
+						aria-label="共有デバイス"
+					>
+						<option value="">既定デバイス</option>
+						{shareDeviceOptions.map((d) => (
+							<option key={d.deviceId} value={d.deviceId}>
+								{d.label || d.deviceId}
+							</option>
+						))}
+					</select>
+				)}
 				<button type="button" style={buttonStyle} onClick={() => void startAudio()}>
 					音声共有を開始（別枠）
 				</button>
 			</div>
 			<div style={{minHeight: 24, color: 'var(--text-secondary)', fontSize: 14}} data-flx="user.voice-video-tab.share-status">
-				状態: {status}{lastAction ? ` / ${lastAction}` : ''} / 音声共有は別枠で共有入力・共有出力・アプリ音声を選べ、相手側は黒画面にSound Onlyと表示されます。範囲共有はリージョンキャプチャ方式で、通話中の画面共有ピッカー「音声共有」タブでも選択できます。
+				状態: {status}{lastAction ? ` / ${lastAction}` : ''} / 音声共有は別枠で共有入力・共有出力・アプリ音声を選べ、相手側は黒画面にSound Onlyと表示されます。範囲共有は未実装です（リージョンキャプチャは今後の実装対象）。通話中の画面共有ピッカー「音声共有」タブでも選択できます。
 			</div>
 		</div>
 	);
@@ -187,72 +222,11 @@ const VideoSettingsPanel = observer(() => {
 	);
 });
 
-const DiscordSettingsPanel: React.FC = () => (
-	<SettingsSection
-		id="discord-mode"
-		tabType="discord_settings"
-		title="Discord設定"
-		data-flx="user.voice-video-tab.discord-settings"
-	>
-		<DiscordSettingsTab data-flx="user.voice-video-tab.discord-settings-tab" />
-	</SettingsSection>
-);
-
-const VoiceVideoSections: React.FC = () => {
-	const [panel, setPanel] = useState<StudioSettingsPanel>('audio');
-	return (
-		<>
-			<div
-				role="tablist"
-				aria-label="オーディオ・ビデオ・Discord設定"
-				style={{
-					height: 40,
-					minHeight: 40,
-					display: 'flex',
-					gap: 8,
-					alignItems: 'center',
-					overflow: 'hidden',
-				}}
-				data-flx="user.voice-video-tab.panel-tabs"
-			>
-				{PANEL_TABS.map((tab) => (
-					<button
-						key={tab.id}
-						type="button"
-						role="tab"
-						aria-selected={panel === tab.id}
-						onClick={() => setPanel(tab.id)}
-						style={{
-							height: 32,
-							padding: '0 14px',
-							borderRadius: 8,
-							border: '1px solid var(--background-modifier-accent)',
-							background: panel === tab.id ? 'var(--background-secondary)' : 'transparent',
-							color: 'var(--text-primary)',
-							fontSize: 13,
-							fontWeight: panel === tab.id ? 700 : 400,
-							cursor: 'pointer',
-						}}
-						data-flx={`user.voice-video-tab.panel-tab.${tab.id}`}
-					>
-						{tab.label}
-					</button>
-				))}
-			</div>
-			<div style={{minHeight: 320}} data-flx="user.voice-video-tab.panel-body">
-				{panel === 'audio' && <AudioSettingsPanel data-flx="user.voice-video-tab.audio-panel" />}
-				{panel === 'video' && <VideoSettingsPanel data-flx="user.voice-video-tab.video-panel" />}
-				{panel === 'discord' && <DiscordSettingsPanel data-flx="user.voice-video-tab.discord-panel" />}
-			</div>
-		</>
-	);
-};
-
 const VoiceVideoTab: React.FC = observer(() => {
 	return (
 		<SettingsTabContainer data-flx="user.voice-video-tab.settings-tab-container">
 			<SettingsTabContent data-flx="user.voice-video-tab.settings-tab-content">
-				<VoiceVideoSections data-flx="user.voice-video-tab.voice-video-sections" />
+				<AudioSettingsPanel data-flx="user.voice-video-tab.audio-panel" />
 			</SettingsTabContent>
 		</SettingsTabContainer>
 	);
@@ -269,7 +243,7 @@ export const VoiceVideoInlineContent = observer(() => {
 	}, []);
 	return (
 		<div className={inlineStyles.container} data-flx="user.voice-video-tab.voice-video-inline-content.div">
-			<VoiceVideoSections data-flx="user.voice-video-tab.voice-video-inline-content.voice-video-sections" />
+			<AudioSettingsPanel data-flx="user.voice-video-tab.voice-video-inline-content.audio-panel" />
 		</div>
 	);
 });

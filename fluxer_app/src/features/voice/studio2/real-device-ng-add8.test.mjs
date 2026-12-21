@@ -97,7 +97,8 @@ test('publish is always forceStereo Master (toggle timing cannot downmix)', () =
 	// sampled at publish time.
 	assert.match(adapter, /buildMicrophonePublishOptions\([\s\S]*?true,\s*\)/);
 	assert.doesNotMatch(adapter, /profile\.stereoCapture,\s*isStudioMixerEnabled\(\)/);
-	assert.match(publishOpts, /forceStereo: forceStereoMaster \|\|/);
+	assert.match(publishOpts, /forceStereo: forceStereoMaster,/);
+	assert.doesNotMatch(publishOpts, /stereoCapture|sendsStereoMicrophone/, 'stereo-mic branch removed entirely');
 });
 
 test('community explore (discovery) body, entry and wiring are removed', () => {

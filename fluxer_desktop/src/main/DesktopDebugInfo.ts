@@ -243,8 +243,6 @@ function formatWindowBehavior(settings: DesktopWindowBehaviorSettings): string {
 		`monochromeTrayIconTone=${settings.monochromeTrayIconTone}`,
 		`unreadLauncherBadge=${settings.unreadLauncherBadge}`,
 		`darkTaskbarBadge=${settings.darkTaskbarBadge}`,
-		`minimizeToTray=${settings.minimizeToTray}`,
-		`closeToTray=${settings.closeToTray}`,
 		`startMinimized=${settings.startMinimized}`,
 		`useNativeTitleBar=${settings.useNativeTitleBar}`,
 		`rememberWindowState=${settings.rememberWindowState}`,

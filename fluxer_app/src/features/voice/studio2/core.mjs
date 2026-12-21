@@ -155,6 +155,124 @@ export function createILimit(opts = {}) {
     releaseLabel: `${formatNumber5(releaseMs)}ms` });
 }
 
+// ---- リニアパン: 中央unity(固定モノ基準ピークを落とさない) ----
+export function linearPanGains(pan) {
+  const p = Math.min(1, Math.max(-1, pan));
+  return { left: p > 0 ? 1 - p : 1, right: p < 0 ? 1 + p : 1 };
+}
+
+// ---- 48kHzガード: 非48kは警告状態(黙って通さない) ----
+export function sampleRateGuard(sampleRate) {
+  const ok = sampleRate === SAMPLE_RATE;
+  return { ok, sampleRate, expected: SAMPLE_RATE,
+    warning: ok ? null : `サンプルレートが48kHzではありません: ${sampleRate}Hz（期待値 48000Hz）` };
+}
+
+// ---- 真ダイナミクスDSP(数値モデル。dynamics.worklet.jsが同一数学を実行) ----
+// エンベロープ係数: 時定数msで63%到達する1極平滑。
+const envCoeff = (ms, sampleRate) => Math.exp(-1 / Math.max(1, (ms / 1000) * sampleRate));
+const gainToDb = g => g <= 0 ? -Infinity : 20 * Math.log10(g);
+
+// iGATE真ゲート: 検出エンベロープ→静的ゲイン(レンジ-∞=ゲイン0)→
+// 開アタック/閉リリースでゲイン平滑。GRは実ゲインそのもの(-∞一致)。
+export function gateStaticGainDb({ levelDb, thresholdDb = -40, rangeDb = -Infinity, kneeDb = 0 }) {
+  const range = rangeDb <= -100 ? -Infinity : Math.min(0, rangeDb); // -100はUIの-∞センチネル
+  const knee = Math.min(40, Math.max(0, kneeDb));
+  if (knee <= 0) return levelDb >= thresholdDb ? 0 : range;
+  if (levelDb >= thresholdDb + knee / 2) return 0;
+  if (levelDb <= thresholdDb - knee / 2) return range;
+  const t = (levelDb - (thresholdDb - knee / 2)) / knee;
+  const blend = t * t * (3 - 2 * t);
+  const closedGain = range === -Infinity ? 0 : dbToGain(range);
+  return gainToDb(closedGain + (1 - closedGain) * blend);
+}
+export function createGateProcessor(opts = {}) {
+  const sampleRate = opts.sampleRate ?? SAMPLE_RATE;
+  const params = Object.freeze({
+    thresholdDb: opts.thresholdDb ?? -40,
+    rangeDb: (opts.rangeDb ?? -Infinity) <= -100 ? -Infinity : Math.min(0, opts.rangeDb ?? -Infinity),
+    kneeDb: Math.min(40, Math.max(0, opts.kneeDb ?? 0)),
+    attackMs: Math.max(0.01, opts.attackMs ?? 10),
+    releaseMs: Math.max(0.01, opts.releaseMs ?? 200),
+    sampleRate,
+  });
+  let env = 0, gain = dbToGain(params.rangeDb);
+  const attackCoeff = envCoeff(params.attackMs, sampleRate);
+  const releaseCoeff = envCoeff(params.releaseMs, sampleRate);
+  return {
+    params,
+    get grDb() { return gainToDb(gain); },
+    process(channels) {
+      const frames = channels[0]?.length ?? 0;
+      const out = channels.map(ch => new Array(ch.length));
+      for (let i = 0; i < frames; i++) {
+        let peak = 0;
+        for (const ch of channels) peak = Math.max(peak, Math.abs(ch[i]));
+        env = peak + (env - peak) * (peak > env ? attackCoeff : releaseCoeff);
+        const target = dbToGain(gateStaticGainDb({
+          levelDb: gainToDb(env), thresholdDb: params.thresholdDb,
+          rangeDb: params.rangeDb, kneeDb: params.kneeDb }));
+        const coeff = target > gain ? attackCoeff : releaseCoeff;
+        gain = target + (gain - target) * coeff;
+        if (gain < 1e-7) gain = 0; // レンジ-∞閉時は完全な無音へ収束させる
+        for (let c = 0; c < channels.length; c++) out[c][i] = channels[c][i] * gain;
+      }
+      return { channels: out, grDb: gainToDb(gain) };
+    },
+  };
+}
+
+// iCOMP attack/release下限1ms(DSPクランプ。UI範囲に依存しない)
+export function clampCompAttackRelease(attackMs, releaseMs) {
+  return { attackMs: Math.max(1, attackMs ?? 10), releaseMs: Math.max(1, releaseMs ?? 200) };
+}
+
+// iLIMIT真リミッター: ゲイン-∞〜+48→GRエンベロープ(attack下限0.01ms/
+// release下限1ms)→天井ハードクランプでアタック中も天井を破らない。
+export function createLimiterProcessor(opts = {}) {
+  const sampleRate = opts.sampleRate ?? SAMPLE_RATE;
+  const rawGain = opts.gainDb ?? 0;
+  const params = Object.freeze({
+    gainDb: rawGain <= -60 ? -Infinity : Math.min(48, rawGain), // -60はUIの-∞センチネル
+    ceilingDb: Math.min(0, opts.ceilingDb ?? -1),
+    kneeDb: Math.min(40, Math.max(0, opts.kneeDb ?? 0)),
+    attackMs: Math.max(0.01, opts.attackMs ?? 1),
+    releaseMs: Math.max(1, opts.releaseMs ?? 100),
+    sampleRate,
+  });
+  const drive = dbToGain(params.gainDb);
+  const ceiling = dbToGain(params.ceilingDb);
+  let grDb = 0;
+  const attackCoeff = envCoeff(params.attackMs, sampleRate);
+  const releaseCoeff = envCoeff(params.releaseMs, sampleRate);
+  return {
+    params,
+    get grDb() { return grDb; },
+    process(channels) {
+      const frames = channels[0]?.length ?? 0;
+      const out = channels.map(ch => new Array(ch.length));
+      for (let i = 0; i < frames; i++) {
+        let peak = 0;
+        for (const ch of channels) peak = Math.max(peak, Math.abs(ch[i] * drive));
+        const over = gainToDb(peak) - params.ceilingDb;
+        const knee = params.kneeDb;
+        let targetGrDb;
+        if (over <= -knee / 2) targetGrDb = 0;
+        else if (knee <= 0 || over >= knee / 2) targetGrDb = -over;
+        else targetGrDb = -((over + knee / 2) ** 2) / (2 * knee);
+        const coeff = targetGrDb < grDb ? attackCoeff : releaseCoeff;
+        grDb = targetGrDb + (grDb - targetGrDb) * coeff;
+        const g = drive * dbToGain(grDb);
+        for (let c = 0; c < channels.length; c++) {
+          const v = channels[c][i] * g;
+          out[c][i] = Math.min(ceiling, Math.max(-ceiling, v)); // 天井厳守
+        }
+      }
+      return { channels: out, grDb };
+    },
+  };
+}
+
 // ---- 数値表示5桁(有効数字5桁) ----
 export function formatNumber5(value) {
   if (value === -Infinity) return '-∞';

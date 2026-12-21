@@ -25,7 +25,7 @@ import {getAppResourcesPath, getDesktopDistributionPath} from '@electron/main/De
 import {resolveDesktopLandingUrl} from '@electron/main/DesktopLastRoute';
 import {allowRememberedRuntimePlans} from '@electron/main/DesktopRuntimeDiscovery';
 import {DesktopRuntimeSecurity} from '@electron/main/DesktopRuntimeSecurity';
-import {hasActiveDesktopTray, refreshDesktopTrayMenu} from '@electron/main/DesktopTray';
+import {refreshDesktopTrayMenu} from '@electron/main/DesktopTray';
 import {wakeDesktopUpdatePoll} from '@electron/main/DesktopUpdatePoll';
 import {drainPendingDisplayMediaRequests, registerDisplayMediaRequestHandler} from '@electron/main/DisplayMedia';
 import {isNativeGatewayPermitted} from '@electron/main/GatewaySocketNativeBoundary';
@@ -378,18 +378,11 @@ export function clearSavedWindowBounds(): void {
 	}
 }
 
-function shouldKeepMainWindowInTrayOnClose(): boolean {
-	const settings = getDesktopWindowBehaviorSettings();
-	return hasActiveDesktopTray() && settings.showTrayIcon && settings.closeToTray;
-}
-
+// Tray storage on close/minimize does not exist (io instruction):
+// closing quits (macOS hides per platform convention), minimizing
+// minimizes. No setting, IPC or persisted key can re-enable it.
 function shouldHideMainWindowOnClose(): boolean {
-	return process.platform === 'darwin' || shouldKeepMainWindowInTrayOnClose();
-}
-
-function shouldHideMainWindowOnMinimize(): boolean {
-	const settings = getDesktopWindowBehaviorSettings();
-	return hasActiveDesktopTray() && settings.showTrayIcon && settings.minimizeToTray;
+	return process.platform === 'darwin';
 }
 
 export function closeWindowFromUser(window: BrowserWindow): void {
@@ -1091,12 +1084,7 @@ export function createWindow(options: CreateWindowOptions = {}): BrowserWindow {
 		}, 0);
 		if (mainWindow) sendToAppContentsOf(mainWindow, 'window-maximize-change', false);
 	});
-	mainWindow.on('minimize', () => {
-		if (!isQuitting && shouldHideMainWindowOnMinimize()) {
-			mainWindow?.hide();
-			refreshDesktopTrayMenu();
-		}
-	});
+	mainWindow.on('minimize', refreshDesktopTrayMenu);
 	mainWindow.on('restore', refreshDesktopTrayMenu);
 	mainWindow.on('show', refreshDesktopTrayMenu);
 	mainWindow.on('show', wakeDesktopUpdatePoll);
@@ -1118,7 +1106,6 @@ export function createWindow(options: CreateWindowOptions = {}): BrowserWindow {
 			platform: process.platform,
 			isQuitting,
 			closingForUpdate: closingMainWindowForUpdate,
-			keepInTray: shouldKeepMainWindowInTrayOnClose(),
 			externalCloseRequest,
 		});
 		quitAfterMainWindowCloses = closeAction === 'quit';
@@ -1127,7 +1114,7 @@ export function createWindow(options: CreateWindowOptions = {}): BrowserWindow {
 			logger.info(
 				process.platform === 'darwin'
 					? 'Window close hid the app. Use Quit to terminate the process'
-					: 'Window close hid the app to the tray. Use Quit to terminate the process',
+					: 'Window close hid the app. Use Quit to terminate the process',
 			);
 			if (mainWindow) hideWindowLeavingFullScreen(mainWindow);
 			refreshDesktopTrayMenu();
@@ -1136,7 +1123,7 @@ export function createWindow(options: CreateWindowOptions = {}): BrowserWindow {
 	mainWindow.on('closed', () => {
 		mainWindow = null;
 		if (quitAfterMainWindowCloses && !isQuitting) {
-			logger.info('The main window closed and close to tray is off, quitting');
+			logger.info('The main window closed, quitting');
 			app.quit();
 		}
 	});
@@ -1182,7 +1169,7 @@ export function createWindow(options: CreateWindowOptions = {}): BrowserWindow {
 			platform: process.platform,
 			isQuitting,
 			isMainWindowHidden: isAliveWindow(mainWindow) && !mainWindow.isVisible(),
-			closeToTrayEnabled: shouldHideMainWindowOnClose(),
+			hideOnCloseEnabled: shouldHideMainWindowOnClose(),
 			reloadedRecently: rendererGoneReloaded && repeated,
 		});
 		if (action === 'quit') {

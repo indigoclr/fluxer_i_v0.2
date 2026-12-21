@@ -21,6 +21,7 @@ import {
 import {getElectronAPI} from '@app/features/ui/utils/NativeUtils';
 import VoiceSettings from '@app/features/voice/state/VoiceSettings';
 import {captureAppAudioStream, captureSystemAudioStream} from '@app/features/voice/utils/AppAudioCapture';
+import {SafetyValve, sampleRateGuard} from './core.mjs';
 
 export interface EngineTrackConfig {
 	id: string;
@@ -240,6 +241,17 @@ export function panChannelGains(pan: number): {left: number; right: number} {
 	return {left: Math.cos(angle), right: Math.sin(angle)};
 }
 
+// Fixed-mono pan is LINEAR with unity at center (spec reference peak:
+// one-sided input, preamp 100%, fader 0dB, pan center => Master peak =
+// input peak, L=R). Equal-power would lose -3dB at center; dual pan for
+// stereo strips keeps the StereoPanner law above. core.mjs
+// linearPanGains/processTrackFrame use the same law (pan -1..1 there,
+// -50..50 here).
+export function linearPanGains(pan: number): {left: number; right: number} {
+	const p = Math.min(1, Math.max(-1, pan / 50));
+	return {left: p > 0 ? 1 - p : 1, right: p < 0 ? 1 + p : 1};
+}
+
 export function dualPanStereo(
 	left: number,
 	right: number,
@@ -265,7 +277,7 @@ export function masterOutStereoSignal(args: {
 		args.monoPan === undefined
 			? dualPanStereo(args.left, args.right, args.panLeft, args.panRight)
 			: (() => {
-					const g = panChannelGains(args.monoPan);
+					const g = linearPanGains(args.monoPan);
 					return {left: args.left * g.left, right: args.left * g.right};
 				})();
 	return dualPanStereo(strip.left, strip.right, args.masterPanLeft, args.masterPanRight);
@@ -280,13 +292,18 @@ export function masterOutStereoSignal(args: {
 // fixed-mono are dropped on load and never written back.
 export function resolveMicPreampPercent(kind: EngineTrackConfig['kind'], saved: unknown, inputVolume: number): number {
 	const clamp = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? Math.min(200, Math.max(0, v)) : 100);
+	// Bus/Master have no input preamp at all (wiring and saved item
+	// removed; legacy saved values are dropped, never read back).
+	if (kind === 'bus' || kind === 'master') return 100;
 	return kind === 'fixed-mono' ? clamp(inputVolume) : clamp(saved);
 }
 export function stripMicPreampForSave<T extends {id: string; inputPreampPercent?: number}>(
 	tracks: Array<T>,
 ): Array<Omit<T, 'inputPreampPercent'> | T> {
 	return tracks.map((t) => {
-		if (t.id !== 'fixed-mono') return t;
+		// Only extra-stereo owns a stored preamp. Fixed-mono mirrors
+		// VoiceSettings; Bus/Master have none.
+		if (t.id === 'extra-stereo') return t;
 		const {inputPreampPercent, ...rest} = t;
 		return rest;
 	});
@@ -344,7 +361,13 @@ export function loadStudioTrackConfigs(): Array<EngineTrackConfig> {
 			if (!saved) return fallback;
 			// Only current-shape keys survive; removed legacy keys are dropped.
 			const savedClean = Object.fromEntries(
-				Object.entries(saved).filter(([key]) => key in fallback),
+				Object.entries(saved).filter(
+					([key]) =>
+						key in fallback &&
+						// Preamp is stored only for extra-stereo; legacy
+						// fixed/Bus/Master values are dropped on load.
+						(key !== 'inputPreampPercent' || fallback.kind === 'extra-stereo'),
+				),
 			) as Partial<EngineTrackConfig>;
 			return {
 				...fallback,
@@ -394,6 +417,14 @@ interface TrackNodes {
 	splitter: ChannelSplitterNode;
 	panLeftNode: StereoPannerNode;
 	panRightNode: StereoPannerNode;
+	// Fixed-mono linear pan (unity at center): mono -> L/R gains -> merger.
+	monoPanGainLeft: GainNode;
+	monoPanGainRight: GainNode;
+	monoMerger: ChannelMergerNode;
+	// Safety-valve tap at insertOut (post preamp/inserts, pre fader).
+	safetySplitter: ChannelSplitterNode;
+	safetyAnalyser: AnalyserNode;
+	safetyAnalyserRight: AnalyserNode;
 	muteGain: GainNode;
 	meterSplitter: ChannelSplitterNode;
 	analyserLeft: AnalyserNode;
@@ -431,6 +462,18 @@ interface VstInsertRuntime {
 	bypassed: boolean;
 }
 
+export interface SafetyValveTrackState {
+	kind: EngineTrackConfig['kind'];
+	muted: boolean; // latched by the safety valve (manual reset only)
+}
+
+export interface SampleRateStatus {
+	ok: boolean;
+	sampleRate: number;
+	expected: number;
+	warning: string | null;
+}
+
 // 与えられたAudioContext(土台の単一入力context)内に構築するミキサーグラフ。
 // contextの所有・closeは呼び出し側(processor lease / preview lease)が担う。
 export class StudioMixerGraph {
@@ -443,12 +486,25 @@ export class StudioMixerGraph {
 	private insertParamUpdaters = new Map<string, (param: (id: string, def: number) => number) => void>();
 	private directRoute = new Map<string, 'master' | 'bus' | 'none'>();
 	private vstWorkletReady: Promise<boolean> | null = null;
+	private dynamicsWorkletReady: Promise<boolean> | null = null;
+	private dynamicsWorklets = new Set<AudioWorkletNode>();
+	private insertGeneration = 0;
 	private busInput: GainNode | null = null;
+	// Safety valve (io shape only): fixed/extra/Bus single track, Master
+	// excluded, 0dBFS for 3s at insertOut latches mute, manual reset only.
+	private safetyValves = new Map<string, SafetyValve>();
+	private safetyListeners = new Set<(state: Record<string, SafetyValveTrackState>) => void>();
+	private safetyTimer: ReturnType<typeof setInterval> | null = null;
+	private voiceSettingsUnsubscribe: (() => void) | null = null;
+	readonly sampleRateWarning: string | null;
 
 	constructor(
 		private readonly ctx: AudioContext,
 		configs: Array<EngineTrackConfig>,
 	) {
+		// 48kHz guard: a non-48k context is a visible warning state,
+		// never silently treated as the 48kHz Master.
+		this.sampleRateWarning = sampleRateGuard(this.ctx.sampleRate).warning;
 		this.masterOut = pinStereo(ctx.createGain());
 		for (const cfg of configs) {
 			const n: TrackNodes = {
@@ -461,6 +517,12 @@ export class StudioMixerGraph {
 				splitter: ctx.createChannelSplitter(2),
 				panLeftNode: ctx.createStereoPanner(),
 				panRightNode: ctx.createStereoPanner(),
+				monoPanGainLeft: ctx.createGain(),
+				monoPanGainRight: ctx.createGain(),
+				monoMerger: ctx.createChannelMerger(2),
+				safetySplitter: ctx.createChannelSplitter(2),
+				safetyAnalyser: ctx.createAnalyser(),
+				safetyAnalyserRight: ctx.createAnalyser(),
 				muteGain: ctx.createGain(),
 				meterSplitter: ctx.createChannelSplitter(2),
 				analyserLeft: ctx.createAnalyser(),
@@ -474,6 +536,8 @@ export class StudioMixerGraph {
 			};
 			n.analyserLeft.fftSize = 2048;
 			n.analyserRight.fftSize = 2048;
+			n.safetyAnalyser.fftSize = 2048;
+			n.safetyAnalyserRight.fftSize = 2048;
 			if (cfg.kind === 'fixed-mono') {
 				// 固定モノラル: パン前は明示モノラル(入口でモノラル化)。
 				// パン後はmuteGain以降を明示ステレオとしLR同レベルで送る。
@@ -495,13 +559,43 @@ export class StudioMixerGraph {
 				pinStereo(send.gain);
 				pinStereo(send.panner);
 			}
-			// 画面の順序そのまま
-			n.input.connect(n.preamp).connect(n.insertIn);
+			// 画面の順序そのまま。Bus/Masterにプリアンプはない
+			// (ノード自体を経路から外す。保存項目も持たない)。
+			if (cfg.kind === 'bus' || cfg.kind === 'master') {
+				n.input.connect(n.insertIn);
+			} else {
+				n.input.connect(n.preamp).connect(n.insertIn);
+			}
 			n.insertOut.connect(n.fader).connect(n.splitter);
-			n.splitter.connect(n.panLeftNode, 0);
-			n.splitter.connect(n.panRightNode, 1);
-			n.panLeftNode.connect(n.muteGain);
-			n.panRightNode.connect(n.muteGain);
+			// Safety-valve measurement tap: insertOut itself
+			// (post preamp/inserts, pre fader), L/R measured separately.
+			if (cfg.kind !== 'master') {
+				n.insertOut.connect(n.safetySplitter);
+				n.safetySplitter.connect(n.safetyAnalyser, 0);
+				n.safetySplitter.connect(n.safetyAnalyserRight, 1);
+			}
+			if (cfg.kind === 'fixed-mono') {
+				// Linear pan, unity at center: mono ch0 -> L/R gains ->
+				// merger. StereoPanner equal-power (-3dB center) is not
+				// used on this strip.
+				pinMono(n.monoPanGainLeft);
+				pinMono(n.monoPanGainRight);
+				// monoMerger is NOT pinned: a ChannelMergerNode's
+				// channelCount is fixed at 1 by spec (assigning it
+				// throws InvalidStateError); its output is 2ch by
+				// construction (createChannelMerger(2)) and feeds the
+				// explicit-stereo muteGain below.
+				n.splitter.connect(n.monoPanGainLeft, 0);
+				n.splitter.connect(n.monoPanGainRight, 0);
+				n.monoPanGainLeft.connect(n.monoMerger, 0, 0);
+				n.monoPanGainRight.connect(n.monoMerger, 0, 1);
+				n.monoMerger.connect(n.muteGain);
+			} else {
+				n.splitter.connect(n.panLeftNode, 0);
+				n.splitter.connect(n.panRightNode, 1);
+				n.panLeftNode.connect(n.muteGain);
+				n.panRightNode.connect(n.muteGain);
+			}
 			// Stereo meter tap: L/R measured separately, never folded to mono.
 			n.muteGain.connect(n.meterSplitter);
 			n.meterSplitter.connect(n.analyserLeft, 0);
@@ -522,8 +616,91 @@ export class StudioMixerGraph {
 		}
 		master.muteGain.connect(this.masterOut);
 		this.lastConfigs = configs;
+		// Safety valves: one per fixed/extra/Bus track, never Master.
+		// The latch survives restart (restored from the profile); only a
+		// manual reset releases it.
+		const latched = (loadStudioProfile() as {safetyValveMuted?: Record<string, boolean>}).safetyValveMuted ?? {};
+		for (const cfg of configs) {
+			if (cfg.kind === 'master') continue;
+			const valve = new SafetyValve(cfg.kind === 'extra-stereo' ? 'additional-stereo' : cfg.kind);
+			if (latched[cfg.id] === true) valve.muted = true;
+			this.safetyValves.set(cfg.id, valve);
+		}
 		this.rebuildInserts(configs);
 		this.applyConfigs(configs);
+		// Measure insertOut peaks continuously; 0dBFS sustained 3s
+		// latches that single track's mute.
+		this.safetyTimer = setInterval(() => this.pollSafetyValves(), 100);
+		// Input volume is owned by VoiceSettings and subscribed here at
+		// the engine layer, so the fixed-mono preamp follows it whether
+		// or not the mixer panel is mounted.
+		this.voiceSettingsUnsubscribe = VoiceSettings.subscribe(() => {
+			const n = this.nodes.get('fixed-mono');
+			if (n) n.preamp.gain.value = Math.min(200, Math.max(0, VoiceSettings.getInputVolume())) / 100;
+		});
+	}
+
+	sampleRateStatus(): SampleRateStatus {
+		return sampleRateGuard(this.ctx.sampleRate);
+	}
+
+	safetyValveState(): Record<string, SafetyValveTrackState> {
+		const state: Record<string, SafetyValveTrackState> = {};
+		for (const cfg of this.lastConfigs) {
+			const valve = this.safetyValves.get(cfg.id);
+			if (valve) state[cfg.id] = {kind: cfg.kind, muted: valve.muted};
+		}
+		return state;
+	}
+
+	subscribeSafetyValve(
+		listener: (state: Record<string, SafetyValveTrackState>) => void,
+	): () => void {
+		this.safetyListeners.add(listener);
+		return () => this.safetyListeners.delete(listener);
+	}
+
+	// Manual release only (no level-drop or restart release).
+	manualResetSafetyValve(trackId: string): void {
+		const valve = this.safetyValves.get(trackId);
+		if (!valve || !valve.muted) return;
+		valve.manualReset();
+		this.persistSafetyValve(trackId, false);
+		this.applyConfigs(this.lastConfigs);
+		this.notifySafetyValve();
+	}
+
+	private persistSafetyValve(trackId: string, muted: boolean): void {
+		updateStudioProfile((profile) => {
+			const map = (profile.safetyValveMuted ?? {}) as Record<string, boolean>;
+			if (muted) map[trackId] = true;
+			else delete map[trackId];
+			profile.safetyValveMuted = map;
+		});
+	}
+
+	private notifySafetyValve(): void {
+		const state = this.safetyValveState();
+		for (const listener of this.safetyListeners) listener(state);
+	}
+
+	private pollSafetyValves(): void {
+		const now = performance.now();
+		for (const cfg of this.lastConfigs) {
+			const valve = this.safetyValves.get(cfg.id);
+			const n = this.nodes.get(cfg.id);
+			if (!valve || !n || valve.muted) continue;
+			const left = new Float32Array(n.safetyAnalyser.fftSize);
+			const right = new Float32Array(n.safetyAnalyserRight.fftSize);
+			n.safetyAnalyser.getFloatTimeDomainData(left);
+			n.safetyAnalyserRight.getFloatTimeDomainData(right);
+			const peakDb = Math.max(channelPeakDbfs(left), channelPeakDbfs(right));
+			if (valve.update({peakDbfs: peakDb, atMs: now}).muted) {
+				this.persistSafetyValve(cfg.id, true);
+				this.applyConfigs(this.lastConfigs);
+				this.notifySafetyValve();
+			}
+		}
 	}
 
 	get context(): AudioContext {
@@ -561,6 +738,12 @@ export class StudioMixerGraph {
 
 	private rebuildInserts(configs: Array<EngineTrackConfig>): void {
 		this.lastConfigs = configs;
+		this.insertGeneration++;
+		for (const worklet of this.dynamicsWorklets) {
+			worklet.port.postMessage({type: 'dispose'});
+			worklet.disconnect();
+		}
+		this.dynamicsWorklets.clear();
 		const params = this.pluginParams();
 		this.insertMetricNodes.clear();
 		this.insertParamUpdaters.clear();
@@ -580,7 +763,11 @@ export class StudioMixerGraph {
 					built = {input: vstNode, output: vstNode};
 				} else {
 					if (slot.bypassed) continue;
-					built = this.makePlugin(slot.plugin, (id, def) => params[`${cfg.id}.${slotIndex}.${slot.plugin}.${id}`] ?? def);
+					built = this.makePlugin(
+						slot.plugin,
+						(id, def) => params[`${cfg.id}.${slotIndex}.${slot.plugin}.${id}`] ?? def,
+						cfg.kind === 'fixed-mono' ? 1 : 2,
+					);
 					if (!built) continue;
 					if (built.update) this.insertParamUpdaters.set(`${cfg.id}.${slotIndex}`, built.update);
 				}
@@ -822,9 +1009,74 @@ export class StudioMixerGraph {
 		};
 	}
 
+	// iGATE/iLIMIT run the true envelope DSP in dynamics.worklet.js
+	// (identical math to core.mjs createGateProcessor/
+	// createLimiterProcessor). Until the module loads the insert passes
+	// through the placeholder wire; then the worklet is spliced in.
+	// A failed module load keeps the passthrough rather than silencing
+	// the strip, and is recorded on dynamicsWorkletError.
+	dynamicsWorkletError: string | null = null;
+
+	private makeDynamics(
+		processorName: 'studio-gate' | 'studio-limiter',
+		channels: number,
+		initialParams: Record<string, number>,
+	): {
+		input: GainNode;
+		output: GainNode;
+		reduction: () => number;
+		setParams: (params: Record<string, number>) => void;
+	} {
+		const ctx = this.ctx;
+		const input = ctx.createGain();
+		const output = ctx.createGain();
+		input.connect(output);
+		let grDb = 0;
+		let params = initialParams;
+		let worklet: AudioWorkletNode | null = null;
+		const generation = this.insertGeneration;
+		if (!this.dynamicsWorkletReady) {
+			this.dynamicsWorkletReady = ctx.audioWorklet
+				.addModule(new URL('./dynamics.worklet.js', import.meta.url).href)
+				.then(() => true)
+				.catch((e: unknown) => {
+					this.dynamicsWorkletError = e instanceof Error ? e.message : String(e);
+					return false;
+				});
+		}
+		void this.dynamicsWorkletReady.then((ready) => {
+			if (!ready || generation !== this.insertGeneration) return;
+			worklet = new AudioWorkletNode(ctx, processorName, {
+				numberOfInputs: 1,
+				numberOfOutputs: 1,
+				outputChannelCount: [channels],
+				processorOptions: {channels},
+			});
+			worklet.port.onmessage = (event: MessageEvent) => {
+				const data = event.data as {type: string; grDb?: number};
+				if (data.type === 'gr' && typeof data.grDb === 'number') grDb = data.grDb;
+			};
+			worklet.port.postMessage({type: 'params', params});
+			this.dynamicsWorklets.add(worklet);
+			input.disconnect(output);
+			input.connect(worklet);
+			worklet.connect(output);
+		});
+		return {
+			input,
+			output,
+			reduction: () => grDb,
+			setParams: (next) => {
+				params = next;
+				worklet?.port.postMessage({type: 'params', params});
+			},
+		};
+	}
+
 	private makePlugin(
 		plugin: string,
 		param: (id: string, def: number) => number = (_id, def) => def,
+		channels = 2,
 	): {input: AudioNode; output: AudioNode; reduction?: () => number; update?: (param: (id: string, def: number) => number) => void} | null {
 		const ctx = this.ctx;
 		switch (plugin) {
@@ -863,25 +1115,22 @@ export class StudioMixerGraph {
 				return {input, output, update: apply};
 			}
 			case 'iGATE': {
-				const input = ctx.createGain();
-				const comp = ctx.createDynamicsCompressor();
-				comp.ratio.value = 20;
-				const floor = ctx.createGain();
-				const output = ctx.createGain();
-				input.connect(comp); comp.connect(output);
-				input.connect(floor); floor.connect(output);
+				// True gate (worklet envelope): range -100 sentinel = -∞ =
+				// gain 0, GR reads -∞. No compressor, no parallel floor.
+				const dyn = this.makeDynamics('studio-gate', channels, {});
 				const apply = (param: (id: string, def: number) => number) => {
-					input.gain.value = dbToGain(param('inputGain', 0)) * (param('polarity', 0) >= 1 ? -1 : 1);
-					comp.threshold.value = param('threshold', -40);
-					comp.knee.value = Math.min(40, Math.max(0, param('knee', 0)));
-					comp.attack.value = param('attack', 10) / 1000;
-					comp.release.value = param('release', 200) / 1000;
-					const rangeDb = param('range', -100);
-					floor.gain.value = rangeDb <= -100 ? 0 : dbToGain(rangeDb);
-					output.gain.value = dbToGain(param('outputGain', 0));
+					dyn.input.gain.value = dbToGain(param('inputGain', 0)) * (param('polarity', 0) >= 1 ? -1 : 1);
+					dyn.setParams({
+						thresholdDb: param('threshold', -40),
+						rangeDb: param('range', -100),
+						kneeDb: Math.min(40, Math.max(0, param('knee', 0))),
+						attackMs: Math.max(0.01, param('attack', 10)),
+						releaseMs: Math.max(0.01, param('release', 200)),
+					});
+					dyn.output.gain.value = dbToGain(param('outputGain', 0));
 				};
 				apply(param);
-				return {input, output, reduction: () => comp.reduction, update: apply};
+				return {input: dyn.input, output: dyn.output, reduction: dyn.reduction, update: apply};
 			}
 			case 'iCOMP': {
 				const input = ctx.createGain();
@@ -894,8 +1143,10 @@ export class StudioMixerGraph {
 					comp.threshold.value = param('threshold', -18);
 					comp.ratio.value = Math.min(20, Math.max(1, param('ratio', 3)));
 					comp.knee.value = Math.min(40, Math.max(0, param('knee', 18)));
-					comp.attack.value = param('attack', 10) / 1000;
-					comp.release.value = param('release', 200) / 1000;
+					// DSP clamps: attack/release never below 1ms, whatever
+					// value arrives from UI or a saved profile.
+					comp.attack.value = Math.max(1, param('attack', 10)) / 1000;
+					comp.release.value = Math.max(1, param('release', 200)) / 1000;
 					makeup.gain.value = dbToGain(param('makeup', 0));
 					output.gain.value = dbToGain(param('outputGain', 0));
 				};
@@ -903,24 +1154,23 @@ export class StudioMixerGraph {
 				return {input, output, reduction: () => comp.reduction, update: apply};
 			}
 			case 'iLIMIT': {
-				const input = ctx.createGain();
-				const drive = ctx.createGain();
-				const comp = ctx.createDynamicsCompressor();
-				comp.ratio.value = 20;
-				const output = ctx.createGain();
-				input.connect(drive); drive.connect(comp); comp.connect(output);
+				// True limiter (worklet): gain -∞..+48dB, ceiling held
+				// even during attack, attack >= 0.01ms / release >= 1ms
+				// DSP clamps (also enforced inside the worklet).
+				const dyn = this.makeDynamics('studio-limiter', channels, {});
 				const apply = (param: (id: string, def: number) => number) => {
-					input.gain.value = dbToGain(param('inputGain', 0)) * (param('polarity', 0) >= 1 ? -1 : 1);
-					const gainDb = param('gain', 0);
-					drive.gain.value = gainDb <= -60 ? 0 : dbToGain(gainDb);
-					comp.threshold.value = param('ceiling', -1);
-					comp.knee.value = Math.min(40, Math.max(0, param('knee', 0)));
-					comp.attack.value = Math.max(0.01, param('attack', 1)) / 1000;
-					comp.release.value = param('release', 100) / 1000;
-					output.gain.value = dbToGain(param('outputGain', 0));
+					dyn.input.gain.value = dbToGain(param('inputGain', 0)) * (param('polarity', 0) >= 1 ? -1 : 1);
+					dyn.setParams({
+						gainDb: Math.min(48, param('gain', 0)),
+						ceilingDb: Math.min(0, param('ceiling', -1)),
+						kneeDb: Math.min(40, Math.max(0, param('knee', 0))),
+						attackMs: Math.max(0.01, param('attack', 1)),
+						releaseMs: Math.max(1, param('release', 100)),
+					});
+					dyn.output.gain.value = dbToGain(param('outputGain', 0));
 				};
 				apply(param);
-				return {input, output, reduction: () => comp.reduction, update: apply};
+				return {input: dyn.input, output: dyn.output, reduction: dyn.reduction, update: apply};
 			}
 			default:
 				return null;
@@ -934,13 +1184,25 @@ export class StudioMixerGraph {
 		for (const cfg of configs) {
 			const n = this.nodes.get(cfg.id);
 			if (!n) continue;
+			// Bus/Master preamp node is out of the chain; keep its gain at
+			// unity so no saved/config value can ever act as a preamp.
 			n.preamp.gain.value =
-				Math.min(200, Math.max(0, cfg.kind === 'fixed-mono' ? VoiceSettings.getInputVolume() : cfg.inputPreampPercent)) / 100;
+				cfg.kind === 'bus' || cfg.kind === 'master'
+					? 1
+					: Math.min(200, Math.max(0, cfg.kind === 'fixed-mono' ? VoiceSettings.getInputVolume() : cfg.inputPreampPercent)) / 100;
 			n.fader.gain.value = dbToGain(cfg.faderDb);
 			const dual = cfg.kind === 'extra-stereo' || cfg.kind === 'bus' || cfg.kind === 'master';
 			n.panLeftNode.pan.value = Math.min(1, Math.max(-1, (dual ? (cfg.panLeft ?? -50) : cfg.pan) / 50));
 			n.panRightNode.pan.value = Math.min(1, Math.max(-1, (dual ? (cfg.panRight ?? 50) : cfg.pan) / 50));
-			n.muteGain.gain.value = effectiveAudible(configs, cfg) ? 1 : 0;
+			if (cfg.kind === 'fixed-mono') {
+				const gains = linearPanGains(cfg.pan);
+				n.monoPanGainLeft.gain.value = gains.left;
+				n.monoPanGainRight.gain.value = gains.right;
+			}
+			// Safety-valve latch mutes the single track regardless of
+			// mute/solo state until manually reset.
+			n.muteGain.gain.value =
+				effectiveAudible(configs, cfg) && this.safetyValves.get(cfg.id)?.muted !== true ? 1 : 0;
 			// OUT selector routing: Bus means Bus input only (no simultaneous
 			// Master feed / double send); Master means Master input only.
 			if (cfg.kind !== 'master') {
@@ -996,6 +1258,16 @@ export class StudioMixerGraph {
 	}
 
 	dispose(): void {
+		if (this.safetyTimer) clearInterval(this.safetyTimer);
+		this.safetyTimer = null;
+		this.voiceSettingsUnsubscribe?.();
+		this.voiceSettingsUnsubscribe = null;
+		this.safetyListeners.clear();
+		for (const worklet of this.dynamicsWorklets) {
+			worklet.port.postMessage({type: 'dispose'});
+			worklet.disconnect();
+		}
+		this.dynamicsWorklets.clear();
 		for (const [key, runtime] of [...this.vstInserts]) this.disposeVstInsert(key, runtime);
 		for (const n of this.nodes.values()) {
 			for (const node of [
@@ -1007,6 +1279,12 @@ export class StudioMixerGraph {
 				n.splitter,
 				n.panLeftNode,
 				n.panRightNode,
+				n.monoPanGainLeft,
+				n.monoPanGainRight,
+				n.monoMerger,
+				n.safetySplitter,
+				n.safetyAnalyser,
+				n.safetyAnalyserRight,
 				n.muteGain,
 				n.meterSplitter,
 				n.analyserLeft,
@@ -1030,6 +1308,12 @@ let liveMode: StudioMixerMode | null = null;
 export function registerLiveStudioMixer(graph: StudioMixerGraph, mode: StudioMixerMode): () => void {
 	liveGraph = graph;
 	liveMode = mode;
+	if (mode === 'publish') {
+		// Joining a call destroys the preview graph (no orphan preview
+		// stacking beside publish); extra input follows to publish,
+		// the preview mic stops (processor owns the call mic).
+		studioEngine.handlePublishRegistered();
+	}
 	return () => {
 		if (liveGraph === graph) {
 			liveGraph = null;
@@ -1046,12 +1330,29 @@ export function getLiveStudioMixer(): {graph: StudioMixerGraph; mode: StudioMixe
 // ミキサーは常に経由する。通話中はpublishグラフがそのままMaster OUTを
 // 送り、通話外はパネル表示時に同じ入力context leaseでプレビューグラフを
 // 自動構築する(有効/無効の操作は存在しない)。
+export interface InputSourceState {
+	trackId: string;
+	source: string | null;
+	// 'unconnected' is explicit: the extra track's default app-audio
+	// source needs a user pick, so it must never look connected-but-silent.
+	state: 'connected' | 'unconnected';
+	reason: string | null;
+}
+
 class StudioEngineFacade {
 	private previewLease: VoiceInputContextLease | null = null;
 	private previewGraph: StudioMixerGraph | null = null;
 	private previewUnregister: (() => void) | null = null;
-	private streams: Array<MediaStream> = [];
-	private inputStreams = new Map<string, {stream: MediaStream; source: MediaStreamAudioSourceNode; attachedGraph: StudioMixerGraph}>();
+	private previewDestination: AudioDestinationNode | null = null;
+	private previewMonitorOverride: boolean | null = null;
+	private previewMonitorConnected = false;
+	private lastConfigs: Array<EngineTrackConfig> = [];
+	// Single owner per track input: preview mic, device captures and
+	// app-audio all live here; attaching replaces (stops) the old one.
+	private inputStreams = new Map<string, {stream: MediaStream; source: MediaStreamAudioSourceNode; attachedGraph: StudioMixerGraph; origin: 'app-audio' | 'other'}>();
+	private appAudioConnectGeneration = 0;
+	private safetyListeners = new Set<(state: Record<string, SafetyValveTrackState>) => void>();
+	private safetyForwardUnsubscribe: (() => void) | null = null;
 	private desiredInputSources = new Map<string, string>();
 	lastError: string | null = null;
 
@@ -1063,13 +1364,51 @@ class StudioEngineFacade {
 		return getLiveStudioMixer()?.mode ?? null;
 	}
 
+	// Preview monitor: Master OUT reaches the destination only while
+	// monitoring. Default is OFF on every strip (feedback guard: the
+	// preview mic must not hear the speakers); turning any strip's I
+	// (input monitor) button on connects Master OUT to the destination,
+	// turning the last one off disconnects it again.
+	setPreviewMonitor(enabled: boolean | null): void {
+		this.previewMonitorOverride = enabled;
+		this.syncPreviewMonitor(this.lastConfigs);
+	}
+
+	get previewMonitor(): boolean {
+		return this.previewMonitorConnected;
+	}
+
+	private syncPreviewMonitor(configs: Array<EngineTrackConfig>): void {
+		if (!this.previewGraph || !this.previewLease) return;
+		const anyMonitor = configs.some((c) => c.monitor === true);
+		const wanted = this.previewMonitorOverride ?? anyMonitor;
+		this.previewDestination = this.previewLease.context.destination;
+		if (wanted && !this.previewMonitorConnected) {
+			this.previewGraph.masterOut.connect(this.previewDestination);
+			this.previewMonitorConnected = true;
+		} else if (!wanted && this.previewMonitorConnected) {
+			this.previewGraph.masterOut.disconnect(this.previewDestination);
+			this.previewMonitorConnected = false;
+		}
+	}
+
 	async ensurePreview(configs: Array<EngineTrackConfig>): Promise<void> {
 		this.lastError = null;
+		this.lastConfigs = configs;
 		const live = getLiveStudioMixer();
-		if (live) {
+		if (live && live.mode === 'publish') {
 			// 通話中: Master OUTは既にpublish経路内。別捕捉・別contextは作らない。
 			live.graph.applyConfigs(configs);
 			this.syncInputStreamsToLiveGraph();
+			return;
+		}
+		if (this.previewGraph) {
+			// Idempotent: a second ensurePreview reuses the one preview
+			// graph/lease/mic instead of stacking orphans.
+			this.previewGraph.applyConfigs(configs);
+			this.syncPreviewMonitor(configs);
+			this.syncInputStreamsToLiveGraph();
+			await this.previewLease?.context.resume();
 			return;
 		}
 		const lease = acquireVoiceInputContext();
@@ -1079,16 +1418,22 @@ class StudioEngineFacade {
 		const graph = new StudioMixerGraph(ctx, configs);
 		this.previewGraph = graph;
 		this.previewUnregister = registerLiveStudioMixer(graph, 'preview');
-		// プレビュー再生(モニター)と送信タップは同一Master OUT
-		graph.masterOut.connect(ctx.destination);
-		try {
-			const mic = await navigator.mediaDevices.getUserMedia({
-				audio: {channelCount: 1, sampleRate: 48000, echoCancellation: false, noiseSuppression: false, autoGainControl: false},
-			});
-			this.streams.push(mic);
-			ctx.createMediaStreamSource(mic).connect(graph.inputNode('fixed-mono'));
-		} catch (e) {
-			this.lastError = `マイク取得失敗: ${e instanceof Error ? e.message : String(e)}`;
+		this.attachSafetyForwarding();
+		if (graph.sampleRateWarning) this.lastError = graph.sampleRateWarning;
+		this.syncPreviewMonitor(configs);
+		// Fixed-mono mic is owned by inputStreams (single owner): a
+		// later device switch stops this capture instead of summing.
+		// A desired device source replaces the default mic entirely.
+		const desiredFixed = this.desiredInputSources.get('fixed-mono');
+		if (!desiredFixed?.startsWith('device:') && !this.inputStreams.has('fixed-mono')) {
+			try {
+				const mic = await navigator.mediaDevices.getUserMedia({
+					audio: {channelCount: 1, sampleRate: 48000, echoCancellation: false, noiseSuppression: false, autoGainControl: false},
+				});
+				this.attachInputStream('fixed-mono', mic);
+			} catch (e) {
+				this.lastError = `マイク取得失敗: ${e instanceof Error ? e.message : String(e)}`;
+			}
 		}
 		for (const cfg of configs) {
 			const desired = this.desiredInputSources.get(cfg.kind) ?? cfg.inputSource;
@@ -1111,7 +1456,7 @@ class StudioEngineFacade {
 		this.inputStreams.delete(trackId);
 	}
 
-	private attachInputStream(trackId: string, stream: MediaStream): void {
+	private attachInputStream(trackId: string, stream: MediaStream, origin: 'app-audio' | 'other' = 'other'): void {
 		const live = getLiveStudioMixer();
 		if (!live) { for (const t of stream.getTracks()) t.stop(); return; }
 		// Switching devices replaces the old capture instead of stacking it.
@@ -1122,7 +1467,7 @@ class StudioEngineFacade {
 		// (AppAudioCapture) until stopInputStream ends the whole capture.
 		const source = live.graph.context.createMediaStreamSource(stream);
 		source.connect(live.graph.inputNode(trackId));
-		this.inputStreams.set(trackId, {stream, source, attachedGraph: live.graph});
+		this.inputStreams.set(trackId, {stream, source, attachedGraph: live.graph, origin});
 	}
 
 	// A stream connected to the preview graph must follow the mixer when
@@ -1153,13 +1498,39 @@ class StudioEngineFacade {
 	async connectAppAudio(sourceId?: string | null): Promise<void> {
 		const live = getLiveStudioMixer();
 		if (!live) throw new Error('ミキサープレビュー/通話グラフがありません');
+		const generation = ++this.appAudioConnectGeneration;
 		try {
 			const stream = await captureAppAudioStream(sourceId);
-			this.attachInputStream('extra-stereo', stream);
+			if (generation !== this.appAudioConnectGeneration) {
+				// Cancelled while the picker/capture was pending: the late
+				// completion is disconnected immediately and never attached,
+				// so a previous extra input (if any) stays untouched.
+				for (const t of stream.getTracks()) t.stop();
+				return;
+			}
+			this.attachInputStream('extra-stereo', stream, 'app-audio');
 			this.lastError = null;
 		} catch (e) {
+			if (generation !== this.appAudioConnectGeneration) return;
 			this.lastError = `アプリ音声接続失敗: ${e instanceof Error ? e.message : String(e)}`;
 			throw e;
+		}
+	}
+
+	// Picker cancel: invalidate any pending connectAppAudio so its late
+	// completion is discarded above. An already-connected app audio
+	// keeps playing (cancel only aborts the pending pick).
+	cancelAppAudioConnect(): void {
+		this.appAudioConnectGeneration++;
+	}
+
+	// Explicit disconnect of the app-audio extra input (also cancels a
+	// pending connect). A device capture on the same track is not app
+	// audio and is left alone.
+	disconnectAppAudio(): void {
+		this.appAudioConnectGeneration++;
+		if (this.inputStreams.get('extra-stereo')?.origin === 'app-audio') {
+			this.stopInputStream('extra-stereo');
 		}
 	}
 
@@ -1174,6 +1545,15 @@ class StudioEngineFacade {
 		const live = getLiveStudioMixer();
 		if (!live) return;
 		if (source === 'アプリ音声（ステレオ）') return this.connectAppAudio();
+		if (kind === 'fixed-mono' && source === 'マイク（モノラル）') {
+			// Back to the default mic: replaces (stops) any device
+			// capture on the fixed track, single owner maintained.
+			const mic = await navigator.mediaDevices.getUserMedia({
+				audio: {channelCount: 1, sampleRate: 48000, echoCancellation: false, noiseSuppression: false, autoGainControl: false},
+			});
+			this.attachInputStream('fixed-mono', mic);
+			return;
+		}
 		const m = /^device:(audioinput|audiooutput):(.+)$/.exec(source);
 		if (!m) return;
 		const trackId = kind === 'fixed-mono' ? 'fixed-mono' : 'extra-stereo';
@@ -1200,8 +1580,70 @@ class StudioEngineFacade {
 	}
 
 	applyConfigs(configs: Array<EngineTrackConfig>): void {
+		this.lastConfigs = configs;
 		getLiveStudioMixer()?.graph.applyConfigs(configs);
+		this.syncPreviewMonitor(configs);
 		this.syncInputStreamsToLiveGraph();
+	}
+
+	// Connection state per input track. The extra track defaults to
+	// app audio, which needs a user pick: until then it reports
+	// 'unconnected' with the reason instead of silent-by-default.
+	inputSourceState(trackId: string): InputSourceState {
+		const cfg = this.lastConfigs.find((c) => c.id === trackId);
+		const source = (cfg && this.desiredInputSources.get(cfg.kind)) ?? cfg?.inputSource ?? null;
+		if (this.inputStreams.has(trackId)) {
+			return {trackId, source, state: 'connected', reason: null};
+		}
+		// During a call the processor feeds fixed-mono directly.
+		if (trackId === 'fixed-mono' && getLiveStudioMixer()?.mode === 'publish') {
+			return {trackId, source, state: 'connected', reason: null};
+		}
+		return {
+			trackId,
+			source,
+			state: 'unconnected',
+			reason:
+				source === 'アプリ音声（ステレオ）'
+					? 'アプリ音声が未選択です（IN選択でアプリを選ぶと接続されます）'
+					: '入力ソースが未接続です',
+		};
+	}
+
+	safetyValveState(): Record<string, SafetyValveTrackState> {
+		return getLiveStudioMixer()?.graph.safetyValveState() ?? {};
+	}
+
+	// Facade-level subscription: the panel subscribes before any graph
+	// exists and must keep receiving state across preview -> publish
+	// graph swaps, so listeners live here and forwarding re-attaches
+	// to whichever graph is live (attachSafetyForwarding).
+	subscribeSafetyValve(
+		listener: (state: Record<string, SafetyValveTrackState>) => void,
+	): () => void {
+		this.safetyListeners.add(listener);
+		this.attachSafetyForwarding();
+		return () => this.safetyListeners.delete(listener);
+	}
+
+	private attachSafetyForwarding(): void {
+		this.safetyForwardUnsubscribe?.();
+		this.safetyForwardUnsubscribe = null;
+		const live = getLiveStudioMixer();
+		if (!live) return;
+		this.safetyForwardUnsubscribe = live.graph.subscribeSafetyValve((state) => {
+			for (const listener of this.safetyListeners) listener(state);
+		});
+		const state = live.graph.safetyValveState();
+		for (const listener of this.safetyListeners) listener(state);
+	}
+
+	manualResetSafetyValve(trackId: string): void {
+		getLiveStudioMixer()?.graph.manualResetSafetyValve(trackId);
+	}
+
+	sampleRateStatus(): SampleRateStatus | null {
+		return getLiveStudioMixer()?.graph.sampleRateStatus() ?? null;
 	}
 
 	refreshPluginParams(): void {
@@ -1247,13 +1689,33 @@ class StudioEngineFacade {
 		return dest.stream;
 	}
 
+	// Publish graph registered (call joined): destroy the preview so it
+	// never stacks beside publish. Extra-stereo capture follows to the
+	// publish graph; the preview mic stops (processor owns the call mic,
+	// fixed-mono must not get two inputs).
+	handlePublishRegistered(): void {
+		this.attachSafetyForwarding();
+		if (!this.previewGraph) return;
+		this.syncInputStreamsToLiveGraph();
+		this.closePreview(new Set(['extra-stereo']));
+	}
+
 	// Internal preview teardown (panel unmount only; not a user-facing
 	// mixer enable/disable). During a call the publish graph keeps running.
-	closePreview(): void {
+	// keepTrackIds: input captures already re-pointed at the publish
+	// graph stay alive under the same single owner.
+	closePreview(keepTrackIds?: Set<string>): void {
 		if (!this.previewGraph) return;
-		for (const trackId of [...this.inputStreams.keys()]) this.stopInputStream(trackId);
-		for (const s of this.streams) for (const t of s.getTracks()) t.stop();
-		this.streams = [];
+		for (const trackId of [...this.inputStreams.keys()]) {
+			if (!keepTrackIds?.has(trackId)) this.stopInputStream(trackId);
+		}
+		if (this.previewMonitorConnected && this.previewDestination) {
+			try {
+				this.previewGraph.masterOut.disconnect(this.previewDestination);
+			} catch { /* already disconnected */ }
+			this.previewMonitorConnected = false;
+		}
+		this.previewDestination = null;
 		this.previewUnregister?.();
 		this.previewUnregister = null;
 		this.previewGraph.dispose();

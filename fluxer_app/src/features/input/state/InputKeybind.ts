@@ -232,6 +232,11 @@ const STORE_VERSION = 5 as const;
 const GLOBAL_KEYBIND_DEFAULT_MIGRATION_KEY = 'Keybind:globalDefaultMigration:v1';
 const BUILTIN_DISABLE_MARKER_MIGRATION_KEY = 'Keybind:builtinDisableMarkerMigration:v1';
 const CTRL_ALT_DEFAULTS_KEY = 'Keybind:ctrlAltDefaults:v1';
+// One-time legacy shortcut reset (spec: 元々あるショートカットキーは削除し、
+// 既存の割当を残さず一から割り当てられるようにする。PTTの右Ctrl割当だけは
+// 最初から設定しておく). Saved custom assignments from before this reset
+// are cleared exactly once; assignments made afterwards are kept.
+const LEGACY_SHORTCUT_RESET_KEY = 'Keybind:legacyShortcutReset:v1';
 const createBuiltinDisableMarker = (
 	action: string,
 	global: boolean | undefined,
@@ -1253,6 +1258,20 @@ class Keybind {
 		AppStorage.setItem(BUILTIN_DISABLE_MARKER_MIGRATION_KEY, '1');
 	}
 
+	private migrateLegacyShortcutReset(): void {
+		if (AppStorage.getItem(LEGACY_SHORTCUT_RESET_KEY) === '1') return;
+		// Keep only an explicit right-Ctrl push-to-talk assignment; every
+		// other saved assignment is a legacy default and is cleared so
+		// binding starts from scratch (PTT right Ctrl is the default).
+		this.customKeybinds = this.customKeybinds.filter(
+			(entry) =>
+				entry.action === 'voice_push_to_talk' &&
+				(entry.combo.code === 'ControlRight' || entry.combo.key === 'Control'),
+		);
+		AccountKeybinds.reset();
+		AppStorage.setItem(LEGACY_SHORTCUT_RESET_KEY, '1');
+	}
+
 	private migrateRenamedKeybindActions(): void {
 		if (!this.customKeybinds.some((entry) => entry.action !== null && !isKeybindCommand(entry.action))) return;
 		this.customKeybinds = this.customKeybinds.flatMap((entry) => {
@@ -1281,6 +1300,7 @@ class Keybind {
 					this.customKeybinds = [];
 				}
 				this.adoptCtrlAltDefaultsDecision();
+				this.migrateLegacyShortcutReset();
 				this.migrateGlobalCapableKeybindsToGlobal();
 				this.migrateEmptyCustomKeybindsToBuiltinDisableMarkers();
 				this.migrateRenamedKeybindActions();

@@ -4,19 +4,19 @@ export interface MainWindowRendererGoneContext {
 	platform: NodeJS.Platform;
 	isQuitting: boolean;
 	isMainWindowHidden: boolean;
-	closeToTrayEnabled: boolean;
+	hideOnCloseEnabled: boolean;
 	reloadedRecently: boolean;
 }
 
 export type MainWindowRendererGoneAction = 'reload' | 'defer-reload' | 'ignore' | 'quit';
 
-function isRecoverableHiddenCloseToTrayReason(details: Electron.RenderProcessGoneDetails): boolean {
+function isRecoverableHiddenWindowReason(details: Electron.RenderProcessGoneDetails): boolean {
 	return details.reason === 'clean-exit' || details.reason === 'killed';
 }
 
-function shouldKeepHiddenCloseToTrayWindowAlive(context: MainWindowRendererGoneContext): boolean {
+function shouldKeepHiddenWindowAlive(context: MainWindowRendererGoneContext): boolean {
 	return (
-		context.platform === 'darwin' && !context.isQuitting && context.isMainWindowHidden && context.closeToTrayEnabled
+		context.platform === 'darwin' && !context.isQuitting && context.isMainWindowHidden && context.hideOnCloseEnabled
 	);
 }
 
@@ -27,11 +27,11 @@ export function getMainWindowRendererGoneAction(
 	if (context.isQuitting) {
 		return 'ignore';
 	}
-	if (shouldKeepHiddenCloseToTrayWindowAlive(context)) {
+	if (shouldKeepHiddenWindowAlive(context)) {
 		if (context.reloadedRecently) {
 			return 'defer-reload';
 		}
-		if (isRecoverableHiddenCloseToTrayReason(details)) {
+		if (isRecoverableHiddenWindowReason(details)) {
 			return 'reload';
 		}
 	}

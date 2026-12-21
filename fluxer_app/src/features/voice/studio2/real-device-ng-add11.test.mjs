@@ -58,10 +58,10 @@ test('camera section is fault isolated; share controls stay reachable', () => {
 	assert.ok(panel.indexOf('画面共有・音声共有') < panel.indexOf('<AppErrorBoundary'));
 });
 
-test('panel switcher and share controls have no stale-state traps', () => {
-	// No duplicate style keys in the panel tab button (later key silently won).
-	const buttonStyle = voiceVideoTab.match(/data-flx=\{`user\.voice-video-tab\.panel-tab\.\$\{tab\.id\}`\}/);
-	assert.ok(buttonStyle);
+test('no panel switcher (single settings entry) and share controls have no stale-state traps', () => {
+	// 全部修正C: the voice_video pill switcher was a duplicate entry and
+	// is removed; audio/video/Discord tabs are the only entries.
+	assert.doesNotMatch(voiceVideoTab, /PANEL_TABS|panel-tab/);
 	assert.doesNotMatch(voiceVideoTab, /fontWeight: 600,\s*\n\s*color: 'inherit',\s*\n\s*fontWeight:/);
 	// Share controls use the real publish flows; stop goes through the
 	// media engine instead of a local capture handle.

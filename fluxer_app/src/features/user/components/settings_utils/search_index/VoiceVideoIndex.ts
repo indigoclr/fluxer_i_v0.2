@@ -134,7 +134,7 @@ const PEER_TO_PEER_DESCRIPTOR = msg({
 export const voiceVideoIndex: Array<SearchableSettingDescriptor> = [
 	{
 		id: 'voice-video-new-device-alerts',
-		tabType: 'voice_video',
+		tabType: 'audio_settings',
 		sectionId: 'audio',
 		label: SHOW_NEW_DEVICE_ALERTS_DESCRIPTOR,
 		keywords: [DEVICE_ALERTS_DESCRIPTOR, AUDIO_DEVICE_ALERTS_DESCRIPTOR, NEW_MICROPHONE_DESCRIPTOR],
@@ -144,7 +144,7 @@ export const voiceVideoIndex: Array<SearchableSettingDescriptor> = [
 	},
 	{
 		id: 'voice-video-connection-volume-controls',
-		tabType: 'voice_video',
+		tabType: 'audio_settings',
 		sectionId: 'audio',
 		label: CONNECTION_VOLUME_CONTROLS_DESCRIPTOR,
 		keywords: [PER_DEVICE_VOLUME_DESCRIPTOR, DEVICE_VOLUME_DESCRIPTOR, VOLUME_SLIDERS_DESCRIPTOR],
@@ -154,8 +154,8 @@ export const voiceVideoIndex: Array<SearchableSettingDescriptor> = [
 	},
 	{
 		id: 'voice-video-screen-share-codec',
-		tabType: 'voice_video',
-		sectionId: 'video',
+		tabType: 'video_settings',
+		sectionId: 'studio-video',
 		label: SCREEN_SHARE_CODEC_DESCRIPTOR,
 		keywords: [SCREEN_SHARING_CODEC_DESCRIPTOR, CODEC_DESCRIPTOR, VIDEO_CODEC_DESCRIPTOR],
 		description: CHOOSE_THE_VIDEO_CODEC_FOR_SCREEN_SHARING_DESCRIPTOR,
@@ -164,8 +164,8 @@ export const voiceVideoIndex: Array<SearchableSettingDescriptor> = [
 	},
 	{
 		id: 'voice-video-screen-share-av1-opt-in',
-		tabType: 'voice_video',
-		sectionId: 'video',
+		tabType: 'video_settings',
+		sectionId: 'studio-video',
 		label: ALLOW_AV1_SCREEN_SHARE_DESCRIPTOR,
 		keywords: [AV1_KEYWORD_DESCRIPTOR, CODEC_DESCRIPTOR, VIDEO_CODEC_DESCRIPTOR],
 		description: ADVANCED_CODEC_COMPATIBILITY_NOTE_DESCRIPTOR,
@@ -174,8 +174,8 @@ export const voiceVideoIndex: Array<SearchableSettingDescriptor> = [
 	},
 	{
 		id: 'voice-video-screen-share-hevc-opt-in',
-		tabType: 'voice_video',
-		sectionId: 'video',
+		tabType: 'video_settings',
+		sectionId: 'studio-video',
 		label: ALLOW_HEVC_SCREEN_SHARE_DESCRIPTOR,
 		keywords: [HEVC_KEYWORD_DESCRIPTOR, CODEC_DESCRIPTOR, VIDEO_CODEC_DESCRIPTOR],
 		description: ADVANCED_CODEC_COMPATIBILITY_NOTE_DESCRIPTOR,
@@ -184,8 +184,8 @@ export const voiceVideoIndex: Array<SearchableSettingDescriptor> = [
 	},
 	{
 		id: 'voice-video-screen-share-preview-behavior',
-		tabType: 'voice_video',
-		sectionId: 'video',
+		tabType: 'video_settings',
+		sectionId: 'studio-video',
 		label: SCREEN_SHARE_PREVIEW_BEHAVIOR_DESCRIPTOR,
 		keywords: [
 			SCREEN_SHARE_PREVIEW_DESCRIPTOR,
@@ -199,8 +199,8 @@ export const voiceVideoIndex: Array<SearchableSettingDescriptor> = [
 	},
 	{
 		id: 'voice-video-screen-share-encoder-controls',
-		tabType: 'voice_video',
-		sectionId: 'video',
+		tabType: 'video_settings',
+		sectionId: 'studio-video',
 		label: SCREEN_SHARE_ENCODER_CONTROLS_DESCRIPTOR,
 		keywords: [
 			ENCODER_PATH_DESCRIPTOR,
@@ -235,7 +235,7 @@ export const voiceVideoIndex: Array<SearchableSettingDescriptor> = [
 	},
 	{
 		id: 'voice-video-skip-p2p-join-confirm',
-		tabType: 'voice_video',
+		tabType: 'audio_settings',
 		sectionId: 'in-call-behavior',
 		label: VOICE_P2P_ALWAYS_AGREE_SETTING_DESCRIPTOR,
 		keywords: [PEER_TO_PEER_DESCRIPTOR],
