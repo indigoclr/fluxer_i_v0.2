@@ -30,8 +30,22 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
+      # CRLF guard (do not remove): windows-latest defaults to CRLF checkout,
+      # which breaks LF-assuming CSS string matching (GenerateThemeVariables
+      # Skeleton surface invariants, build #12) and bash scripts.
+      - name: Disable CRLF conversion
+        shell: pwsh
+        run: git config --global core.autocrlf false
+
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Renormalize line endings to LF
+        shell: bash
+        run: |
+          git add --renormalize . || true
+          git checkout -- . || true
+          if grep -rlU $'\r' --include='*.css' fluxer_app/src | head -1 | grep -q .; then echo 'CRLF remains in CSS'; exit 1; fi
 
       - name: Set up Node.js
         uses: actions/setup-node@v4

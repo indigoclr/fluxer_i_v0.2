@@ -1,4 +1,4 @@
-* text=auto
+* text=auto eol=lf
 fluxer_static/** -text -diff
 fluxer_static/**/*.md text diff
 fluxer_static/*.sh text eol=lf diff
