@@ -91,6 +91,7 @@ const electronExternals = [
 	'@fluxer/gateway-socket',
 	'@fluxer/hardware-encoder',
 	'@fluxer/webauthn',
+	'@fluxer/vst3-host',
 	'hunspell-asm',
 ];
 class UnsupportedDesktopBuildArgumentError extends Error {
@@ -371,6 +372,11 @@ function expectedNativeRuntimeArtifactsForArch(platform, arch) {
 		relativePath: `gateway-socket.${tag}.node`,
 		runtimeFiles: ['index.js', 'loader-diagnostics.cjs'],
 	});
+	artifacts.push({
+		label: '@fluxer/vst3-host',
+		relativePath: `vst3-host.${tag}.node`,
+		runtimeFiles: ['index.js', 'loader-diagnostics.cjs'],
+	});
 	if (platform === 'darwin') {
 		artifacts.push({
 			label: '@fluxer/mac-app-audio',
@@ -565,6 +571,10 @@ function buildNativeAddons() {
 	buildNativeAddon({
 		label: '@fluxer/gateway-socket',
 		dirName: 'gateway-socket',
+	});
+	buildNativeAddon({
+		label: '@fluxer/vst3-host',
+		dirName: 'vst3-host',
 	});
 	if (process.platform === 'darwin') {
 		buildNativeAddon({

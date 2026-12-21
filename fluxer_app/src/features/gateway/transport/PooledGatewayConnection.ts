@@ -59,7 +59,6 @@ import {ResetClientStateReason, resetClientState} from '@app/features/platform/s
 import {Logger} from '@app/features/platform/utils/AppLogger';
 import {getGatewayClientProperties} from '@app/features/platform/utils/ClientInfo';
 import LocalPresence from '@app/features/presence/state/LocalPresence';
-import QuickSwitcher from '@app/features/search/state/QuickSwitcher';
 import ThreadSubscriptions from '@app/features/threads/state/ThreadSubscriptions';
 import RollingTypingStore from '@app/features/typing/rolling/RollingTypingStore';
 import LayerManager from '@app/features/ui/state/LayerManager';
@@ -941,8 +940,7 @@ export class PooledGatewayConnection {
 		ThreadSubscriptions.handleConnectionReady();
 		LocalPresence.updatePresence();
 		RollingTypingStore.reset();
-		QuickSwitcher.recomputeIfOpen();
-		this.flushPendingGuildSync();
+			this.flushPendingGuildSync();
 		void import('@app/features/member/state/GuildMembers').then((module) => {
 			module.default.handleConnectionResumed();
 		});

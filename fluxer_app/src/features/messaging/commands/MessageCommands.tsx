@@ -969,8 +969,8 @@ export function showDeleteConfirmation(
 	const showSafetyTeamReportToggle =
 		canReportMessage(message) && Permission.can(Permissions.MANAGE_MESSAGES, {channelId: message.channelId});
 	if (showSafetyTeamReportToggle) {
-		RuntimeConfig.revalidateDiscovery().catch((error: unknown) => {
-			logger.warn('Failed to refresh discovery for the delete confirmation:', error);
+		RuntimeConfig.revalidateInstanceSnapshot().catch((error: unknown) => {
+			logger.warn('Failed to refresh the instance snapshot for the delete confirmation:', error);
 		});
 	}
 	ModalCommands.push(

@@ -22,7 +22,7 @@ export function derivePathStack(path: string): Array<string> {
 		.filter((s) => s.length > 0);
 	if (segments[0] !== 'channels' || segments.length < 2) return [];
 	const root = segments[1];
-	if (root === '@me' || root === '@favorites' || root === '@explore' || root === '@discover') {
+	if (root === '@me' || root === '@favorites') {
 		const stack: Array<string> = [];
 		if (root !== '@me') stack.push('/channels/@me');
 		stack.push(`/channels/${root}`);

@@ -2,11 +2,14 @@
 
 import type React from 'react';
 import {useCallback, useEffect, useState} from 'react';
+import Modal from '@app/features/ui/state/Modal';
+import {discordApi} from './discordApi';
 
 // Discord mode screen (CHECKLIST: モード自体の画面になる。設定画面止まりで
 // ない). Server rail / channel list / chat / member list, display names
 // only (never IDs), right-click menus, Esc/close returns to the main
-// screen. The bot token is session-memory only, never persisted or echoed.
+// screen. The bot token is shared with Discord settings via the single studio
+// profile (portable data folder) and auto-connects on open.
 
 interface Guild {
 	id: string;
@@ -30,8 +33,30 @@ interface Message {
 
 const displayNameOf = (m: Member): string => m.nick || m.user.global_name || m.user.username;
 
+const STUDIO_PROFILE_STORAGE_KEY = 'studio2-profile-v1';
+function loadSavedToken(): string {
+	try {
+		const raw = window.localStorage.getItem(STUDIO_PROFILE_STORAGE_KEY);
+		const parsed = raw ? (JSON.parse(raw) as {discord?: {botToken?: string}}) : {};
+		return parsed.discord?.botToken ?? '';
+	} catch {
+		return '';
+	}
+}
+function saveToken(token: string): void {
+	try {
+		const raw = window.localStorage.getItem(STUDIO_PROFILE_STORAGE_KEY);
+		const profile = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+		profile.discord = {...((profile.discord as Record<string, unknown>) ?? {}), botToken: token};
+		window.localStorage.setItem(STUDIO_PROFILE_STORAGE_KEY, JSON.stringify(profile));
+	} catch {
+		// in-memory only
+	}
+}
+
 export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => void}> = ({onClose, onOpenSettings}) => {
-	const [token, setToken] = useState('');
+	const [token, setTokenState] = useState(loadSavedToken);
+	const setToken = (v: string) => { setTokenState(v); saveToken(v); };
 	const [guilds, setGuilds] = useState<Array<Guild>>([]);
 	const [guildId, setGuildId] = useState<string | null>(null);
 	const [channels, setChannels] = useState<Array<Channel>>([]);
@@ -44,28 +69,25 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 
 	useEffect(() => {
 		const key = (e: KeyboardEvent) => {
-			if (e.key === 'Escape') onClose();
+			// Settings opened from Discord mode sits above it (modal z-index);
+			// Esc there closes settings only, never the mode underneath.
+			if (e.key === 'Escape' && !Modal.hasModalOfModalType('user-settings')) onClose();
 		};
 		window.addEventListener('keydown', key);
 		return () => window.removeEventListener('keydown', key);
 	}, [onClose]);
 
 	const api = useCallback(
-		async (path: string, init?: RequestInit) => {
-			const res = await fetch(`https://discord.com/api/v10${path}`, {
-				...init,
-				headers: {Authorization: `Bot ${token}`, 'Content-Type': 'application/json', ...(init?.headers ?? {})},
-			});
-			if (!res.ok) throw new Error(`Discord API ${res.status}`);
-			return res.status === 204 ? null : res.json();
-		},
+		(path: string, init?: {method?: string; body?: string}) => discordApi(token, path, init),
 		[token],
 	);
 
 	const loadGuild = useCallback(
 		async (id: string) => {
 			setGuildId(id);
-			const ch = (await api(`/guilds/${id}/channels`)) as Array<Channel>;
+			const ch = ((await api(`/guilds/${id}/channels`)) as Array<Channel & {position?: number}>)
+				.slice()
+				.sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
 			setChannels(ch);
 			const firstText = ch.find((c) => c.type === 0);
 			setChannelId(firstText?.id ?? null);
@@ -90,6 +112,11 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 			setStatus(`接続失敗: ${e instanceof Error ? e.message : String(e)}`);
 		}
 	};
+
+	useEffect(() => {
+		if (token.trim() && guilds.length === 0) void connect();
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, []);
 
 	const openChannel = async (c: Channel) => {
 		if (c.type === 2) {
@@ -123,7 +150,7 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 		<div
 			role="dialog"
 			aria-label="Discordモード"
-			style={{position: 'fixed', inset: 0, zIndex: 900, display: 'flex', background: 'var(--background-primary, #121214)', color: 'var(--text-primary)'}}
+			style={{position: 'fixed', top: 'var(--native-titlebar-height, 32px)', left: 0, right: 0, bottom: 0, zIndex: 900, display: 'flex', background: 'var(--background-primary, #121214)', color: 'var(--text-primary)'}}
 			onClick={() => setMenu(null)}
 			data-flx="discord.mode"
 		>
@@ -198,7 +225,7 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 				</div>
 				{guilds.length === 0 && (
 					<div style={{display: 'flex', gap: 8, padding: 16, alignItems: 'center'}}>
-						<input type="password" aria-label="ボットトークン" placeholder="ボットトークン（保存しません）" value={token} autoComplete="off" onChange={(e) => setToken(e.target.value)} style={{flex: 1, minHeight: 40, padding: '8px 12px', borderRadius: 8, border: '1px solid var(--background-modifier-accent)', background: 'var(--background-secondary)', color: 'inherit'}} />
+						<input type="password" aria-label="ボットトークン" placeholder="ボットトークン（保存され、Discord設定と共有）" value={token} autoComplete="off" onChange={(e) => setToken(e.target.value)} style={{flex: 1, minHeight: 40, padding: '8px 12px', borderRadius: 8, border: '1px solid var(--background-modifier-accent)', background: 'var(--background-secondary)', color: 'inherit'}} />
 						<button type="button" disabled={!token} onClick={() => void connect()} style={{minHeight: 40, padding: '8px 16px', borderRadius: 8, border: 'none', cursor: 'pointer', background: 'var(--brand-primary, #5865f2)', color: '#fff', fontWeight: 700}}>
 							接続
 						</button>

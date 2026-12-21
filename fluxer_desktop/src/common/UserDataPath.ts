@@ -86,7 +86,9 @@ function resolveUserDataPaths(channel: BuildChannel): {
 }
 
 export function isPortableMode(): boolean {
-	return portableMode;
+	// Lazy detection: some callers (shortcut repair) run before
+	// configureUserDataPath, and portable guards must hold there too.
+	return portableMode || detectPortableMode();
 }
 
 export function configureUserDataPath(): UserDataPaths {
@@ -104,20 +106,20 @@ export function configureUserDataPath(): UserDataPaths {
 	}
 	app.setPath('userData', base);
 	if (portable) {
-		try {
-			app.setPath('sessionData', path.join(base, 'session'));
-			fs.mkdirSync(path.join(base, 'session'), {recursive: true});
-		} catch {}
-		try {
-			const logsPath = path.join(base, 'logs');
-			app.setPath('logs', logsPath);
-			fs.mkdirSync(logsPath, {recursive: true});
-		} catch {}
-		try {
-			const crashDumpsPath = path.join(base, 'crash-dumps');
-			app.setPath('crashDumps', crashDumpsPath);
-			fs.mkdirSync(crashDumpsPath, {recursive: true});
-		} catch {}
+		// Complete portable: every writable Electron path lives inside the
+		// app folder. Fail loudly instead of silently leaking to %APPDATA%.
+		const sessionPath = path.join(base, 'session');
+		fs.mkdirSync(sessionPath, {recursive: true});
+		app.setPath('sessionData', sessionPath);
+		const logsPath = path.join(base, 'logs');
+		fs.mkdirSync(logsPath, {recursive: true});
+		app.setPath('logs', logsPath);
+		const crashDumpsPath = path.join(base, 'crash-dumps');
+		fs.mkdirSync(crashDumpsPath, {recursive: true});
+		app.setPath('crashDumps', crashDumpsPath);
+		const tempPath = path.join(base, 'temp');
+		fs.mkdirSync(tempPath, {recursive: true});
+		app.setPath('temp', tempPath);
 	}
 	configuredPaths = {
 		channel,

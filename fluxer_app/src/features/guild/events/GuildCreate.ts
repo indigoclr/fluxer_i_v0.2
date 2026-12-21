@@ -21,7 +21,6 @@ import SelectedGuild from '@app/features/navigation/state/SelectedGuild';
 import Permission from '@app/features/permissions/state/Permission';
 import Presence from '@app/features/presence/state/Presence';
 import ReadStates from '@app/features/read_state/state/ReadStates';
-import QuickSwitcher from '@app/features/search/state/QuickSwitcher';
 import ChannelThreads from '@app/features/threads/state/ChannelThreads';
 import ThreadGuilds from '@app/features/threads/state/ThreadGuilds';
 import Nagbar from '@app/features/ui/state/Nagbar';
@@ -89,7 +88,6 @@ export function handleGuildCreate(data: GuildReadyData, _context: GatewayHandler
 	UserGuildSettings.handleGuildCreate({id: data.id});
 	GuildVerification.handleGuildCreate({id: data.id});
 	MemberSearch.handleGuildCreate(data.id);
-	QuickSwitcher.recomputeIfOpen();
 	if (!isSync) BookmarkCommands.handleGuildAdded(data.id);
 	const selectedId = SelectedGuild.selectedGuildId;
 	if (!isSync && selectedId === data.id && selectedId !== FAVORITES_GUILD_ID) {

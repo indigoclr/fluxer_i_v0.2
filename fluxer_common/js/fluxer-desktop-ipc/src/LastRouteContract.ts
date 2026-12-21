@@ -22,8 +22,13 @@ export function isRestorableDesktopRoutePath(value: unknown): value is string {
 	if (value.includes('\\')) return false;
 	if (value.includes('://')) return false;
 	if (containsControlCharacter(value)) return false;
-	for (const segment of value.split('/')) {
+	const segments = value.split('/');
+	for (const segment of segments) {
 		if (segment === '..') return false;
+	}
+	if (segments[1] === 'channels') {
+		const root = (segments[2] ?? '').split(/[?#]/u)[0] ?? '';
+		if (root.startsWith('@') && root !== '@me' && root !== '@favorites') return false;
 	}
 	return true;
 }

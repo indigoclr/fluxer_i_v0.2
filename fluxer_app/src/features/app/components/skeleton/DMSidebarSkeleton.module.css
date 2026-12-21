@@ -2,7 +2,7 @@
 
 .container {
 	display: grid;
-	grid-template-rows: auto 1fr auto;
+	grid-template-rows: 1fr auto;
 	height: calc(100% - var(--layout-user-area-reserved-height, 0px));
 	min-height: 0;
 	width: var(--layout-sidebar-width);
@@ -18,17 +18,6 @@
 :global(html.platform-native) .container {
 	border-start-start-radius: clamp(0.5rem, 1.2vw, 0.875rem);
 	background-clip: padding-box;
-}
-
-.header {
-	display: flex;
-	box-sizing: border-box;
-	align-items: center;
-	height: var(--layout-header-height);
-	min-height: var(--layout-header-height);
-	min-width: 0;
-	padding: 0 var(--spacing-2);
-	border-bottom: 0.0625rem solid var(--user-area-divider-color);
 }
 
 .mobileHeader {

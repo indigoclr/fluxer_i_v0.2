@@ -20,7 +20,6 @@ import {
 	type KeybindCommand,
 } from '@app/features/input/state/input_keybind/KeybindCommands';
 import type {Account} from '@app/features/platform/state/AuthSession';
-import QuickSwitcher from '@app/features/search/state/QuickSwitcher';
 import * as ToastCommands from '@app/features/ui/commands/ToastCommands';
 import type {DesktopTabsAPI, DesktopTabsFocusTarget} from '@fluxer/desktop_ipc/src/DesktopTabsContract';
 import type {I18n} from '@lingui/core';
@@ -73,7 +72,6 @@ function registerDesktopTabsAccountHandlers(host: HandlerHost, bridge: DesktopTa
 	const focus = (target: DesktopTabsFocusTarget) => () => bridge.focusAccount(target);
 	const bindings: Array<[KeybindCommand, () => void]> = [
 		['system_open_account_switcher', focus({rail: true})],
-		['nav_quick_switcher_accounts', focus({rail: true})],
 		['system_switch_account_next', focus({direction: 'next'})],
 		['system_switch_account_prev', focus({direction: 'prev'})],
 		['system_switch_account_recent', focus({direction: 'recent'})],
@@ -117,11 +115,6 @@ export function registerAccountKeybindHandlers(host: HandlerHost, i18n: I18n): v
 		void jumpToNewestOtherAccountMention(i18n).catch((error: unknown) => {
 			host.logger.error('Failed to jump to the newest mention on another account', error);
 		});
-	});
-	host.register('nav_quick_switcher_accounts', ({type}) => {
-		if (type !== 'press') return;
-		if (QuickSwitcher.getIsOpen()) QuickSwitcher.hide();
-		else QuickSwitcher.show({scope: 'other_accounts'});
 	});
 	for (const [slotIndex, action] of ACCOUNT_SWITCHER_SLOT_ACTIONS.entries()) {
 		host.register(action, ({type}) => {

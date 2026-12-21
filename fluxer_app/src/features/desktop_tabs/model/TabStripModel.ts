@@ -138,8 +138,14 @@ function clampSplitRatio(ratio: number): number {
 	return Math.min(SPLIT_MAX_RATIO, Math.max(SPLIT_MIN_RATIO, ratio));
 }
 
+const RESTORABLE_CHANNEL_SCOPE_ROOTS: ReadonlySet<string> = new Set(['@me', '@favorites']);
+
 function isRestorableRoute(route: unknown): route is string {
-	return typeof route === 'string' && route.startsWith('/') && !route.startsWith('//');
+	if (typeof route !== 'string' || !route.startsWith('/') || route.startsWith('//')) return false;
+	const path = route.split(/[?#]/u)[0] ?? route;
+	if (!path.startsWith(CHANNEL_ROUTE_PREFIX)) return true;
+	const root = path.slice(CHANNEL_ROUTE_PREFIX.length).split('/')[0] ?? '';
+	return !root.startsWith('@') || RESTORABLE_CHANNEL_SCOPE_ROOTS.has(root);
 }
 
 function readStoredTabs(value: unknown, limit: number, refOf: AccountRefReader): Array<LocationTab> {
@@ -206,7 +212,7 @@ export class TabStripModel {
 	split: LocationSplit | null = null;
 	splitFocus: SplitSide = 'left';
 	splitDropSide: SplitSide | null = null;
-	newTabTarget: NewTabTarget = 'quick_switcher';
+	newTabTarget: NewTabTarget = 'home';
 	activeId: string | null = null;
 	capRefusals = 0;
 	private readonly host: TabStripHost;

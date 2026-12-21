@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import {createChildLogger} from '@electron/common/Logger';
+import {isPortableMode} from '@electron/common/UserDataPath';
 import {onLocaleChange, t} from '@electron/main/MainI18n';
 import {app} from 'electron';
 
@@ -75,6 +76,8 @@ let installed = false;
 
 function refreshJumpList(): void {
 	if (process.platform !== 'win32') return;
+	// Portable: JumpList data lives outside the app folder.
+	if (isPortableMode()) return;
 	try {
 		const ok = app.setUserTasks(buildTasks());
 		if (!ok) {

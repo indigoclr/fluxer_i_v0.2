@@ -16,7 +16,6 @@ test('main screen user area has a visible mixer entry button', () => {
 	assert.match(userArea, /ミキサー/);
 	assert.match(userArea, /studio-mixer-button/);
 	assert.match(userArea, /Discordモード/);
-	assert.match(userArea, /開発用デバッグログ/);
 	assert.match(userArea, /openStudioSettingsModal\('discord_settings'\)/);
 });
 

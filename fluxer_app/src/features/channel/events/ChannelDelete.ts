@@ -14,7 +14,6 @@ import MentionFeed from '@app/features/notification/state/MentionFeed';
 import Permission from '@app/features/permissions/state/Permission';
 import {currentInstanceTarget} from '@app/features/platform/transport/InstanceHTTP';
 import ReadStates from '@app/features/read_state/state/ReadStates';
-import QuickSwitcher from '@app/features/search/state/QuickSwitcher';
 import Slowmode from '@app/features/slowmode/state/Slowmode';
 import ChannelThreads from '@app/features/threads/state/ChannelThreads';
 import * as PiPCommands from '@app/features/ui/commands/PiPCommands';
@@ -53,5 +52,4 @@ export function handleChannelDelete(data: ChannelDeletePayload, _context: Gatewa
 	ChannelThreads.handleParentDelete(data.id);
 	cleanupChannelLocalState(data as Channel);
 	Messages.handleCleanup();
-	QuickSwitcher.recomputeIfOpen();
 }

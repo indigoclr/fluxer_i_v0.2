@@ -169,26 +169,3 @@ export const DebugLogSection: React.FC = () => {
 };
 
 export default DebugLogSection;
-
-
-// Popup form (CHECKLIST/reference: 音声デバッグ popup, same single entry).
-export const DebugLogPopup: React.FC<{onClose: () => void}> = ({onClose}) => {
-	useEffect(() => {
-		const key = (e: KeyboardEvent) => {
-			if (e.key === 'Escape') onClose();
-		};
-		window.addEventListener('keydown', key);
-		return () => window.removeEventListener('keydown', key);
-	}, [onClose]);
-	return (
-		<div role="dialog" aria-label="開発用デバッグログ" style={{position: 'fixed', inset: 0, zIndex: 900, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center'}} onClick={onClose} data-flx="voice.studio2.debug-log.popup">
-			<div style={{width: 'min(94vw, 860px)', maxHeight: '90vh', overflowY: 'auto', background: 'var(--background-primary, #121214)', color: 'var(--text-primary)', borderRadius: 8, padding: 16, boxSizing: 'border-box'}} onClick={(e) => e.stopPropagation()}>
-				<div style={{display: 'flex', alignItems: 'center', height: 32}}>
-					<strong style={{flex: 1}}>開発用デバッグログ</strong>
-					<button type="button" aria-label="開発用デバッグログを閉じる" title="閉じる (Esc)" onClick={onClose} style={{border: 'none', background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: 16}}>✕</button>
-				</div>
-				<DebugLogSection data-flx="voice.studio2.debug-log.popup.section" />
-			</div>
-		</div>
-	);
-};

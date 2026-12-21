@@ -2,7 +2,6 @@
 
 import {shouldDisableAutofocusOnMobile} from '@app/features/platform/utils/AutofocusUtils';
 import {isTextInputKeyEvent} from '@app/features/platform/utils/IsTextInputKeyEvent';
-import QuickSwitcher from '@app/features/search/state/QuickSwitcher';
 import Modal from '@app/features/ui/state/Modal';
 import {useEffect} from 'react';
 
@@ -37,9 +36,6 @@ export const useSearchInputAutofocus = (inputRef: SearchInputRef) => {
 			inputRef.current?.focus({preventScroll: true});
 		}
 		const handleGlobalKeyDown = (event: KeyboardEvent) => {
-			if (QuickSwitcher.getIsOpen()) {
-				return;
-			}
 			if (shouldBlockDueToModal()) {
 				return;
 			}

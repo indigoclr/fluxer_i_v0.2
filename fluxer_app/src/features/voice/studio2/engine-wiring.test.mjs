@@ -17,5 +17,5 @@ test('master OUT enters existing single publish path via processor',()=>{
  assert.match(proc,/this\.mixerMasterGain\.connect\(this\.destination\)/);
  assert.doesNotMatch(eng,/publishTrack/);});
 test('share real capture',()=>{assert.match(share,/getDisplayMedia/); assert.match(share,/実捕捉/);});
-test('discord real REST display names',()=>{assert.match(disc,/discord\.com\/api\/v10/); assert.match(disc,/users\/@me\/guilds/); assert.doesNotMatch(disc,/未接続）/);});
+test('discord real REST display names',()=>{assert.match(readFileSync('fluxer_desktop/src/main/DiscordApiProxy.ts','utf8'),/discord\.com\/api\/v10/); assert.match(disc,/discordApi/); assert.match(disc,/users\/@me\/guilds/); assert.doesNotMatch(disc,/未接続）/);});
 test('share status from real tracks',()=>{assert.match(share,/getVideoTracks/);});

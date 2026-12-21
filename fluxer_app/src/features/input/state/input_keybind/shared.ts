@@ -127,10 +127,6 @@ export const GO_TO_EIGHTH_COMMUNITY_DESCRIPTOR = msg({
 	message: 'Go to eighth community',
 	comment: 'Keyboard shortcut action label shown in the shortcuts list and keybind editor. Keep short, sentence case.',
 });
-export const TOGGLE_QUICK_SWITCHER_DESCRIPTOR = msg({
-	message: 'Toggle quick switcher',
-	comment: 'Keyboard shortcut action label shown in the shortcuts list and keybind editor. Keep short, sentence case.',
-});
 export const CREATE_OR_JOIN_A_COMMUNITY_DESCRIPTOR = msg({
 	message: 'Create or join a community',
 	comment: 'Keyboard shortcut action label shown in the shortcuts list and keybind editor. Keep short, sentence case.',
@@ -281,10 +277,6 @@ export const SWITCH_BACK_TO_LAST_ACCOUNT_DESCRIPTOR = msg({
 });
 export const JUMP_TO_NEWEST_OTHER_ACCOUNT_MENTION_DESCRIPTOR = msg({
 	message: 'Jump to the newest mention on another account',
-	comment: 'Keyboard shortcut action label shown in the shortcuts list and keybind editor. Keep short, sentence case.',
-});
-export const SEARCH_OTHER_ACCOUNTS_DESCRIPTOR = msg({
-	message: 'Search other accounts',
 	comment: 'Keyboard shortcut action label shown in the shortcuts list and keybind editor. Keep short, sentence case.',
 });
 export const SWITCH_TO_ACCOUNT_SLOT_DESCRIPTOR = msg({

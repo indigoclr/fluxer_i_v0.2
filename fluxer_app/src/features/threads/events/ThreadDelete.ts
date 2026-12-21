@@ -8,7 +8,6 @@ import Messages from '@app/features/messaging/state/MessagingMessages';
 import Navigation from '@app/features/navigation/state/Navigation';
 import * as RouterUtils from '@app/features/navigation/utils/RouterUtils';
 import ReadStates from '@app/features/read_state/state/ReadStates';
-import QuickSwitcher from '@app/features/search/state/QuickSwitcher';
 import ChannelThreads, {type ThreadDeletePayload} from '@app/features/threads/state/ChannelThreads';
 import ThreadGuilds from '@app/features/threads/state/ThreadGuilds';
 
@@ -25,5 +24,4 @@ export function handleThreadDelete(data: ThreadDeletePayload, _context: GatewayH
 	if (panelOpen && Navigation.guildId && Navigation.channelId) {
 		RouterUtils.replaceWith(Routes.guildChannel(Navigation.guildId, Navigation.channelId));
 	}
-	QuickSwitcher.recomputeIfOpen();
 }

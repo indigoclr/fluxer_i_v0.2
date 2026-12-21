@@ -24,7 +24,6 @@ import * as FileUploadUtils from '@app/features/messaging/utils/FileUploadUtils'
 import {detectPastedSegments, type LookupFunctions} from '@app/features/messaging/utils/PasteSegmentUtils';
 import {isDialogPasteTarget} from '@app/features/messaging/utils/TextInputEditUtils';
 import {canFocusTextarea, safeFocus} from '@app/features/platform/utils/InputFocusManager';
-import QuickSwitcher from '@app/features/search/state/QuickSwitcher';
 import * as ModalCommands from '@app/features/ui/commands/ModalCommands';
 import {modal} from '@app/features/ui/commands/ModalCommands';
 import ContextMenuState from '@app/features/ui/state/ContextMenu';
@@ -227,9 +226,6 @@ export function useChannelComposerPaste({
 				return;
 			}
 			if (isFocused) {
-				return;
-			}
-			if (QuickSwitcher.getIsOpen()) {
 				return;
 			}
 			if (ContextMenuState.contextMenu) {

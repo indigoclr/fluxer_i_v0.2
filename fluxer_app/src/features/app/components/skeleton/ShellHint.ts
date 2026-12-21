@@ -111,7 +111,6 @@ const RAIL_ITEM_INDICATOR_CODES: Readonly<Record<SkeletonGuildRailItemIndicator,
 	[SkeletonGuildRailItemIndicator.UNREAD]: 1,
 	[SkeletonGuildRailItemIndicator.MENTION]: 2,
 });
-const RAIL_BOTTOM_DISCOVERY_BIT = 1;
 const RAIL_BOTTOM_ADD_GUILD_BIT = 2;
 const RAIL_BOTTOM_DOWNLOAD_BIT = 4;
 const RAIL_BOTTOM_HELP_BIT = 8;
@@ -183,7 +182,6 @@ function resolveSelectedTopRowIndex(pathname: string, rail: SkeletonRailProjecti
 
 function resolveRailBottomMask(rail: SkeletonRailProjection): number {
 	let mask = 0;
-	if (rail.discoveryVisible) mask |= RAIL_BOTTOM_DISCOVERY_BIT;
 	if (rail.addGuildVisible) mask |= RAIL_BOTTOM_ADD_GUILD_BIT;
 	if (rail.downloadVisible) mask |= RAIL_BOTTOM_DOWNLOAD_BIT;
 	if (rail.helpVisible) mask |= RAIL_BOTTOM_HELP_BIT;
@@ -281,7 +279,7 @@ export function writeShellHint(): void {
 			ri: rail.organizedItems.slice(0, MAX_RAIL_ORGANIZED_ITEMS).map(encodeRailItem),
 			rgi: rail.selectedItemIndex,
 			rbm: resolveRailBottomMask(rail),
-			rbi: rail.discoveryVisible && Routes.isDiscoverRoute(pathname) ? 0 : NO_SELECTED_ROW_INDEX,
+			rbi: NO_SELECTED_ROW_INDEX,
 			rs: clampRounded(rail.scrollTopPx, 0, MAX_RAIL_SCROLL_TOP_PX),
 			gb: GUILD_BANNER_PLACEMENT_CODES[guildPresentation?.bannerPlacement ?? SkeletonGuildBannerPlacement.NONE],
 			ga: clampRounded(

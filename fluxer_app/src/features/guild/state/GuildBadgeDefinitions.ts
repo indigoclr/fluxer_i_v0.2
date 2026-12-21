@@ -128,10 +128,10 @@ class GuildBadgeDefinitions {
 	}
 
 	get activeVersion(): string | null {
-		const discovery = RuntimeConfig.customBadgesVersion;
-		if (discovery === null) return null;
+		const snapshotVersion = RuntimeConfig.customBadgesVersion;
+		if (snapshotVersion === null) return null;
 		const response = this.responseVersion;
-		return response !== null && isNewerBadgeVersion(response, discovery) ? response : discovery;
+		return response !== null && isNewerBadgeVersion(response, snapshotVersion) ? response : snapshotVersion;
 	}
 
 	private get seeded(): ReadonlyMap<string, {badge: InstanceGuildBadge; index: number}> {
@@ -227,7 +227,7 @@ class GuildBadgeDefinitions {
 		);
 		if (unknown.length === 0) return;
 		for (const id of unknown) this.legacyRevalidatedAt.set(id, now);
-		void RuntimeConfig.revalidateDiscovery().catch(() => undefined);
+		void RuntimeConfig.revalidateInstanceSnapshot().catch(() => undefined);
 	}
 
 	private flush(): void {
@@ -262,7 +262,7 @@ class GuildBadgeDefinitions {
 			}
 			if (isNewerBadgeVersion(responseVersion, active)) {
 				this.responseVersion = responseVersion;
-				this.revalidateDiscovery();
+				this.revalidateInstanceSnapshot();
 			}
 			const current = responseVersion === this.activeVersion;
 			const returned = new Set<string>();
@@ -316,11 +316,11 @@ class GuildBadgeDefinitions {
 		);
 	}
 
-	private revalidateDiscovery(): void {
+	private revalidateInstanceSnapshot(): void {
 		const now = Date.now();
 		if (now - this.lastRevalidateAt < REVALIDATE_COOLDOWN_MS) return;
 		this.lastRevalidateAt = now;
-		void RuntimeConfig.revalidateDiscovery().catch(() => undefined);
+		void RuntimeConfig.revalidateInstanceSnapshot().catch(() => undefined);
 	}
 }
 

@@ -27,9 +27,6 @@ function getHomeFallbackPath(): string | null {
 	if (Accessibility.showFavorites) {
 		return Routes.FAVORITES;
 	}
-	if (RuntimeConfig.discoveryAvailable) {
-		return Routes.DISCOVER;
-	}
 	return null;
 }
 

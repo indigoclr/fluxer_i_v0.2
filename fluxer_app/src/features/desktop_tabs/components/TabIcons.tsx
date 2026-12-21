@@ -29,7 +29,6 @@ import {
 	BellIcon,
 	BookmarkSimpleIcon,
 	ChatCircleIcon,
-	CompassIcon,
 	type Icon,
 	type IconWeight,
 	NotePencilIcon,
@@ -47,7 +46,6 @@ interface TabGlyph {
 const TAB_GLYPHS = {
 	friends: {glyph: UsersIcon, weight: 'fill'},
 	favorites: {glyph: StarIcon, weight: 'fill'},
-	explore: {glyph: CompassIcon, weight: 'fill'},
 	bookmarks: {glyph: BookmarkSimpleIcon, weight: 'fill'},
 	mentions: {glyph: AtIcon, weight: 'bold'},
 	notifications: {glyph: BellIcon, weight: 'fill'},

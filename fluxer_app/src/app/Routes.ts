@@ -2,13 +2,12 @@
 
 import RuntimeConfig from '@app/features/app/state/RuntimeConfig';
 import {marketingUrl} from '@app/features/messaging/utils/MessagingUrlUtils';
-import {OFFICIAL_FEEDBACK_URL} from '@fluxer/instance_bootstrap/src/OfficialInstance';
 
 function hostedMarketingUrl(path: string): string | null {
 	return RuntimeConfig.isSelfHosted() ? null : marketingUrl(path);
 }
 
-const CHANNEL_SCOPE_ROOTS: ReadonlySet<string> = new Set(['@me', '@favorites', '@explore', '@discover']);
+const CHANNEL_SCOPE_ROOTS: ReadonlySet<string> = new Set(['@me', '@favorites']);
 
 function channelsRoot(pathname: string): string | null {
 	return pathname.startsWith('/channels/') ? (pathname.split('/')[2] ?? '') : null;
@@ -34,8 +33,6 @@ export const Routes = {
 	THEME_LOGIN: '/theme/:themeId/login',
 	ME: '/channels/@me',
 	FAVORITES: '/channels/@favorites',
-	DISCOVER: '/channels/@explore',
-	LEGACY_DISCOVER: '/channels/@discover',
 	BOOKMARKS: '/bookmarks',
 	MENTIONS: '/mentions',
 	NOTIFICATIONS: '/notifications',
@@ -48,8 +45,6 @@ export const Routes = {
 	guidelines: (): string | null => RuntimeConfig.guidelinesUrl ?? hostedMarketingUrl('guidelines'),
 	help: (): string | null => hostedMarketingUrl('help'),
 	helpArticle: (slug: string): string | null => hostedMarketingUrl(`help/${slug}`),
-	patchNotes: (): string | null => hostedMarketingUrl('patch-notes'),
-	feedback: (): string | null => (RuntimeConfig.isSelfHosted() ? null : OFFICIAL_FEEDBACK_URL),
 	dmChannel: (channelId: string) => `/channels/@me/${channelId}`,
 	favoritesChannel: (channelId: string) => `/channels/@favorites/${channelId}`,
 	guildMembers: (guildId: string) => `/channels/${guildId}/members`,
@@ -78,8 +73,6 @@ export const Routes = {
 	isHomeRoute: (pathname: string) =>
 		Routes.isDMRoute(pathname) || Routes.isSpecialPage(pathname),
 	isFavoritesRoute: (pathname: string) => pathname.startsWith('/channels/@favorites'),
-	isDiscoverRoute: (pathname: string) =>
-		pathname.startsWith(Routes.DISCOVER) || pathname.startsWith(Routes.LEGACY_DISCOVER),
 	isChannelRoute: (pathname: string) => {
 		const root = channelsRoot(pathname);
 		return root !== null && (!root.startsWith('@') || CHANNEL_SCOPE_ROOTS.has(root));

@@ -508,6 +508,17 @@ const api: ElectronAPI = {
 		ipcRenderer.invoke('desktop-window-behavior-pending-restart'),
 	desktopAppRelaunch: (): Promise<void> => ipcRenderer.invoke('desktop-app-relaunch'),
 	pickThemeLocalFiles: () => ipcRenderer.invoke('theme-local-files-pick'),
+	scanVst3Plugins: () => ipcRenderer.invoke('vst3-scan-plugins'),
+	vstInstantiate: (args: {path: string; classId: string; channels: number; componentState?: string | null; controllerState?: string | null}) =>
+		ipcRenderer.invoke('vst3-instantiate', args),
+	vstProcess: (args: {instanceId: number; channels: number; buffer: ArrayBuffer}) =>
+		ipcRenderer.invoke('vst3-process', args),
+	vstOpenEditor: (args: {instanceId: number; title: string}) => ipcRenderer.invoke('vst3-open-editor', args),
+	vstCloseEditor: (args: {instanceId: number}) => ipcRenderer.invoke('vst3-close-editor', args),
+	vstGetState: (args: {instanceId: number}) => ipcRenderer.invoke('vst3-get-state', args),
+	vstDispose: (args: {instanceId: number}) => ipcRenderer.invoke('vst3-dispose', args),
+	discordApiRequest: (req: {path: string; method?: string; token: string; body?: string}) =>
+		ipcRenderer.invoke('discord-api-request', req),
 	readThemeLocalFiles: (paths: Array<string>) => ipcRenderer.invoke('theme-local-files-read', paths),
 	clearThemeLocalFiles: () => ipcRenderer.invoke('theme-local-files-clear'),
 	importThemeDirectory: () => ipcRenderer.invoke('theme-directory-import'),

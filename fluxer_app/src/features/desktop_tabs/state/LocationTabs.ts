@@ -14,7 +14,7 @@ import * as RouterUtils from '@app/features/navigation/utils/RouterUtils';
 import {Logger} from '@app/features/platform/utils/AppLogger';
 import {makePersistent} from '@app/features/platform/utils/MobXPersistence';
 import {ChannelTypes} from '@fluxer/constants/src/ChannelConstants';
-import {DESKTOP_TABS_MAX_LOCATION_TABS} from '@fluxer/desktop_ipc/src/DesktopTabsContract';
+import {DESKTOP_TABS_MAX_LOCATION_TABS, isDesktopTabsNewTabTarget} from '@fluxer/desktop_ipc/src/DesktopTabsContract';
 import {reaction} from 'mobx';
 
 const logger = new Logger('LocationTabs');
@@ -55,6 +55,7 @@ const LocationTabs = new TabStripModel({
 });
 
 function adoptHydratedState(): void {
+	if (!isDesktopTabsNewTabTarget(LocationTabs.newTabTarget)) LocationTabs.setNewTabTarget('home');
 	const activeReset = LocationTabs.restore(RouterUtils.getCurrentPath() || Routes.ME);
 	if (activeReset) logger.info('The stored active tab is gone, activating the first tab');
 }

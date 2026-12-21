@@ -91,6 +91,8 @@ import {
 	tabsBindingFor,
 } from '@electron/main/TabsViewLookup';
 import {registerThemeLocalFileHandlers} from '@electron/main/ThemeLocalFiles';
+import {registerDiscordApiHandlers} from '@electron/main/DiscordApiProxy';
+import {registerVst3ScanHandlers} from '@electron/main/Vst3Scan';
 import {downloadTrackedFile, registerTrackedDownloadsIpcHandlers} from '@electron/main/TrackedDownloads';
 import {
 	restartApp,
@@ -435,6 +437,8 @@ export function registerIpcHandlers(): void {
 	});
 	ipcMain.handle('desktop-app-relaunch', (): Promise<void> => restartApp());
 	registerThemeLocalFileHandlers(getMainWindow);
+	registerVst3ScanHandlers();
+	registerDiscordApiHandlers();
 	ipcMain.handle('desktop-window-behavior-set', (_event, settings: unknown): DesktopWindowBehaviorSettings => {
 		const nextSettings = setDesktopWindowBehaviorSettings(normalizeDesktopWindowBehaviorUpdate(settings));
 		applyDesktopWindowBehaviorSettings();

@@ -8,7 +8,6 @@ import MessageFocus from '@app/features/messaging/state/MessageFocus';
 import {ComponentBus} from '@app/features/platform/utils/ComponentBus';
 import {canFocusTextarea, safeFocus} from '@app/features/platform/utils/InputFocusManager';
 import {isTextInputKeyEvent} from '@app/features/platform/utils/IsTextInputKeyEvent';
-import QuickSwitcher from '@app/features/search/state/QuickSwitcher';
 import ContextMenuState from '@app/features/ui/state/ContextMenu';
 import KeyboardMode from '@app/features/ui/state/KeyboardMode';
 import type React from 'react';
@@ -40,7 +39,6 @@ export function useChannelComposerGlobalShortcuts({
 			const element = editableRef.current;
 			if (!canFocusTextarea(element === null ? undefined : element)) return;
 			if (isFocused) return;
-			if (QuickSwitcher.getIsOpen()) return;
 			if (ContextMenuState.contextMenu) return;
 			if (KeyboardMode.keyboardModeEnabled && MessageFocus.focusedMessageId) return;
 			if (!isTextInputKeyEvent(event)) return;
@@ -71,7 +69,6 @@ export function useChannelComposerGlobalShortcuts({
 			if (!element) return;
 			if (!canFocusTextarea(element)) return;
 			if (isFocused) return;
-			if (QuickSwitcher.getIsOpen()) return;
 			if (ContextMenuState.contextMenu) return;
 			if (KeyboardMode.keyboardModeEnabled) return;
 			const handle = handleRef.current;

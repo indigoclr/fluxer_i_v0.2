@@ -19,7 +19,7 @@ import {
 	toggleWindowDevTools,
 } from '@electron/main/Window';
 import {DESKTOP_TABS_CHANNELS, DesktopTabsNotice} from '@fluxer/desktop_ipc/src/DesktopTabsContract';
-import {isOfficialInstanceHost, OFFICIAL_FEEDBACK_URL} from '@fluxer/instance_bootstrap/src/OfficialInstance';
+import {isOfficialInstanceHost} from '@fluxer/instance_bootstrap/src/OfficialInstance';
 import {app, type BaseWindow, BrowserWindow, Menu, type MenuItem, type MenuItemConstructorOptions} from 'electron';
 
 const MACOS_HELP_MENU_TITLE_AUTODETECT_OPT_OUT = '\u200C';
@@ -294,51 +294,3 @@ function buildTemplate(): Array<MenuItemConstructorOptions> {
 				},
 			},
 			{type: 'separator'},
-			...(usesOfficialInstance()
-				? [
-						{
-							label: t('desktop.appMenu.reportIssue'),
-							click: async () => {
-								await openExternalDeduped(OFFICIAL_FEEDBACK_URL);
-							},
-						},
-						{type: 'separator' as const},
-					]
-				: []),
-			{
-				label: t('desktop.appMenu.troubleshooting'),
-				submenu: buildTroubleshootingMenuItems(),
-			},
-		],
-	});
-	return template;
-}
-
-function usesOfficialInstance(): boolean {
-	const lookup = getTabsViewLookup();
-	if (lookup !== null) {
-		const contents = lookup.activeContents();
-		const instanceKey = contents === null ? null : (tabsBindingFor(contents)?.instanceKey ?? null);
-		return instanceKey !== null && isOfficialInstanceHost(instanceKey);
-	}
-	return registeredDesktopInstanceOrigins().some(isOfficialInstanceHost);
-}
-
-let subscribed = false;
-let builtForOfficialInstance = false;
-
-function applyApplicationMenu(): void {
-	builtForOfficialInstance = usesOfficialInstance();
-	Menu.setApplicationMenu(Menu.buildFromTemplate(buildTemplate()));
-}
-
-export function createApplicationMenu(): void {
-	applyApplicationMenu();
-	if (!subscribed) {
-		subscribed = true;
-		onLocaleChange(applyApplicationMenu);
-		app.on('browser-window-focus', () => {
-			if (usesOfficialInstance() !== builtForOfficialInstance) applyApplicationMenu();
-		});
-	}
-}

@@ -5,7 +5,6 @@ import styles from '@app/features/channel/components/shared/PickerSearchInput.mo
 import {CLEAR_SEARCH_DESCRIPTOR} from '@app/features/i18n/utils/CommonMessageDescriptors';
 import MessageFocus from '@app/features/messaging/state/MessageFocus';
 import {isTextInputKeyEvent} from '@app/features/platform/utils/IsTextInputKeyEvent';
-import QuickSwitcher from '@app/features/search/state/QuickSwitcher';
 import {remFromPx} from '@app/features/theme/layout/RemFromPx';
 import {Input} from '@app/features/ui/components/form/FormInput';
 import FocusRing from '@app/features/ui/focus_ring/FocusRing';
@@ -165,9 +164,6 @@ export const PickerSearchInput = React.forwardRef<HTMLInputElement, PickerSearch
 					return;
 				}
 				if (document.activeElement === input) {
-					return;
-				}
-				if (QuickSwitcher.getIsOpen()) {
 					return;
 				}
 				if (ContextMenu.contextMenu) {

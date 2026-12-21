@@ -7,6 +7,7 @@ import {type JumpListTaskId, parseJumpListTaskFromArgv} from '@electron/main/Jum
 import {isDesktopUpdateRequested} from '@electron/main/LaunchOptions';
 import {getTabsViewLookup} from '@electron/main/TabsViewLookup';
 import {getAppContents, isTrustedOrigin, showWindow} from '@electron/main/Window';
+import {isPortableMode} from '@electron/common/UserDataPath';
 import {app, ipcMain} from 'electron';
 import log from 'electron-log';
 
@@ -143,7 +144,9 @@ export function initializeDeepLinks(): void {
 		registerInitialDeepLinkHandler();
 		return;
 	}
-	if (app.isPackaged) {
+	// Portable: never write the protocol handler into the registry (HKCU);
+	// data and traces stay inside the folder.
+	if (app.isPackaged && !isPortableMode()) {
 		app.setAsDefaultProtocolClient(APP_PROTOCOL);
 	}
 	registerInitialDeepLinkHandler();

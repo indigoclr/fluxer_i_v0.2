@@ -14,19 +14,17 @@ import TabsOtherAccounts from '@app/features/desktop_tabs/state/TabsOtherAccount
 import {TRY_AGAIN_DESCRIPTOR} from '@app/features/i18n/utils/CommonMessageDescriptors';
 import OtherAccountsInbox from '@app/features/inbox/state/OtherAccountsInbox';
 import {MarkdownContext} from '@app/features/messaging/components/markdown/renderers/RendererTypes';
+import {
+	accountChannelTitle,
+	accountsSpanSeveralInstances,
+	OtherAccountAvatar,
+	OtherAccountChannelIcon,
+	otherAccountDisplayName,
+	switchToOtherAccount,
+} from '@app/features/messaging/components/popouts/inbox/OtherAccountsInboxHelpers';
 import styles from '@app/features/messaging/components/popouts/inbox/OtherAccountsInboxSection.module.css';
 import MentionFeed from '@app/features/notification/state/MentionFeed';
 import {renderPlaintextWithUserNames} from '@app/features/notification/utils/MessageNotificationPreview';
-import {switchToOtherAccount} from '@app/features/search/commands/QuickSwitcherCommands';
-import {
-	OtherAccountAvatar,
-	OtherAccountChannelIcon,
-} from '@app/features/search/components/quick_switcher/OtherAccountAvatar';
-import {accountChannelTitle} from '@app/features/search/state/QuickSwitcherAccountResults';
-import {
-	accountsSpanSeveralInstances,
-	otherAccountDisplayName,
-} from '@app/features/search/state/QuickSwitcherOtherAccounts';
 import {AvatarStack} from '@app/features/ui/avatars/AvatarStack';
 import {Button} from '@app/features/ui/button/Button';
 import * as PopoutCommands from '@app/features/ui/commands/PopoutCommands';

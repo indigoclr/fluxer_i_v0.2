@@ -66,6 +66,7 @@ import {
 	offeredScreenShareResolution,
 	selectStreamSettingsAudioMenuState,
 } from '@app/features/voice/components/StreamSettingsMenuContentStateMachine';
+import * as VoiceSettingsCommands from '@app/features/voice/commands/VoiceSettingsCommands';
 import {useVoiceEngineV2Model} from '@app/features/voice/engine/MediaEngineFacade';
 import VoiceDevicePermissionState from '@app/features/voice/engine/VoiceDevicePermissionState';
 import VoiceRuntime from '@app/features/voice/engine/VoiceRuntime';
@@ -1530,6 +1531,20 @@ const ScreenSharePickerModalLoadedContent = observer(
 							</div>
 						</div>
 					</div>
+					<Switch
+						label="音声共有"
+						value={configuredCaptureAudioEnabled}
+						onChange={(checked: boolean) => {
+							if (activeTab === 'devices') {
+								VoiceSettingsCommands.update({shareDeviceAudio: checked, muteStreamAudio: !checked});
+							} else if (activeTab === 'apps') {
+								VoiceSettingsCommands.update({shareAppAudio: checked, muteStreamAudio: !checked});
+							} else {
+								VoiceSettingsCommands.update({shareDesktopAudio: checked, muteStreamAudio: !checked});
+							}
+						}}
+						data-flx="voice.screen-share-picker-modal.audio-share-toggle"
+					/>
 					{activeTab === 'devices' && (
 						<Button
 							className={styles.streamButton}

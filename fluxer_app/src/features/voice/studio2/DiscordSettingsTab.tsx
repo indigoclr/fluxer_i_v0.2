@@ -2,15 +2,18 @@
 
 import type React from 'react';
 import {useEffect, useState} from 'react';
+import {discordApi} from './discordApi';
 
 // Discord mode settings. Self-contained UI sharing the single studio profile
 // in localStorage with StudioPanel. Users and channels are shown by display
-// name, never by ID. Secrets (bot token) are never persisted or echoed back:
-// the token field is write-only and kept in memory for this session only.
+// name, never by ID. The bot token is persisted in the single studio profile (which lives
+// in the portable data folder) so settings and mode share it; it is
+// never echoed into the debug log.
 
 const STUDIO_PROFILE_STORAGE_KEY = 'studio2-profile-v1';
 
 interface DiscordSettings {
+	botToken: string;
 	botDisplayName: string;
 	serverDisplayName: string;
 	dmSameServerOnly: boolean;
@@ -18,6 +21,7 @@ interface DiscordSettings {
 }
 
 const defaultSettings = (): DiscordSettings => ({
+	botToken: '',
 	botDisplayName: '',
 	serverDisplayName: '',
 	dmSameServerOnly: true,
@@ -64,33 +68,26 @@ const noteStyle: React.CSSProperties = {color: 'var(--text-secondary)', fontSize
 
 export const DiscordSettingsTab: React.FC = () => {
 	const [settings, setSettings] = useState<DiscordSettings>(loadSettings);
-	const [token, setToken] = useState('');
+	const token = settings.botToken;
+	const setToken = (v: string) => setSettings((prev) => ({...prev, botToken: v}));
 	const [guilds, setGuilds] = useState<Array<{id: string; name: string}>>([]);
 	const [channels, setChannels] = useState<Array<{id: string; name: string; type: number}>>([]);
 	const [connStatus, setConnStatus] = useState('未接続');
-	const discordApi = async (path: string) => {
-		const res = await fetch(`https://discord.com/api/v10${path}`, {headers: {Authorization: `Bot ${token}`}});
-		if (!res.ok) throw new Error(`Discord API ${res.status}`);
-		return res.json();
-	};
+	const discordApiGet = (path: string) => discordApi(token, path);
 	const connect = async () => {
 		try {
 			setConnStatus('接続中…');
-			const list = (await discordApi('/users/@me/guilds')) as Array<{id: string; name: string}>;
+			const list = (await discordApiGet('/users/@me/guilds')) as Array<{id: string; name: string}>;
 			setGuilds(list);
 			setConnStatus(`接続済み: サーバー${list.length}件（表示名で一覧）`);
 			if (list[0]) {
-				const ch = (await discordApi(`/guilds/${list[0].id}/channels`)) as Array<{id: string; name: string; type: number}>;
+				const ch = (await discordApiGet(`/guilds/${list[0].id}/channels`)) as Array<{id: string; name: string; type: number}>;
 				setChannels(ch);
 			}
 		} catch (e) { setConnStatus(`接続失敗: ${e instanceof Error ? e.message : String(e)}`); }
 	};
 	const sendMessage = async (channelId: string, content: string) => {
-		await fetch(`https://discord.com/api/v10/channels/${channelId}/messages`, {
-			method: 'POST',
-			headers: {Authorization: `Bot ${token}`, 'Content-Type': 'application/json'},
-			body: JSON.stringify({content}),
-		});
+		await discordApi(token, `/channels/${channelId}/messages`, {method: 'POST', body: JSON.stringify({content})});
 	};
 	useEffect(() => {
 		saveSettings(settings);
@@ -139,11 +136,11 @@ export const DiscordSettingsTab: React.FC = () => {
 					style={inputStyle}
 					value={token}
 					autoComplete="off"
-					placeholder="秘密情報のため保存・表示しません"
+					placeholder="保存されます（ポータブルフォルダ内プロファイル）"
 					onChange={(event) => setToken(event.target.value)}
 				/>
 				<span style={noteStyle}>
-					{token ? '入力済み（この画面を離れると消えます）' : '未入力。トークンはプロファイルにもデバッグログにも書きません。'}
+					{token ? '保存済み（Discordモードと共有・次回起動時も保持）' : '未入力。入力すると自動保存され、Discordモードでも使われます。'}
 				</span>
 			</label>
 			<label style={{...fieldStyle, display: 'flex', gap: 8, alignItems: 'flex-start'}}>

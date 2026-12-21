@@ -140,15 +140,9 @@ const COMMUNITY_18_SWITCH_LABEL_DESCRIPTOR = msg({
 });
 const COMMUNITY_18_SWITCH_DESCRIPTION_DESCRIPTOR = msg({
 	message:
-		"Members under 18 can't open any of its channels, and the community isn't shown in Explore. Channels you set to not 18+ open for adults without the 18+ notice.",
-	comment:
-		'Description under the "18+ community" switch in the community moderation settings tab. Explore is the public community directory.',
-});
-const COMMUNITY_18_SWITCH_DESCRIPTION_SELF_HOSTED_DESCRIPTOR = msg({
-	message:
 		"Members under 18 can't open any of its channels. Channels you set to not 18+ open for adults without the 18+ notice.",
 	comment:
-		'Description under the "18+ community" switch in the community moderation settings tab on a self-hosted instance without Explore.',
+		'Description under the "18+ community" switch in the community moderation settings tab.',
 });
 const CONTENT_WARNING_EXPLAINER_DESCRIPTOR = msg({
 	message: 'A notice members see once before they open a channel. Anyone can continue, including members under 18.',
@@ -441,11 +435,7 @@ const GuildModerationTab: React.FC<{guildId: string}> = observer(({guildId}) => 
 							render={({field}) => (
 								<Switch
 									label={i18n._(COMMUNITY_18_SWITCH_LABEL_DESCRIPTOR)}
-									description={i18n._(
-										RuntimeConfig.isSelfHosted()
-											? COMMUNITY_18_SWITCH_DESCRIPTION_SELF_HOSTED_DESCRIPTOR
-											: COMMUNITY_18_SWITCH_DESCRIPTION_DESCRIPTOR,
-									)}
+									description={i18n._(COMMUNITY_18_SWITCH_DESCRIPTION_DESCRIPTOR)}
 									value={field.value}
 									onChange={field.onChange}
 									disabled={!canManageGuild}

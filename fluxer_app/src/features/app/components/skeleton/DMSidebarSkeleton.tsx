@@ -15,7 +15,6 @@ import {flxElementClassName} from '@app/lib/react';
 import {observer} from 'mobx-react-lite';
 import {useMemo, useState} from 'react';
 
-const QUICK_SWITCHER_HEIGHT = '1.75rem';
 const FRIENDS_ACTION_LABEL_WIDTH = '4.5rem';
 const PERSONAL_NOTES_ACTION_LABEL_WIDTH = '7.75rem';
 const ACTION_ICON_SIZE = '2rem';
@@ -34,7 +33,6 @@ const CHANNEL_SUBTEXT_WIDTH_RANGE = 38;
 const CHANNEL_SUBTEXT_PROBABILITY = 0.45;
 const MOBILE_TITLE_WIDTH = '5.5rem';
 const MOBILE_TITLE_HEIGHT = '0.875rem';
-const MOBILE_SEARCH_BUTTON_SIZE = '2rem';
 const MOBILE_ADD_FRIEND_WIDTH = '7.5rem';
 const MOBILE_ADD_FRIEND_HEIGHT = '2.25rem';
 const MOBILE_ACTION_ICON_SIZE = '2.5rem';
@@ -236,11 +234,6 @@ export const DMSidebarSkeleton = observer(() => {
 						className={flxElementClassName(styles.mobileHeaderActions)}
 						data-flx="app.skeleton.dm-sidebar-skeleton.mobile-header-actions"
 					>
-						<SkeletonCircle
-							size={MOBILE_SEARCH_BUTTON_SIZE}
-							emphasis={SkeletonEmphasis.MUTED}
-							data-flx="app.skeleton.dm-sidebar-skeleton.skeleton-circle"
-						/>
 						<SkeletonBlock
 							width={MOBILE_ADD_FRIEND_WIDTH}
 							height={MOBILE_ADD_FRIEND_HEIGHT}
@@ -297,17 +290,6 @@ export const DMSidebarSkeleton = observer(() => {
 			aria-hidden
 			data-flx="app.skeleton.dm-sidebar-skeleton.container--2"
 		>
-			<flx-app-dm-sidebar-skeleton-header
-				className={flxElementClassName(styles.header)}
-				data-flx="app.skeleton.dm-sidebar-skeleton.header"
-			>
-				<SkeletonBlock
-					height={QUICK_SWITCHER_HEIGHT}
-					radius={SkeletonRadius.MEDIUM}
-					emphasis={SkeletonEmphasis.MUTED}
-					data-flx="app.skeleton.dm-sidebar-skeleton.skeleton-block--2"
-				/>
-			</flx-app-dm-sidebar-skeleton-header>
 			<flx-app-dm-sidebar-skeleton-scroll-area
 				className={flxElementClassName(styles.scrollArea)}
 				data-flx="app.skeleton.dm-sidebar-skeleton.scroll-area--2"

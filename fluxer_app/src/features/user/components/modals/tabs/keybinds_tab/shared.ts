@@ -56,7 +56,6 @@ const SECTION_DISPLAY_ORDER: Partial<Record<KeybindSection, ReadonlyArray<Keybin
 		'message_focus_textarea',
 	],
 	navigation: [
-		'nav_quick_switcher',
 		'nav_section_prev',
 		'nav_section_next',
 		'nav_guild_prev',
@@ -110,7 +109,6 @@ const SECTION_DISPLAY_ORDER: Partial<Record<KeybindSection, ReadonlyArray<Keybin
 		'system_switch_account_prev',
 		'system_switch_account_next',
 		'system_jump_account_mention',
-		'nav_quick_switcher_accounts',
 	],
 	misc: ['misc_search', 'misc_open_context_menu', 'misc_help', 'system_toggle_downloads'],
 };

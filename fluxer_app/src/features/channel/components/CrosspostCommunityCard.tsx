@@ -1,16 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import RuntimeConfig from '@app/features/app/state/RuntimeConfig';
 import styles from '@app/features/channel/components/CrosspostCommunityCard.module.css';
 import CrosspostSourceCards from '@app/features/channel/state/CrosspostSourceCards';
 import {getCrosspostSourceDisplayName, getCrosspostSourceGuildId} from '@app/features/channel/utils/CrosspostUtils';
-import {joinDiscoveryGuild} from '@app/features/discovery/commands/DiscoveryJoinCommands';
-import {resolveBannerTintClassName} from '@app/features/discovery/utils/DiscoveryBannerTint';
 import {GuildBadge} from '@app/features/guild/components/GuildBadge';
 import {GuildIcon} from '@app/features/guild/components/popouts/GuildIcon';
 import GuildCount from '@app/features/guild/state/GuildCount';
 import Guilds from '@app/features/guild/state/Guilds';
-import {JOIN_COMMUNITY_DESCRIPTOR} from '@app/features/i18n/utils/CommonMessageDescriptors';
 import {formatNumber} from '@app/features/i18n/utils/IntlCache';
 import type {Message} from '@app/features/messaging/models/MessagingMessage';
 import * as NavigationCommands from '@app/features/navigation/commands/NavigationCommands';
@@ -22,7 +18,7 @@ import {msg} from '@lingui/core/macro';
 import {Plural, Trans, useLingui} from '@lingui/react/macro';
 import {clsx} from 'clsx';
 import {observer} from 'mobx-react-lite';
-import {useCallback, useEffect, useState} from 'react';
+import {useCallback, useEffect} from 'react';
 
 const GO_TO_COMMUNITY_DESCRIPTOR = msg({
 	message: 'Go to community',
@@ -47,6 +43,24 @@ const COMMUNITY_LOAD_FAILED_DESCRIPTOR = msg({
 
 const ICON_SIZE_PX = 56;
 
+const BANNER_TINT_CLASS_NAMES = [
+	styles.bannerTintViolet,
+	styles.bannerTintBlue,
+	styles.bannerTintTeal,
+	styles.bannerTintGreen,
+	styles.bannerTintLime,
+	styles.bannerTintAmber,
+	styles.bannerTintCoral,
+	styles.bannerTintRose,
+	styles.bannerTintMagenta,
+	styles.bannerTintIndigo,
+] as const;
+
+function resolveBannerTintClassName(guildId: string): string {
+	const tintCount = BigInt(BANNER_TINT_CLASS_NAMES.length);
+	return BANNER_TINT_CLASS_NAMES[Number(BigInt(guildId) % tintCount)];
+}
+
 interface CommunityCardData {
 	id: string;
 	name: string;
@@ -58,7 +72,6 @@ interface CommunityCardData {
 	onlineCount: number | null;
 	memberCount: number | null;
 	isMember: boolean;
-	canJoin: boolean;
 }
 
 type CommunityCardView =
@@ -95,7 +108,6 @@ function useCommunityCardView(message: Message, sourceGuildId: string | null): C
 				onlineCount: counts?.onlineCount ?? null,
 				memberCount: counts?.memberCount ?? null,
 				isMember: true,
-				canJoin: false,
 			},
 		};
 	}
@@ -122,7 +134,6 @@ function useCommunityCardView(message: Message, sourceGuildId: string | null): C
 			onlineCount: card.approximate_presence_count,
 			memberCount: card.approximate_member_count,
 			isMember: false,
-			canJoin: card.discoverable && RuntimeConfig.discoveryAvailable,
 		},
 	};
 }
@@ -141,7 +152,6 @@ export const CrosspostCommunityCard = observer(function CrosspostCommunityCard({
 	const {i18n} = useLingui();
 	const sourceGuildId = getCrosspostSourceGuildId(message);
 	const view = useCommunityCardView(message, sourceGuildId);
-	const [joining, setJoining] = useState(false);
 	const data = view.kind === 'card' ? view.data : null;
 	const guildId = data?.id ?? sourceGuildId ?? message.author.id;
 	const name = data?.name ?? getCrosspostSourceDisplayName(message);
@@ -149,14 +159,6 @@ export const CrosspostCommunityCard = observer(function CrosspostCommunityCard({
 		onClose();
 		NavigationCommands.selectGuild(guildId);
 	}, [onClose, guildId]);
-	const handleJoin = useCallback(async () => {
-		setJoining(true);
-		const joined = await joinDiscoveryGuild(guildId);
-		setJoining(false);
-		if (joined) {
-			onClose();
-		}
-	}, [guildId, onClose]);
 	const bannerUrl = data?.banner ? AvatarUtils.getGuildBannerURL({id: data.id, banner: data.banner}) : null;
 	const locale = getFormattingLocale();
 	const hasCounts = data != null && data.onlineCount != null && data.memberCount != null;
@@ -270,19 +272,6 @@ export const CrosspostCommunityCard = observer(function CrosspostCommunityCard({
 						data-flx="channel.crosspost-community-card.button.go-to-community"
 					>
 						{i18n._(GO_TO_COMMUNITY_DESCRIPTOR)}
-					</Button>
-				</div>
-			)}
-			{data != null && !data.isMember && data.canJoin && (
-				<div className={styles.action} data-flx="channel.crosspost-community-card.action--2">
-					<Button
-						variant="primary"
-						fitContainer
-						submitting={joining}
-						onClick={handleJoin}
-						data-flx="channel.crosspost-community-card.button.join"
-					>
-						{i18n._(JOIN_COMMUNITY_DESCRIPTOR)}
 					</Button>
 				</div>
 			)}

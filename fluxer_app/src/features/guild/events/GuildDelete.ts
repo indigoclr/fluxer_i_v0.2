@@ -24,7 +24,6 @@ import MentionFeed from '@app/features/notification/state/MentionFeed';
 import Permission from '@app/features/permissions/state/Permission';
 import {currentInstanceTarget} from '@app/features/platform/transport/InstanceHTTP';
 import Presence from '@app/features/presence/state/Presence';
-import QuickSwitcher from '@app/features/search/state/QuickSwitcher';
 import ThreadGuilds from '@app/features/threads/state/ThreadGuilds';
 import UserProfile from '@app/features/user/state/UserProfile';
 import VoiceRuntime from '@app/features/voice/engine/VoiceRuntime';
@@ -67,7 +66,6 @@ export function handleGuildDelete(data: GuildDeletePayload, _context: GatewayHan
 	Messages.handleCleanup();
 	MentionFeed.handleGuildDelete(data.id);
 	UserProfile.handleGuildDelete(data.unavailable);
-	QuickSwitcher.recomputeIfOpen();
 	if (endedVisit?.visiting === true && !GuildVisits.consumeEndedByUser(data.id)) {
 		showVisitEndedToast(endedVisit.name);
 	}

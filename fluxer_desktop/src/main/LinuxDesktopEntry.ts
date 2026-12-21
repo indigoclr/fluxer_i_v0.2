@@ -15,6 +15,7 @@ import {
 } from '@electron/common/DesktopIdentity';
 import {createChildLogger} from '@electron/common/Logger';
 import {IS_OFFLINE_BUILD} from '@electron/common/OfflineBuild';
+import {isPortableMode} from '@electron/common/UserDataPath';
 import type {LinuxAppMenuEntryState} from '@electron/common/Types';
 import {getAppResourcesPath} from '@electron/main/DesktopDistributionPath';
 import {
@@ -552,6 +553,7 @@ export function dismissLinuxAppMenuEntryPrompt(): void {
 
 export function ensureLinuxDesktopEntry(): void {
 	if (process.platform !== 'linux') return;
+	if (isPortableMode()) return;
 	if (!app.isPackaged) {
 		logger.debug('Skipping .desktop entry management for an unpackaged run');
 		return;

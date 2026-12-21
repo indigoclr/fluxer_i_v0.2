@@ -80,9 +80,9 @@ class ReportFlows {
 	}
 
 	private syncProductName(targetType: ReportFlowTargetType, surface: ReportFlowSurface, locale: string): void {
-		RuntimeConfig.revalidateDiscovery().then(
+		RuntimeConfig.revalidateInstanceSnapshot().then(
 			() => this.refreshIfRenamed(targetType, surface, locale),
-			(error: unknown) => logger.warn('Failed to refresh discovery for a report flow:', error),
+			(error: unknown) => logger.warn('Failed to refresh the instance snapshot for a report flow:', error),
 		);
 	}
 

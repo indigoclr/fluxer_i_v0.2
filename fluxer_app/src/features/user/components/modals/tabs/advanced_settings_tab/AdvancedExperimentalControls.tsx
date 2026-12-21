@@ -240,10 +240,6 @@ const NEW_TABS_OPEN_DESCRIPTOR = msg({
 	message: 'New tabs open',
 	comment: 'Accessible name of the menu that chooses what a new desktop tab shows when it opens.',
 });
-const QUICK_SWITCHER_DESCRIPTOR = msg({
-	message: 'Quick switcher',
-	comment: 'Option for what a new desktop tab opens: the quick switcher to search for a place.',
-});
 const FRIENDS_DESCRIPTOR = msg({
 	message: 'Friends',
 	comment: 'Option for what a new desktop tab opens: the friends list.',
@@ -256,7 +252,6 @@ const COPY_OF_CURRENT_TAB_DESCRIPTOR = msg({
 export const NewTabTargetControl = observer(() => {
 	const {i18n} = useLingui();
 	const options: ReadonlyArray<ComboboxOption<NewTabTarget>> = [
-		{value: 'quick_switcher', label: i18n._(QUICK_SWITCHER_DESCRIPTOR)},
 		{value: 'home', label: i18n._(FRIENDS_DESCRIPTOR)},
 		{value: 'duplicate', label: i18n._(COPY_OF_CURRENT_TAB_DESCRIPTOR)},
 	];

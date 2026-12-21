@@ -642,14 +642,6 @@ export const SIGN_OUT_DESCRIPTOR = msg({
 	message: 'Sign out',
 	comment: 'Generic action label that signs the current user out of the app.',
 });
-export const WHATS_NEW_DESCRIPTOR = msg({
-	message: "What's new",
-	comment: 'Settings menu entry that opens the latest patch notes for the app on the website.',
-});
-export const SUBMIT_FEEDBACK_DESCRIPTOR = msg({
-	message: 'Submit feedback',
-	comment: 'Settings menu entry that opens the feedback website, where people suggest features and report problems.',
-});
 export const DONATE_DESCRIPTOR = msg({
 	message: 'Donate',
 	comment:
@@ -739,11 +731,6 @@ export const KICK_MEMBER_DESCRIPTOR = msg({
 export const JOIN_COMMUNITY_DESCRIPTOR = msg({
 	message: 'Join community',
 	comment: 'Generic action label that accepts a community invite / joins a community.',
-});
-export const DISCOVERABLE_COMMUNITY_DESCRIPTOR = msg({
-	message: 'Listed in Explore',
-	comment:
-		'Label for a community listed in Explore, where anyone can find it. Used in the community badge and as the community subtitle in expression info cards. Keep it concise.',
 });
 export const INVITES_DESCRIPTOR = msg({
 	message: 'Invites',

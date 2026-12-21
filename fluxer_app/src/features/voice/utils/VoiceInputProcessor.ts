@@ -61,6 +61,16 @@ function disconnectEdge(from: AudioNode, to: AudioNode): void {
 }
 
 
+
+// Master OUT hops are explicitly stereo: implicit 'max' channel mode
+// could fold the single Master send to mono at a gain hop.
+function pinStereoNode<T extends AudioNode>(node: T): T {
+	node.channelCount = 2;
+	node.channelCountMode = 'explicit';
+	node.channelInterpretation = 'speakers';
+	return node;
+}
+
 export class VoiceInputGraph {
 	readonly output: AudioNode;
 	private sourceTrack: MediaStreamTrack | null = null;
@@ -70,6 +80,9 @@ export class VoiceInputGraph {
 	private readonly volume: GainNode;
 	private readonly softClip: {input: GainNode; output: WaveShaperNode} | null;
 	private gateNode: AudioWorkletNode | null = null;
+	// When the mixer owns mic gain (fixed-mono preamp = inputVolume),
+	// this graph's volume stage is unity so the value applies once.
+	private mixerOwnsInputVolume = false;
 	private gateLoad: Promise<void> | null = null;
 	private gateFailed = false;
 	private level: VoiceInputLevel | null = null;
@@ -135,6 +148,12 @@ export class VoiceInputGraph {
 	}
 
 
+	setMixerOwnsInputVolume(owns: boolean): void {
+		if (this.mixerOwnsInputVolume === owns) return;
+		this.mixerOwnsInputVolume = owns;
+		this.applyParameters(this.resolveConfig());
+	}
+
 	configure(): Promise<void> {
 		if (this.disposed) return Promise.resolve();
 		this.applyParameters(this.resolveConfig());
@@ -157,7 +176,7 @@ export class VoiceInputGraph {
 
 	private applyParameters(config: VoiceInputConfig): void {
 		this.volume.gain.setTargetAtTime(
-			inputVoiceVolumePercentToGain(config.inputVolumePercent),
+			inputVoiceVolumePercentToGain(this.mixerOwnsInputVolume ? 100 : config.inputVolumePercent),
 			this.context.currentTime,
 			VOLUME_TIME_CONSTANT,
 		);
@@ -279,8 +298,8 @@ export class VoiceInputTrackProcessor implements TrackProcessor<Track.Kind.Audio
 		this.destination.channelCountMode = 'explicit';
 		this.destination.channelInterpretation = 'speakers';
 		this.mixer = new StudioMixerGraph(context, loadStudioTrackConfigs());
-		this.mixerBypassGain = context.createGain();
-		this.mixerMasterGain = context.createGain();
+		this.mixerBypassGain = pinStereoNode(context.createGain());
+		this.mixerMasterGain = pinStereoNode(context.createGain());
 		this.graph.output.connect(this.mixer.inputNode('fixed-mono'));
 		this.graph.output.connect(this.mixerBypassGain);
 		this.mixerBypassGain.connect(this.destination);
@@ -312,6 +331,7 @@ export class VoiceInputTrackProcessor implements TrackProcessor<Track.Kind.Audio
 
 	private applyMixerRouting(): void {
 		const enabled = isStudioMixerEnabled();
+		this.graph?.setMixerOwnsInputVolume(enabled);
 		if (this.mixerMasterGain) this.mixerMasterGain.gain.value = enabled ? 1 : 0;
 		if (this.mixerBypassGain) this.mixerBypassGain.gain.value = enabled ? 0 : 1;
 	}

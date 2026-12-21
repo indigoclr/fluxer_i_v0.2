@@ -205,7 +205,6 @@ interface SignedInAppModules {
 	readonly App: ComponentType;
 	readonly RevealSignal: ComponentType;
 	readonly initialize: () => void;
-	readonly preloadAfterMount: () => void;
 }
 
 async function loadSignedInApp(): Promise<SignedInAppModules> {
@@ -217,7 +216,6 @@ async function loadSignedInApp(): Promise<SignedInAppModules> {
 		{default: Keybind},
 		{default: NewDeviceMonitoring},
 		{default: Notification},
-		{default: QuickSwitcher},
 		_markdownParser,
 	] = await Promise.all([
 		loadLazyModule(() => import(/* webpackChunkName: "boot-app" */ '@app/app/App')),
@@ -227,7 +225,6 @@ async function loadSignedInApp(): Promise<SignedInAppModules> {
 		loadLazyModule(() => import('@app/features/input/state/InputKeybind')),
 		loadLazyModule(() => import('@app/features/auth/state/NewDeviceMonitoring')),
 		loadLazyModule(() => import('@app/features/ui/state/Notification')),
-		loadLazyModule(() => import('@app/features/search/state/QuickSwitcher')),
 		Promise.all([
 			loadLazyModule(() => import('@app/features/messaging/utils/markdown/parser/MarkdownParserWasm')),
 			loadLazyModule(() => import('@app/features/invite/utils/InviteUtils')),
@@ -243,20 +240,17 @@ async function loadSignedInApp(): Promise<SignedInAppModules> {
 		App,
 		RevealSignal: BootRevealSignal,
 		initialize: () => {
-			QuickSwitcher.setI18n(reactiveI18n);
 			ChannelDisplayName.setI18n(reactiveI18n);
 			Keybind.setI18n(reactiveI18n);
 			NewDeviceMonitoring.setI18n(reactiveI18n);
 			Notification.setI18n(reactiveI18n);
 		},
-		preloadAfterMount: () => QuickSwitcher.preloadModal(),
 	};
 }
 
 async function loadSignedInAppAfterLogin(): Promise<ComponentType> {
-	const {App, initialize, preloadAfterMount} = await loadSignedInApp();
+	const {App, initialize} = await loadSignedInApp();
 	initialize();
-	preloadAfterMount();
 	return App;
 }
 
@@ -328,7 +322,7 @@ async function bootstrapApp(storageBootstrap: AppStorageBootstrapHandle, i18nRea
 					});
 	await preparedForMount;
 	if (signedInApp !== null) {
-		const [{App, RevealSignal, preloadAfterMount}, restored] = await Promise.all([
+		const [{App, RevealSignal}, restored] = await Promise.all([
 			signedInApp,
 			bootStateRestored,
 			themeReady,
@@ -339,7 +333,6 @@ async function bootstrapApp(storageBootstrap: AppStorageBootstrapHandle, i18nRea
 			restored ? 'after-restored-paint' : 'on-mount',
 			RevealSignal,
 		);
-		afterBootReveal(preloadAfterMount);
 	} else if (authRoot !== null) {
 		await themeReady;
 		const {AuthRoot} = await authRoot;

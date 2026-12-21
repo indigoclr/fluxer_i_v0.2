@@ -81,11 +81,6 @@
 	--skip-link-titlebar-offset: var(--native-titlebar-height);
 	--skip-link-traffic-lights-offset: 4.5rem;
 }
-.quickSwitcherPortal {
-	position: fixed;
-	inset: 0;
-	pointer-events: none;
-}
 :global(html:not(.window-focused):not(.unfocused-fully-interactive)) :local(.appContainer),
 :global(html:not(.window-focused):not(.unfocused-fully-interactive)) :local(.appContainer) *,
 :global(html:not(.window-focused):not(.unfocused-fully-interactive)) :local(.appContainer) *::before,

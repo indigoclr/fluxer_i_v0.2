@@ -10,7 +10,6 @@ import type {I18n, MessageDescriptor} from '@lingui/core';
 import {msg} from '@lingui/core/macro';
 import {
 	BookOpenIcon,
-	CompassIcon,
 	GearIcon,
 	HammerIcon,
 	type Icon,
@@ -65,12 +64,6 @@ const VANITY_URL_DESCRIPTOR = msg({
 	context: 'community-settings-tab',
 	comment: 'Community settings tab for the community vanity/custom invite link.',
 });
-const DISCOVERY_DESCRIPTOR = msg({
-	message: 'Explore',
-	context: 'community-settings-tab',
-	comment:
-		'Community settings tab for listing a community in Explore. Explore is the name of the feature, so use the same word as the Explore page heading.',
-});
 const MEMBERS_DESCRIPTOR = msg({
 	message: 'Members',
 	context: 'community-settings-tab',
@@ -96,7 +89,6 @@ export type GuildSettingsTabType =
 	| 'audit_log'
 	| 'webhooks'
 	| 'vanity_url'
-	| 'discovery'
 	| 'members'
 	| 'invites'
 	| 'bans';
@@ -115,7 +107,7 @@ export interface GuildSettingsTab {
 	iconWeight?: IconWeight;
 	permission?: bigint | ReadonlyArray<bigint>;
 	requireFeature?: string;
-	requireDiscovery?: boolean;
+
 }
 
 interface GuildSettingsTabDescriptor {
@@ -126,7 +118,6 @@ interface GuildSettingsTabDescriptor {
 	iconWeight?: IconWeight;
 	permission?: bigint | ReadonlyArray<bigint>;
 	requireFeature?: string;
-	requireDiscovery?: boolean;
 }
 
 const GUILD_SETTINGS_TABS_DESCRIPTORS: Array<GuildSettingsTabDescriptor> = [
@@ -173,15 +164,6 @@ const GUILD_SETTINGS_TABS_DESCRIPTORS: Array<GuildSettingsTabDescriptor> = [
 		permission: [Permissions.CREATE_EXPRESSIONS, Permissions.MANAGE_EXPRESSIONS],
 	},
 	{
-		type: 'discovery',
-		category: 'community',
-		label: DISCOVERY_DESCRIPTOR,
-		icon: CompassIcon,
-		iconWeight: 'fill',
-		permission: Permissions.MANAGE_GUILD,
-		requireDiscovery: true,
-	},
-	{
 		type: 'vanity_url',
 		category: 'community',
 		label: VANITY_URL_DESCRIPTOR,
@@ -225,7 +207,7 @@ export const GUILD_SETTINGS_LABEL_DESCRIPTOR = msg({
 });
 const COMMUNITY_CATEGORY_DESCRIPTOR = msg({
 	message: 'Community',
-	comment: 'Community settings sidebar category grouping Explore and the vanity URL.',
+	comment: 'Community settings sidebar category grouping the vanity URL.',
 });
 const PEOPLE_CATEGORY_DESCRIPTOR = msg({
 	message: 'People',

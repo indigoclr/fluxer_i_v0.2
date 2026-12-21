@@ -34,18 +34,18 @@ test('固定モノラル: 片側入力・LR同レベル・Masterピーク=入力
   const out = C.fixedMonoToStereo({ l: 0.8, r: 0 });
   assert.equal(out.l, 0.8); assert.equal(out.r, 0.8);
   const chain = C.processTrackFrame({ kind: 'fixed-mono', frame: { l: 0.8, r: 0 },
-    inputPreampPercent: 100, faderDb: 0, pan: 0, outputPreampPercent: 100 });
+    inputPreampPercent: 100, faderDb: 0, pan: 0 });
   assert.equal(chain.output.l, 0.8); assert.equal(chain.output.r, 0.8);
 });
 
-test('プリアンプ0-200%クランプと順序(入力入口/出力フェーダー後ミュート直前)', () => {
+test('入力プリアンプ0-200%クランプと順序(アウトプットプリなし)', () => {
   assert.equal(C.clampPreampPercent(-5), 0);
   assert.equal(C.clampPreampPercent(250), 200);
   assert.deepEqual(C.TRACK_CHAIN_ORDER,
-    ['input-preamp','inserts','safety-valve-tap','fader','pan','output-preamp','mute']);
+    ['input-preamp','inserts','safety-valve-tap','fader','pan','mute']);
   const muted = C.processTrackFrame({ kind: 'bus', frame: { l: 0.5, r: 0.5 },
-    inputPreampPercent: 200, faderDb: 0, outputPreampPercent: 200, muted: true });
-  assert.equal(muted.stages['output-preamp'].l, 2); // ミュート直前までは増幅済み
+    inputPreampPercent: 200, faderDb: 0, muted: true });
+  assert.equal(muted.stages.pan.l, 1); // 入力プリ200%のみ、出力プリ段はない
   assert.equal(muted.output.l, 0);
 });
 

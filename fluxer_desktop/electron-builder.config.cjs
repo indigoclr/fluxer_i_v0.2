@@ -196,6 +196,7 @@ const fluxerNativePackagesByPlatform = {
 		'@fluxer/hardware-encoder',
 		'@fluxer/app-store',
 		'@fluxer/gateway-socket',
+		'@fluxer/vst3-host',
 	],
 	win32: [
 		'@fluxer/win-process-loopback',
@@ -208,6 +209,7 @@ const fluxerNativePackagesByPlatform = {
 		'@fluxer/hardware-encoder',
 		'@fluxer/app-store',
 		'@fluxer/gateway-socket',
+		'@fluxer/vst3-host',
 	],
 	linux: [
 		'@fluxer/linux-audio-capture',
@@ -221,6 +223,7 @@ const fluxerNativePackagesByPlatform = {
 		'@fluxer/hardware-encoder',
 		'@fluxer/app-store',
 		'@fluxer/gateway-socket',
+		'@fluxer/vst3-host',
 	],
 };
 const velopackNativeFiles = [
@@ -326,6 +329,10 @@ const nativeRuntimeFilePatterns = [
 	'node_modules/@fluxer/gateway-socket/index.js',
 	'node_modules/@fluxer/gateway-socket/loader-diagnostics.cjs',
 	'node_modules/@fluxer/gateway-socket/*.node',
+	'node_modules/@fluxer/vst3-host/package.json',
+	'node_modules/@fluxer/vst3-host/index.js',
+	'node_modules/@fluxer/vst3-host/loader-diagnostics.cjs',
+	'node_modules/@fluxer/vst3-host/*.node',
 	'node_modules/.pnpm/@fluxer+*/node_modules/@fluxer/*/loader-diagnostics.cjs',
 	'node_modules/.pnpm/@fluxer+*/node_modules/@fluxer/*/pure.cjs',
 	'node_modules/.pnpm/@fluxer+win-process-loopback@*/node_modules/@fluxer/win-process-loopback/*.node',
@@ -353,6 +360,7 @@ const nativeRuntimeFilePatterns = [
 	'node_modules/.pnpm/@fluxer+hardware-encoder@*/node_modules/@fluxer/hardware-encoder/*.node',
 	'node_modules/.pnpm/@fluxer+app-store@*/node_modules/@fluxer/app-store/*.node',
 	'node_modules/.pnpm/@fluxer+gateway-socket@*/node_modules/@fluxer/gateway-socket/*.node',
+	'node_modules/.pnpm/@fluxer+vst3-host@*/node_modules/@fluxer/vst3-host/*.node',
 ];
 const nativeBuildArtifactExcludes = [
 	'!node_modules/@fluxer/**/src/**/*',
@@ -550,6 +558,10 @@ function expectedNativeRuntimeArtifactsForArch(platform, arch) {
 	artifacts.push({
 		packageName: '@fluxer/gateway-socket',
 		relativePath: `gateway-socket.${tag}.node`,
+	});
+	artifacts.push({
+		packageName: '@fluxer/vst3-host',
+		relativePath: `vst3-host.${tag}.node`,
 	});
 	if (platform === 'darwin') {
 		artifacts.push({
@@ -1228,6 +1240,14 @@ async function readAsarEntry(asarPath, entryPath) {
 }
 
 async function afterPack(context) {
+	if (context.electronPlatformName === 'win32') {
+		// Complete portable: the Windows target is a plain dir (no
+		// installer), so ship the .portable marker next to the exe from
+		// packaging itself. UserDataPath then keeps userData/session/logs/
+		// crash-dumps/temp inside <folder>/data/fluxer on every route,
+		// not only when CI adds the marker afterwards.
+		await fs.writeFile(path.join(context.appOutDir, '.portable'), '');
+	}
 	if (context.electronPlatformName === 'linux' && !allowStockLinuxElectron) {
 		if (!customLinuxElectron) {
 			throw new Error('Custom Electron was not configured before Linux packaging.');
@@ -1788,6 +1808,7 @@ module.exports = {
 			'node_modules/@fluxer/webauthn/*.so*',
 			'node_modules/@fluxer/app-store/*.node',
 			'node_modules/@fluxer/gateway-socket/*.node',
+			'node_modules/@fluxer/vst3-host/*.node',
 			'node_modules/.pnpm/@fluxer+win-process-loopback@*/node_modules/@fluxer/win-process-loopback/*.node',
 			...winGameCaptureTargetArchs.map(
 				(arch) =>
@@ -1813,6 +1834,7 @@ module.exports = {
 			'node_modules/.pnpm/@fluxer+webauthn@*/node_modules/@fluxer/webauthn/*.so*',
 			'node_modules/.pnpm/@fluxer+app-store@*/node_modules/@fluxer/app-store/*.node',
 			'node_modules/.pnpm/@fluxer+gateway-socket@*/node_modules/@fluxer/gateway-socket/*.node',
+			'node_modules/.pnpm/@fluxer+vst3-host@*/node_modules/@fluxer/vst3-host/*.node',
 		],
 	},
 	compression: 'normal',

@@ -8,7 +8,6 @@ import GuildList from '@app/features/guild/state/GuildList';
 import Guilds from '@app/features/guild/state/Guilds';
 import GuildVerification from '@app/features/guild/state/GuildVerification';
 import Permission from '@app/features/permissions/state/Permission';
-import QuickSwitcher from '@app/features/search/state/QuickSwitcher';
 import Nagbar from '@app/features/ui/state/Nagbar';
 import type {Guild} from '@fluxer/schema/src/domains/guild/GuildResponseSchemas';
 
@@ -21,5 +20,4 @@ export function handleGuildUpdate(data: Guild, _context: GatewayHandlerContext):
 	Emoji.handleGuildUpdate({guild: data});
 	Permission.handleGuild();
 	GuildVerification.handleGuildUpdate({id: data.id});
-	QuickSwitcher.recomputeIfOpen();
 }

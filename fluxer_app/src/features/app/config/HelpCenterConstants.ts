@@ -6,6 +6,5 @@ export enum HelpCenterArticleSlug {
 	Favorites = 'favorites',
 	MatureContent = 'mature-content',
 	TranslateFluxer = 'translate-fluxer',
-	VerificationAndExplore = 'verification-and-explore',
 	WhyDateOfBirth = 'why-date-of-birth',
 }

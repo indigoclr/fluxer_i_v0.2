@@ -27,7 +27,6 @@ import {useLocation} from '@app/features/platform/components/router/RouterReact'
 import {Logger} from '@app/features/platform/utils/AppLogger';
 import {AddFriendSheet} from '@app/features/relationship/components/modals/AddFriendSheet';
 import Relationships from '@app/features/relationship/state/Relationships';
-import QuickSwitcher from '@app/features/search/state/QuickSwitcher';
 import {DeleteIcon} from '@app/features/ui/action_menu/ContextMenuIcons';
 import {PersonalNotesContextMenu} from '@app/features/ui/action_menu/PersonalNotesContextMenu';
 import * as ContextMenuCommands from '@app/features/ui/commands/ContextMenuCommands';
@@ -38,7 +37,7 @@ import * as ToastCommands from '@app/features/ui/commands/ToastCommands';
 import {MentionBadge} from '@app/features/ui/components/MentionBadge';
 import {Scroller} from '@app/features/ui/components/Scroller';
 import FocusRing from '@app/features/ui/focus_ring/FocusRing';
-import {KeybindHint, TooltipWithKeybind} from '@app/features/ui/keybind_hint/KeybindHint';
+import {TooltipWithKeybind} from '@app/features/ui/keybind_hint/KeybindHint';
 import type {MenuGroupType} from '@app/features/ui/menu_bottom_sheet/MenuBottomSheet';
 import {MenuBottomSheet} from '@app/features/ui/menu_bottom_sheet/MenuBottomSheet';
 import KeyboardMode from '@app/features/ui/state/KeyboardMode';
@@ -52,7 +51,6 @@ import {RelationshipTypes} from '@fluxer/constants/src/UserConstants';
 import {msg} from '@lingui/core/macro';
 import {Trans, useLingui} from '@lingui/react/macro';
 import {
-	MagnifyingGlassIcon,
 	NotePencilIcon,
 	PaperPlaneIcon,
 	PlusIcon,
@@ -84,10 +82,6 @@ const PURGED_MESSAGES_FROM_PERSONAL_NOTES_DESCRIPTOR = msg({
 const PERSONAL_NOTES_WERE_ALREADY_EMPTY_DESCRIPTOR = msg({
 	message: 'Personal notes were already empty',
 	comment: 'Toast shown when triggering the purge personal notes flow on an already empty self-DM.',
-});
-const OPEN_QUICK_SWITCHER_DESCRIPTOR = msg({
-	message: 'Open quick switcher',
-	comment: 'Accessible label and tooltip for the search field at the top of the DM list. Opens the quick switcher.',
 });
 const NEW_MESSAGE_DESCRIPTOR = msg({
 	message: 'New message',
@@ -312,21 +306,6 @@ export const DMList = observer(() => {
 						<Trans>Messages</Trans>
 					</h1>
 					<div className={styles.mobileHeaderActions} data-flx="channel.direct-message.dm-list.mobile-header-actions">
-						<FocusRing offset={-2} data-flx="channel.direct-message.dm-list.focus-ring">
-							<button
-								type="button"
-								onClick={() => QuickSwitcher.show()}
-								className={styles.mobileHeaderButton}
-								aria-label={i18n._(OPEN_QUICK_SWITCHER_DESCRIPTOR)}
-								data-flx="channel.direct-message.dm-list.mobile-header-button.show"
-							>
-								<MagnifyingGlassIcon
-									weight="bold"
-									className={styles.iconSize5}
-									data-flx="channel.direct-message.dm-list.icon-size5"
-								/>
-							</button>
-						</FocusRing>
 						{!friendsDisabled && (
 							<FocusRing offset={-2} data-flx="channel.direct-message.dm-list.focus-ring--2">
 								<button
@@ -473,26 +452,6 @@ export const DMList = observer(() => {
 	}
 	return (
 		<div className={styles.dmListContainer} data-flx="channel.direct-message.dm-list.dm-list-container">
-			<FocusRing offset={-2} data-flx="channel.direct-message.dm-list.focus-ring--6">
-				<button
-					type="button"
-					className={styles.dmListHeader}
-					onClick={() => QuickSwitcher.show()}
-					data-flx="channel.direct-message.dm-list.dm-list-header.show.button"
-				>
-					<div className={styles.dmListHeaderButton} data-flx="channel.direct-message.dm-list.dm-list-header-button">
-						<span className={styles.dmListHeaderText} data-flx="channel.direct-message.dm-list.dm-list-header-text">
-							<Trans>Quick switcher</Trans>
-						</span>
-						<div
-							className={styles.dmListHeaderShortcut}
-							data-flx="channel.direct-message.dm-list.dm-list-header-shortcut"
-						>
-							<KeybindHint action="nav_quick_switcher" data-flx="channel.direct-message.dm-list.keybind-hint" />
-						</div>
-					</div>
-				</button>
-			</FocusRing>
 			<Scroller
 				className={styles.desktopScroller}
 				key="dm-list-desktop-scroller"

@@ -8,7 +8,6 @@ import {
 } from '@app/features/app/components/skeleton/SkeletonLayoutMemory';
 import {
 	skeletonDirectMessagesDisabled,
-	skeletonDiscoveryAvailable,
 	skeletonSingleCommunityEnabled,
 } from '@app/features/app/components/skeleton/SkeletonRuntimeConfig';
 import {Platform} from '@app/features/platform/types/Platform';
@@ -23,7 +22,6 @@ export interface SkeletonRailProjection {
 	readonly outageVisible: boolean;
 	readonly organizedItems: ReadonlyArray<RememberedSkeletonGuildRailItem>;
 	readonly selectedItemIndex: number;
-	readonly discoveryVisible: boolean;
 	readonly addGuildVisible: boolean;
 	readonly downloadVisible: boolean;
 	readonly helpVisible: boolean;
@@ -51,7 +49,6 @@ export function resolveSkeletonRailProjection(
 		outageVisible: layout?.outageVisible ?? false,
 		organizedItems: layout?.organizedItems ?? SKELETON_GUILD_RAIL_FALLBACK_ITEMS,
 		selectedItemIndex: layout?.selectedItemIndex ?? SKELETON_NO_SELECTED_RAIL_ITEM_INDEX,
-		discoveryVisible: skeletonDiscoveryAvailable() && (layout?.discoveryVisible ?? true),
 		addGuildVisible: communityActionsAvailable && (layout?.addGuildVisible ?? true),
 		downloadVisible: layout?.downloadVisible ?? SHOWS_DOWNLOAD_ACTION,
 		helpVisible: layout?.helpVisible ?? true,

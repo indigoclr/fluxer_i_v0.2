@@ -10,6 +10,7 @@ import {
 	WINDOWS_SHORTCUT_AUTHOR,
 	WINDOWS_TOAST_ACTIVATOR_CLSID,
 } from '@electron/common/DesktopIdentity';
+import {isPortableMode} from '@electron/common/UserDataPath';
 import {loadOptionalNativeAddon} from '@electron/main/NativeAddon';
 
 const requireModule = createRequire(import.meta.url);
@@ -152,6 +153,8 @@ async function repairWindowsShortcutsAsync(repairPaths: WindowsShortcutRepairPat
 
 export function repairWindowsShortcuts(): void {
 	if (process.platform !== 'win32') return;
+	// Portable: never write shortcuts outside the app folder.
+	if (isPortableMode()) return;
 	const repairPaths = getWindowsShortcutRepairPaths();
 	if (!repairPaths) return;
 	repairWindowsShortcutsAsync(repairPaths).catch((error) => {

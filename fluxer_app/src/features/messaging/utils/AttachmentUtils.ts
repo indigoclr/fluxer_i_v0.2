@@ -24,7 +24,7 @@ export async function countOversizedAttachments(files: ReadonlyArray<File>): Pro
 		return 0;
 	}
 	try {
-		await RuntimeConfig.revalidateDiscovery();
+		await RuntimeConfig.revalidateInstanceSnapshot();
 	} catch (error) {
 		logger.warn('Failed to refresh the attachment size limit:', error);
 	}

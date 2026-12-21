@@ -32,11 +32,9 @@ import type {
 } from '@app/features/ui/menu_bottom_sheet/MenuBottomSheet';
 import {formatRoundedPercentage} from '@app/features/ui/utils/PercentageFormatting';
 import {getFormattingLocale} from '@app/features/user/utils/LocaleUtils';
-import {copyVoiceDiagnostics} from '@app/features/voice/commands/VoiceDiagnosticsCommands';
 import * as VoiceSettingsCommands from '@app/features/voice/commands/VoiceSettingsCommands';
 import {changeActiveScreenShare, stopActiveScreenShare} from '@app/features/voice/components/ActiveScreenShareMenu';
 import {openScreenSharePreviewPrivacyModal} from '@app/features/voice/components/LazyVoiceComponents';
-import {COPY_STATS_JSON_DESCRIPTOR} from '@app/features/voice/components/StatsForNerdsCopyDescriptors';
 import VoiceRuntime from '@app/features/voice/engine/VoiceRuntime';
 import ActiveScreenShareSource from '@app/features/voice/state/ActiveScreenShareSource';
 import PopoutWindowManager, {isVoicePopoutSupported} from '@app/features/voice/state/PopoutWindowManager';
@@ -239,15 +237,6 @@ function buildStreamMoreOptions(options: VoiceParticipantStreamMenuBuilderOption
 			});
 		}
 	}
-	items.push({
-		label: i18n._(COPY_STATS_JSON_DESCRIPTOR),
-		onClick: () => {
-			onClose();
-			void copyVoiceDiagnostics(i18n).catch((error) => {
-				logger.error('Failed to copy voice diagnostics from participant menu', error);
-			});
-		},
-	});
 	if (items.length === 0) return null;
 	return {
 		label: i18n._(MORE_OPTIONS_DESCRIPTOR),
@@ -349,17 +338,6 @@ export const VoiceParticipantOwnStreamMenuTail: React.FC<VoiceParticipantOwnStre
 										{i18n._(SCREEN_SHARE_PRIVACY_DESCRIPTOR)}
 									</MenuItem>
 								)}
-								<MenuItem
-									onClick={() => {
-										onClose();
-										void copyVoiceDiagnostics(i18n).catch((error) => {
-											logger.error('Failed to copy voice diagnostics from participant menu', error);
-										});
-									}}
-									data-flx="ui.action-menu.items.voice-participant-stream-menu-builder.voice-participant-own-stream-menu-tail.menu-item.close--2"
-								>
-									{i18n._(COPY_STATS_JSON_DESCRIPTOR)}
-								</MenuItem>
 							</MenuGroup>
 						)}
 						data-flx="ui.action-menu.items.voice-participant-stream-menu-builder.more-options-submenu"

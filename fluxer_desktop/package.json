@@ -52,6 +52,7 @@
 		"@fluxer/mac-tcc": "file:./native/mac-tcc",
 		"@fluxer/macos-input-hook": "file:./native/macos-input-hook",
 		"@fluxer/platform-info": "file:./native/platform-info",
+		"@fluxer/vst3-host": "file:./native/vst3-host",
 		"@fluxer/system-hunspell": "file:./native/system-hunspell",
 		"@fluxer/webauthn": "file:./native/webauthn",
 		"@fluxer/win-clipboard": "file:./native/win-clipboard",

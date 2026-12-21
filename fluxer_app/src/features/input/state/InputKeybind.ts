@@ -85,7 +85,6 @@ import {
 	SCROLL_CHAT_DOWN_DESCRIPTOR,
 	SCROLL_CHAT_UP_DESCRIPTOR,
 	SEARCH_MESSAGES_DESCRIPTOR,
-	SEARCH_OTHER_ACCOUNTS_DESCRIPTOR,
 	SEND_VOICE_MESSAGE_DESCRIPTOR,
 	SHOW_KEYBOARD_SHORTCUTS_LIST_DESCRIPTOR,
 	START_A_CALL_IN_A_DM_OR_GROUP_DESCRIPTOR,
@@ -106,7 +105,6 @@ import {
 	TOGGLE_FAVORITES_DESCRIPTOR,
 	TOGGLE_MUTE_DESCRIPTOR,
 	TOGGLE_PINNED_MESSAGES_DESCRIPTOR,
-	TOGGLE_QUICK_SWITCHER_DESCRIPTOR,
 	TOGGLE_THE_DOWNLOADS_PANEL_DESCRIPTOR,
 	TOGGLE_THE_EMOJI_PICKER_DESCRIPTOR,
 	TOGGLE_THE_GIF_PICKER_DESCRIPTOR,
@@ -251,7 +249,6 @@ const ACCOUNT_KEYBIND_LABEL_DESCRIPTORS: Partial<Record<KeybindCommand, KeybindL
 	system_switch_account_prev: SWITCH_TO_PREVIOUS_ACCOUNT_DESCRIPTOR,
 	system_switch_account_recent: SWITCH_BACK_TO_LAST_ACCOUNT_DESCRIPTOR,
 	system_jump_account_mention: JUMP_TO_NEWEST_OTHER_ACCOUNT_MENTION_DESCRIPTOR,
-	nav_quick_switcher_accounts: SEARCH_OTHER_ACCOUNTS_DESCRIPTOR,
 };
 
 function accountKeybindLabel(i18n: KeybindLabelI18n, action: KeybindCommand): string {
@@ -273,7 +270,7 @@ const getAccountKeybindConfigs = (i18n: KeybindLabelI18n): ReadonlyArray<Keybind
 
 const OPEN_NEW_TAB_DESCRIPTOR = msg({
 	message: 'Open new tab',
-	comment: 'Keyboard shortcut label for desktop tabs. Opens a new tab with the quick switcher.',
+	comment: 'Keyboard shortcut label for desktop tabs. Opens a new tab.',
 });
 const CLOSE_TAB_DESCRIPTOR = msg({
 	message: 'Close tab',
@@ -728,12 +725,6 @@ const getDefaultKeybinds = (
 			section: 'navigation',
 		},
 		{
-			action: 'nav_quick_switcher',
-			label: i18n._(TOGGLE_QUICK_SWITCHER_DESCRIPTOR),
-			combo: {key: 'k', ctrlOrMeta: true},
-			section: 'navigation',
-		},
-		{
 			action: 'nav_add_guild',
 			label: i18n._(CREATE_OR_JOIN_A_COMMUNITY_DESCRIPTOR),
 			combo: {key: 'n', ctrlOrMeta: true, shift: true},
@@ -1148,7 +1139,7 @@ const getDefaultKeybinds = (
 
 class Keybind {
 	customKeybinds: Array<CustomKeybindEntry> = [];
-	transmitMode: TransmitMode = 'voice_activity';
+	transmitMode: TransmitMode = 'voice_push_to_talk'; // studio default: PTT (右Ctrl)
 	pushToTalkHeld = false;
 	pushToMuteHeld = false;
 	prioritySpeakerHeld = false;
@@ -1210,6 +1201,7 @@ class Keybind {
 				const markerIds = new Set(store.customKeybinds.filter(isBuiltinDisableMarker).map((entry) => entry.id));
 				store.customKeybinds = message.customKeybinds
 					.map(fromSyncedCustomKeybind)
+					.filter((entry) => entry.action === null || isKeybindCommand(entry.action))
 					.map((entry) =>
 						entry.action != null && markerIds.has(entry.id) && !keyComboHasTriggerInput(entry.combo)
 							? createBuiltinDisableMarker(entry.action, entry.combo.global, entry.id)
@@ -1263,10 +1255,10 @@ class Keybind {
 
 	private migrateRenamedKeybindActions(): void {
 		if (!this.customKeybinds.some((entry) => entry.action !== null && !isKeybindCommand(entry.action))) return;
-		this.customKeybinds = this.customKeybinds.map((entry) => {
-			if (entry.action === null || isKeybindCommand(entry.action)) return entry;
+		this.customKeybinds = this.customKeybinds.flatMap((entry) => {
+			if (entry.action === null || isKeybindCommand(entry.action)) return [entry];
 			const action = resolveKeybindCommand(entry.action);
-			return action === null ? entry : {...entry, action};
+			return action === null ? [] : [{...entry, action}];
 		});
 	}
 

@@ -28,7 +28,7 @@ const DESCRIPTOR_DELAY_MS = 250;
 
 class GlobalTabList {
 	tabs: ReadonlyArray<DesktopTabsTabListEntry> = [];
-	newTabTarget: NewTabTarget = 'quick_switcher';
+	newTabTarget: NewTabTarget = 'home';
 	atCap = false;
 	revision = 0;
 
@@ -154,7 +154,7 @@ function sendDescriptors(bridge: DesktopTabsAPI, batch: DesktopTabDescriptorBatc
 	}, DESCRIPTOR_DELAY_MS);
 }
 
-export function startGlobalTabsClient(openQuickSwitcher: () => void): void {
+export function startGlobalTabsClient(): void {
 	const bridge = getDesktopTabsBridge();
 	if (started || bridge === null) return;
 	started = true;
@@ -168,7 +168,6 @@ export function startGlobalTabsClient(openQuickSwitcher: () => void): void {
 	);
 	bridge.onTabList?.(globalTabList.apply);
 	bridge.onShowTab?.((show) => showTab(bridge, show));
-	bridge.onQuickSwitcher?.(openQuickSwitcher);
 	bridge.onSplitDrop?.(showSplitDrop);
 	reaction(
 		() => ({

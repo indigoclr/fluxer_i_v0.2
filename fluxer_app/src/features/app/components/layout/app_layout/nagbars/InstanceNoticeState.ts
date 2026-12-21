@@ -23,7 +23,7 @@ function refreshInstanceNoticeIfStale(now: number = Date.now()): void {
 	if (document.visibilityState !== 'visible') return;
 	if (RuntimeConfig.getSnapshotOrNull()?.features.self_hosted !== true) return;
 	lastNoticeRefreshAt = now;
-	RuntimeConfig.revalidateDiscovery().catch((error: unknown) => {
+	RuntimeConfig.revalidateInstanceSnapshot().catch((error: unknown) => {
 		logger.warn('Instance notice refresh failed', error);
 	});
 }

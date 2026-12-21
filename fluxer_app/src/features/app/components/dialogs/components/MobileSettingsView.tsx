@@ -18,8 +18,6 @@ import {
 	OPENS_IN_BROWSER_DESCRIPTOR,
 	SETTINGS_DESCRIPTOR,
 	SIGN_OUT_DESCRIPTOR,
-	SUBMIT_FEEDBACK_DESCRIPTOR,
-	WHATS_NEW_DESCRIPTOR,
 } from '@app/features/i18n/utils/CommonMessageDescriptors';
 import {isKeyboardActivationKey} from '@app/features/input/utils/KeyboardUtils';
 import {activateLatestServiceWorker} from '@app/features/platform/types/Versioning';
@@ -62,10 +60,8 @@ import {useLingui} from '@lingui/react/macro';
 import {
 	ArrowClockwiseIcon,
 	ArrowSquareOutIcon,
-	ChatCircleDotsIcon,
 	type IconWeight,
 	SignOutIcon,
-	SparkleIcon,
 } from '@phosphor-icons/react';
 import {clsx} from 'clsx';
 import {AnimatePresence, motion} from 'framer-motion';
@@ -418,8 +414,6 @@ const MobileSettingsList = observer(
 		const handleLogout = useCallback(() => {
 			ModalCommands.push(modal(() => <LogoutModal data-flx="app.mobile-settings-view.handle-logout.logout-modal" />));
 		}, []);
-		const patchNotesUrl = Routes.patchNotes();
-		const feedbackUrl = Routes.feedback();
 			const categories = Object.entries(mobileVisibleTabs);
 		const lastCategoryIndex = categories.length - 1;
 		return (
@@ -485,32 +479,6 @@ const MobileSettingsList = observer(
 									</div>
 								);
 							})}
-							{categoryIndex === lastCategoryIndex && patchNotesUrl && (
-								<>
-									<MobileSettingsActionItem
-										icon={SparkleIcon}
-										iconWeight="fill"
-										label={i18n._(WHATS_NEW_DESCRIPTOR)}
-										onClick={() => void openExternalUrl(patchNotesUrl)}
-										external={true}
-										data-flx="app.mobile-settings-view.mobile-settings-list.mobile-settings-action-item.whats-new"
-									/>
-									<div className={styles.divider} data-flx="app.mobile-settings-view.mobile-settings-list.divider--2" />
-								</>
-							)}
-							{categoryIndex === lastCategoryIndex && feedbackUrl && (
-								<>
-									<MobileSettingsActionItem
-										icon={ChatCircleDotsIcon}
-										iconWeight="fill"
-										label={i18n._(SUBMIT_FEEDBACK_DESCRIPTOR)}
-										onClick={() => void openExternalUrl(feedbackUrl)}
-										external={true}
-										data-flx="app.mobile-settings-view.mobile-settings-list.mobile-settings-action-item.submit-feedback"
-									/>
-									<div className={styles.divider} data-flx="app.mobile-settings-view.mobile-settings-list.divider--3" />
-								</>
-							)}
 							{categoryIndex === lastCategoryIndex && (
 								<MobileSettingsDangerItem
 									icon={SignOutIcon}

@@ -26,7 +26,6 @@ import {
 	usesUniqueUsernames,
 	usesUsernameSignIn,
 } from '@app/features/app/utils/AccountIdentityFeatures';
-import {discoveryEnabledOf, isDiscoveryAvailable} from '@app/features/app/utils/DiscoveryFeatures';
 import DeveloperOptions from '@app/features/devtools/state/DeveloperOptions';
 import {Logger} from '@app/features/platform/utils/AppLogger';
 import {getElectronAPI} from '@app/features/ui/utils/NativeUtils';
@@ -190,9 +189,9 @@ export function describeAPIEndpoint(endpoint: string): string {
 	return withoutScheme;
 }
 
-const DISCOVERY_REVALIDATION_TIMEOUT_MS = 5000;
+const INSTANCE_SNAPSHOT_REVALIDATION_TIMEOUT_MS = 5000;
 
-let pendingDiscoveryRevalidation: Promise<void> | null = null;
+let pendingInstanceSnapshotRevalidation: Promise<void> | null = null;
 
 class RuntimeConfig {
 	private lifecycleGeneration = 0;
@@ -675,7 +674,7 @@ class RuntimeConfig {
 		});
 	}
 
-	async refreshDiscovery(signal?: AbortSignal): Promise<void> {
+	async refreshInstanceSnapshot(signal?: AbortSignal): Promise<void> {
 		const current = this.requireActiveSnapshot();
 		const resolution = await InstanceSnapshotStore.refresh({input: current.apiEndpoint, signal: signal ?? null});
 		if (runtimeInstanceKey(resolution.snapshot) !== runtimeInstanceKey(this.requireActiveSnapshot())) {
@@ -698,12 +697,12 @@ class RuntimeConfig {
 		this.lifecycleGeneration = nextLifecycleGeneration(this.lifecycleGeneration);
 	}
 
-	revalidateDiscovery(): Promise<void> {
-		if (pendingDiscoveryRevalidation !== null) return pendingDiscoveryRevalidation;
-		const request = this.refreshDiscovery(AbortSignal.timeout(DISCOVERY_REVALIDATION_TIMEOUT_MS)).finally(() => {
-			if (pendingDiscoveryRevalidation === request) pendingDiscoveryRevalidation = null;
+	revalidateInstanceSnapshot(): Promise<void> {
+		if (pendingInstanceSnapshotRevalidation !== null) return pendingInstanceSnapshotRevalidation;
+		const request = this.refreshInstanceSnapshot(AbortSignal.timeout(INSTANCE_SNAPSHOT_REVALIDATION_TIMEOUT_MS)).finally(() => {
+			if (pendingInstanceSnapshotRevalidation === request) pendingInstanceSnapshotRevalidation = null;
 		});
-		pendingDiscoveryRevalidation = request;
+		pendingInstanceSnapshotRevalidation = request;
 		return request;
 	}
 
@@ -801,18 +800,6 @@ class RuntimeConfig {
 
 	get emailsEnabled(): boolean {
 		return this.features.emails_enabled;
-	}
-
-	get discoveryEnabled(): boolean {
-		return discoveryEnabledOf(this.features);
-	}
-
-	get discoveryAvailable(): boolean {
-		return isDiscoveryAvailable(this);
-	}
-
-	get discoveryApplicationsPaused(): boolean {
-		return this.features.discovery_applications_paused === true;
 	}
 
 	get accountIdentity(): AccountIdentityMode {

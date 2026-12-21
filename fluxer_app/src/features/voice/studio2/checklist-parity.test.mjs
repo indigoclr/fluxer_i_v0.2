@@ -56,6 +56,6 @@ test('knob Shift fine drag and plugin param Alt reset', () => {
 
 test('debug log popup: 1s refresh, pause/resume, clear saved log, copy all', () => {
 	const debug = read('features/voice/studio2/DebugLogSection.tsx');
-	for (const t of ['1秒更新中', '更新を一時停止', '更新を再開', '保存ログ削除', '全てコピー', 'DebugLogPopup'])
+	for (const t of ['1秒更新中', '更新を一時停止', '更新を再開', '保存ログ削除', '全てコピー'])
 		assert.match(debug, new RegExp(t));
 });

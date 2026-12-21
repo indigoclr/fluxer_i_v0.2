@@ -42,7 +42,6 @@ export const DESKTOP_TABS_CHANNELS = Object.freeze({
 	tabDescriptors: 'desktop-tabs:tab-descriptors',
 	tabCommand: 'desktop-tabs:tab-command',
 	tabList: 'desktop-tabs:tab-list',
-	quickSwitcher: 'desktop-tabs:quick-switcher',
 	splitDrop: 'desktop-tabs:split-drop',
 } as const);
 
@@ -105,7 +104,6 @@ export const DESKTOP_STRIP_CHANNELS = Object.freeze({
 	flush: 'desktop-strip:flush',
 	flushDone: 'desktop-strip:flush-done',
 	tabList: 'desktop-strip:tab-list',
-	quickSwitcher: 'desktop-strip:quick-switcher',
 	loadFailed: 'desktop-strip:load-failed',
 	capReached: 'desktop-strip:cap-reached',
 	splitDrop: 'desktop-strip:split-drop',
@@ -354,7 +352,7 @@ export const DESKTOP_TAB_COMMANDS = Object.freeze([
 
 export type DesktopTabCommandName = (typeof DESKTOP_TAB_COMMANDS)[number];
 
-export const DESKTOP_TABS_NEW_TAB_TARGETS = Object.freeze(['quick_switcher', 'home', 'duplicate'] as const);
+export const DESKTOP_TABS_NEW_TAB_TARGETS = Object.freeze(['home', 'duplicate'] as const);
 
 export type DesktopTabsNewTabTarget = (typeof DESKTOP_TABS_NEW_TAB_TARGETS)[number];
 
@@ -434,7 +432,6 @@ export interface DesktopTabsAPI {
 	reportTabDescriptors?: (batch: DesktopTabDescriptorBatch) => void;
 	sendTabCommand?: (command: DesktopTabCommand) => void;
 	onTabList?: (callback: (list: DesktopTabsTabList) => void) => () => void;
-	onQuickSwitcher?: (callback: () => void) => () => void;
 	onSplitDrop?: (callback: (side: DesktopTabsSplitPair['focus'] | null) => void) => () => void;
 	voice: {
 		acquire: (request: DesktopTabsVoiceAcquireRequest) => Promise<DesktopTabsVoiceAcquireResult>;
@@ -634,7 +631,6 @@ export interface DesktopStripAPI {
 	cancelSignIn: () => void;
 	downloadAction: (action: DesktopStripDownloadAction, id: string | null) => void;
 	setTabList: (accountRef: string, list: DesktopTabsTabList) => void;
-	openQuickSwitcher: (accountRef: string) => void;
 	showSplitDrop?: (accountRef: string, side: DesktopTabsSplitPair['focus'] | null) => void;
 	reportLoadFailed: () => void;
 	reportCapReached: () => void;

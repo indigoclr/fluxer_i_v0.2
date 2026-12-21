@@ -124,7 +124,7 @@ async function saveIdentity({
 }: IdentityStepActions & {mode: AccountIdentityMode; style: TagStyle; i18n: I18n}): Promise<void> {
 	try {
 		const saved = await setSetupAccountIdentity(mode, style, setupToken.trim() || undefined);
-		await RuntimeConfig.refreshDiscovery();
+		await RuntimeConfig.refreshInstanceSnapshot();
 		RuntimeConfig.applyAccountIdentity(saved.mode, saved.tag_style);
 		onAdvance();
 	} catch (error) {
@@ -133,8 +133,8 @@ async function saveIdentity({
 			return;
 		}
 		if (failureCode(error) === APIErrorCodes.ACCOUNT_IDENTITY_LOCKED) {
-			await RuntimeConfig.refreshDiscovery().catch((refreshError) => {
-				logger.warn('Could not refresh discovery after the sign-in method locked', refreshError);
+			await RuntimeConfig.refreshInstanceSnapshot().catch((refreshError) => {
+				logger.warn('Could not refresh the instance snapshot after the sign-in method locked', refreshError);
 			});
 			return;
 		}

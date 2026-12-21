@@ -6,7 +6,7 @@
 		var(--layout-user-area-reserved-height, 0px)
 	);
 	display: grid;
-	grid-template-rows: auto 1fr auto;
+	grid-template-rows: 1fr auto;
 	height: calc(100% - var(--layout-user-area-reserved-height, 0px));
 	min-height: 0;
 	width: var(--layout-sidebar-width);
@@ -16,83 +16,6 @@
 	overflow: hidden;
 	background-color: var(--background-secondary);
 	padding-bottom: 0;
-}
-
-.dmListHeader {
-	display: flex;
-	align-items: center;
-	height: var(--layout-header-height);
-	min-height: var(--layout-header-height);
-	background-color: var(--background-secondary);
-	padding: 0 var(--spacing-2);
-	width: 100%;
-	border: none;
-	border-bottom: 0.0625rem solid var(--user-area-divider-color);
-	cursor: pointer;
-	text-align: start;
-}
-
-.dmListHeaderButton {
-	display: flex;
-	align-items: center;
-	gap: var(--spacing-2);
-	width: 100%;
-	height: 1.75rem;
-	padding-block: 0;
-	padding-inline: var(--spacing-3) var(--spacing-2);
-	border: none;
-	border-radius: var(--radius-md);
-	background-color: transparent;
-	color: var(--text-primary-muted);
-	font-size: 0.8125rem;
-	font-weight: 500;
-}
-
-:global(:where(html.window-focused, html.unfocused-fully-interactive):not(.window-focus-activation-guard))
-	.dmListHeader:hover {
-	background-color: var(--background-modifier-hover);
-}
-
-:global(:where(html.window-focused, html.unfocused-fully-interactive):not(.window-focus-activation-guard))
-	.dmListHeader:hover
-	.dmListHeaderButton {
-	color: var(--text-primary);
-}
-
-.dmListHeaderText {
-	flex: 1 1 auto;
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-.dmListHeaderShortcut {
-	display: flex;
-	align-items: center;
-	gap: 0.125rem;
-	flex-shrink: 0;
-}
-
-.dmListHeaderShortcut kbd {
-	display: inline-flex;
-	height: 1.125rem;
-	min-width: 1.125rem;
-	align-items: center;
-	justify-content: center;
-	padding: 0 0.25rem;
-	border-radius: var(--radius-sm);
-	background-color: var(--background-modifier-accent);
-	color: var(--surface-interactive-selected-color);
-	font-size: 0.625rem;
-	font-weight: 500;
-	font-family: var(--font-keybind);
-}
-
-:global(.theme-light) .dmListHeaderShortcut kbd {
-	background-color: hsl(220, calc(13% * var(--saturation-factor)), 18.44%);
-	color: var(--text-on-dark);
-	box-shadow: 0 0.0625rem 0 rgba(0, 0, 0, 0.4);
 }
 
 .mobileContainer {
@@ -130,24 +53,6 @@
 	display: flex;
 	align-items: center;
 	gap: 0.5rem;
-}
-
-.mobileHeaderButton {
-	display: flex;
-	height: 2rem;
-	width: 2rem;
-	align-items: center;
-	justify-content: center;
-	border-radius: var(--radius-full);
-	background-color: var(--guild-list-foreground);
-	color: var(--text-primary);
-	border: none;
-	cursor: pointer;
-}
-
-:global(:where(html.window-focused, html.unfocused-fully-interactive):not(.window-focus-activation-guard))
-	.mobileHeaderButton:hover {
-	background-color: color-mix(in srgb, var(--guild-list-foreground) 90%, white);
 }
 
 .mobileAddFriendButton {

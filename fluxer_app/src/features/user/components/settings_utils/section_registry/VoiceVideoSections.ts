@@ -221,8 +221,12 @@ const STUDIO_MIXER_DESCRIPTOR = msg({
 	comment: 'Audio settings tab section for the studio mixer, inserts, sends, I/O, pan, faders and meters.',
 });
 const STUDIO_VIDEO_DESCRIPTOR = msg({
-	message: 'ビデオ設定',
-	comment: 'Video settings tab section for camera and screen sharing.',
+	message: '画面共有・音声共有',
+	comment: 'Video settings tab section for screen and audio sharing.',
+});
+const STUDIO_CAMERA_DESCRIPTOR = msg({
+	message: 'カメラ・ビデオ',
+	comment: 'Video settings tab section for camera device and video quality.',
 });
 const DISCORD_SETTINGS_DESCRIPTOR = msg({
 	message: 'Discord設定',
@@ -335,7 +339,14 @@ export const voiceVideoSections = [
 		id: 'studio-video',
 		tabType: 'video_settings',
 		label: STUDIO_VIDEO_DESCRIPTOR,
-		keywords: ['ビデオ設定', 'カメラ', '画面共有', VIDEO_2_DESCRIPTOR, CAMERA_DESCRIPTOR],
+		keywords: ['ビデオ設定', '画面共有', '音声共有', VIDEO_2_DESCRIPTOR, CAMERA_DESCRIPTOR],
+		isAdvanced: false,
+	},
+	{
+		id: 'studio-camera',
+		tabType: 'video_settings',
+		label: STUDIO_CAMERA_DESCRIPTOR,
+		keywords: ['ビデオ設定', 'カメラ', VIDEO_2_DESCRIPTOR, CAMERA_DESCRIPTOR],
 		isAdvanced: false,
 	},
 	{

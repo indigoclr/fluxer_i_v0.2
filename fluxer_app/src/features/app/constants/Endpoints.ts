@@ -262,13 +262,6 @@ export const Endpoints = {
 	WEBHOOK: (webhookId: string) => `/webhooks/${webhookId}`,
 	REPORT_FLOW: (targetType: string) => `/reports/flows/${targetType}`,
 	REPORT_FLOW_SUBMISSIONS: (targetType: string) => `/reports/flows/${targetType}/submissions`,
-	DISCOVERY_GUILDS: '/discovery/guilds',
-	DISCOVERY_CATEGORIES: '/discovery/categories',
-	DISCOVERY_JOIN: (guildId: string) => `/discovery/guilds/${guildId}/join`,
-	DISCOVERY_VISIT: (guildId: string) => `/discovery/guilds/${guildId}/visit`,
-	DISCOVERY_CHANNEL_PREVIEW: (guildId: string, channelId: string) =>
-		`/discovery/guilds/${guildId}/channels/${channelId}`,
-	GUILD_DISCOVERY: (guildId: string) => `/guilds/${guildId}/discovery`,
 	CONNECTIONS: '/users/@me/connections',
 	CONNECTIONS_VERIFY_AND_CREATE: '/users/@me/connections/verify',
 	BLUESKY_AUTHORIZE: '/users/@me/connections/bluesky/authorize',

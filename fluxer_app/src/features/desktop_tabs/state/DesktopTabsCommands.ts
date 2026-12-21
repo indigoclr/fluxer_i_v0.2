@@ -17,14 +17,13 @@ import {
 	startGlobalTabsClient,
 } from '@app/features/desktop_tabs/state/GlobalTabsClient';
 import LocationTabs, {startLocationTabs} from '@app/features/desktop_tabs/state/LocationTabs';
+import {answerTabsActivity} from '@app/features/desktop_tabs/state/TabsActivityAnswer';
 import TabsOtherAccounts from '@app/features/desktop_tabs/state/TabsOtherAccounts';
-import {answerTabsSearch} from '@app/features/desktop_tabs/state/TabsSearchAnswer';
 import Guilds from '@app/features/guild/state/Guilds';
 import * as RouterUtils from '@app/features/navigation/utils/RouterUtils';
 import {Logger} from '@app/features/platform/utils/AppLogger';
 import * as ReadStateCommands from '@app/features/read_state/commands/ReadStateCommands';
 import ReadStates from '@app/features/read_state/state/ReadStates';
-import QuickSwitcher from '@app/features/search/state/QuickSwitcher';
 import {getUnreadThreadIds} from '@app/features/threads/utils/ThreadViewUtils';
 import * as ToastCommands from '@app/features/ui/commands/ToastCommands';
 import Users from '@app/features/user/state/Users';
@@ -57,23 +56,13 @@ const NO_MENTIONS_ON_OTHER_ACCOUNTS_DESCRIPTOR = msg({
 });
 
 let noticesInstalled = false;
-let newTabIntent = false;
 
 function toastCapReached(): void {
 	const count = isGlobalStripActive() ? DESKTOP_TABS_MAX_GLOBAL_TABS : DESKTOP_TABS_MAX_LOCATION_TABS;
 	ToastCommands.createToast({type: 'info', children: i18n._(TAB_CAP_TOAST_DESCRIPTOR, {count})});
 }
 
-function showQuickSwitcherForNewTab(): void {
-	newTabIntent = true;
-	QuickSwitcher.show();
-}
-
 export function openNewLocationTab(): void {
-	if (QuickSwitcher.getIsOpen()) {
-		QuickSwitcher.hide();
-		return;
-	}
 	if (isGlobalStripActive()) {
 		if (globalTabList.atCap) toastCapReached();
 		else sendGlobalTabCommand({name: 'tabs_new'});
@@ -84,9 +73,6 @@ export function openNewLocationTab(): void {
 		return;
 	}
 	switch (LocationTabs.newTabTarget) {
-		case 'quick_switcher':
-			showQuickSwitcherForNewTab();
-			return;
 		case 'home':
 			LocationTabs.openNewTab(Routes.ME, {background: false});
 			return;
@@ -96,12 +82,6 @@ export function openNewLocationTab(): void {
 	}
 }
 
-export function takeNewLocationTabIntent(): boolean {
-	const intent = newTabIntent;
-	newTabIntent = false;
-	return intent;
-}
-
 export function openRouteInLocationTab(route: string, {background}: {readonly background: boolean}): void {
 	if (isGlobalStripActive()) {
 		if (globalTabList.atCap && !globalTabList.tabs.some((tab) => tab.route === route)) toastCapReached();
@@ -109,11 +89,6 @@ export function openRouteInLocationTab(route: string, {background}: {readonly ba
 		return;
 	}
 	if (LocationTabs.openTab(route, {background}) === 'cap_reached') toastCapReached();
-}
-
-export function openAccountRouteInNewTab(railId: string, route: string): void {
-	if (globalTabList.atCap) toastCapReached();
-	else TabsOtherAccounts.open(railId, route, {newTab: true});
 }
 
 export function closeActiveLocationTab(): void {
@@ -215,19 +190,13 @@ export function startDesktopTabs(): void {
 	const bridge = getDesktopTabsBridge();
 	if (bridge === null) return;
 	bridge.onNotice(handleNotice);
-	bridge.onSearch(answerTabsSearch);
+	bridge.onSearch(answerTabsActivity);
 	bridge.onRoute(({path}) => RouterUtils.transitionTo(path));
 	bridge.onAckChannel(ackSeenChannel);
 	bridge.onAccountsChanged(TabsOtherAccounts.noteAccountsChanged);
 	bridge.onMarkAccountRead?.(markAccountRead);
-	reaction(
-		() => QuickSwitcher.isOpen,
-		(open) => {
-			if (!open) newTabIntent = false;
-		},
-	);
 	if (isGlobalStripActive()) {
-		startGlobalTabsClient(showQuickSwitcherForNewTab);
+		startGlobalTabsClient();
 		return;
 	}
 	reaction(activeTabClosable, (closable) => bridge.reportTabClosable(closable), {fireImmediately: true});

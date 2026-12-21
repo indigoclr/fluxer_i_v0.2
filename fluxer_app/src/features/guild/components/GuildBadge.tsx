@@ -4,12 +4,10 @@ import RuntimeConfig from '@app/features/app/state/RuntimeConfig';
 import styles from '@app/features/guild/components/GuildBadge.module.css';
 import {GuildBadgesModal} from '@app/features/guild/components/modals/GuildBadgesModal';
 import GuildBadgeDefinitions from '@app/features/guild/state/GuildBadgeDefinitions';
-import {DISCOVERABLE_COMMUNITY_DESCRIPTOR} from '@app/features/i18n/utils/CommonMessageDescriptors';
 import {handleExternalLinkAuxClick} from '@app/features/messaging/utils/ExternalLinkUtils';
 import {openInAppOrExternalUrl} from '@app/features/messaging/utils/InAppLinkUtils';
 import {remFromPx} from '@app/features/theme/layout/RemFromPx';
 import * as ModalCommands from '@app/features/ui/commands/ModalCommands';
-import {DiscoverableBadgeIcon} from '@app/features/ui/components/icons/DiscoverableBadgeIcon';
 import {PartneredBadgeIcon} from '@app/features/ui/components/icons/PartneredBadgeIcon';
 import {VerifiedBadgeIcon} from '@app/features/ui/components/icons/VerifiedBadgeIcon';
 import {Tooltip} from '@app/features/ui/tooltip/Tooltip';
@@ -216,11 +214,7 @@ const BuiltInGuildBadge = observer(function BuiltInGuildBadge({
 	const hidden = RuntimeConfig.hiddenBuiltInGuildBadges;
 	const isVerified = hasFeature(features, GuildFeatures.VERIFIED) && !hidden.includes('verified');
 	const isPartnered = hasFeature(features, GuildFeatures.PARTNERED) && !hidden.includes('partnered');
-	const isDiscoverable =
-		hasFeature(features, GuildFeatures.DISCOVERABLE) &&
-		RuntimeConfig.discoveryAvailable &&
-		!hidden.includes('discoverable');
-	if (!isVerified && !isPartnered && !isDiscoverable) {
+	if (!isVerified && !isPartnered) {
 		return null;
 	}
 	let badgeClassName: string;
@@ -229,7 +223,7 @@ const BuiltInGuildBadge = observer(function BuiltInGuildBadge({
 	} else {
 		badgeClassName = onLightSurface ? styles.badgeOnLightSurface : styles.badge;
 	}
-	let kind: BuiltInGuildBadgeKind = 'discoverable';
+	let kind: BuiltInGuildBadgeKind;
 	let tooltipText: string;
 	let icon: React.JSX.Element;
 	if (isPartnered) {
@@ -245,14 +239,7 @@ const BuiltInGuildBadge = observer(function BuiltInGuildBadge({
 			<VerifiedBadgeIcon size={size} className={badgeClassName} data-flx="guild.guild-badge.verified-badge-icon" />
 		);
 	} else {
-		tooltipText = i18n._(DISCOVERABLE_COMMUNITY_DESCRIPTOR);
-		icon = (
-			<DiscoverableBadgeIcon
-				size={size}
-				className={badgeClassName}
-				data-flx="guild.guild-badge.discoverable-badge-icon"
-			/>
-		);
+		return null;
 	}
 	const replacement = RuntimeConfig.builtInGuildBadgeImages[kind];
 	if (replacement !== null) {

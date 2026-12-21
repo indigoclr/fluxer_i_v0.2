@@ -9,8 +9,6 @@ type RoutePaths = typeof Routes;
 type NamedRoutePath = RoutePaths[
 	| 'ME'
 	| 'FAVORITES'
-	| 'DISCOVER'
-	| 'LEGACY_DISCOVER'
 	| 'BOOKMARKS'
 	| 'MENTIONS'
 	| 'NOTIFICATIONS'
@@ -24,10 +22,6 @@ export const NAMED_ROUTE_DESCRIPTORS = {
 	favorites: msg({
 		message: 'Favorite channels',
 		comment: 'Desktop tabs. Label of a tab showing the Favorite channels list.',
-	}),
-	explore: msg({
-		message: 'Explore',
-		comment: 'Desktop tabs. Label of a tab showing the Explore page where people find communities.',
 	}),
 	bookmarks: msg({
 		message: 'Bookmarks',
@@ -62,7 +56,6 @@ const FIXED_NAMED_ROUTES: ReadonlyArray<{
 }> = [
 	{paths: ['/channels/@me'], label: 'friends', kind: 'friends'},
 	{paths: ['/channels/@favorites'], label: 'favorites', kind: 'favorites'},
-	{paths: ['/channels/@explore', '/channels/@discover'], label: 'explore', kind: 'explore'},
 	{paths: ['/bookmarks'], label: 'bookmarks', kind: 'bookmarks'},
 	{paths: ['/mentions'], label: 'mentions', kind: 'mentions'},
 	{paths: ['/notifications'], label: 'notifications', kind: 'notifications'},
@@ -73,7 +66,6 @@ export function fixedRouteLabels(i18n: I18n): FixedRouteLabels {
 	return {
 		friends: i18n._(NAMED_ROUTE_DESCRIPTORS.friends),
 		favorites: i18n._(NAMED_ROUTE_DESCRIPTORS.favorites),
-		explore: i18n._(NAMED_ROUTE_DESCRIPTORS.explore),
 		bookmarks: i18n._(NAMED_ROUTE_DESCRIPTORS.bookmarks),
 		mentions: i18n._(NAMED_ROUTE_DESCRIPTORS.mentions),
 		notifications: i18n._(NAMED_ROUTE_DESCRIPTORS.notifications),

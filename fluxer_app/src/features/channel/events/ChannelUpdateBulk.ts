@@ -4,7 +4,6 @@ import Channels from '@app/features/channel/state/Channels';
 import type {GatewayHandlerContext} from '@app/features/gateway/events/EventRouter';
 import GuildReadState from '@app/features/guild/state/GuildReadState';
 import Permission from '@app/features/permissions/state/Permission';
-import QuickSwitcher from '@app/features/search/state/QuickSwitcher';
 import VoiceRuntime from '@app/features/voice/engine/VoiceRuntime';
 import type {Channel} from '@fluxer/schema/src/domains/channel/ChannelSchemas';
 
@@ -28,5 +27,4 @@ export function handleChannelUpdateBulk(data: ChannelUpdateBulkPayload, _context
 			void VoiceRuntime.engine?.refreshMicrophonePublishSettingsForChannel(payload.id);
 		}
 	}
-	QuickSwitcher.recomputeIfOpen();
 }

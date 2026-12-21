@@ -29,7 +29,6 @@ import type {EffectiveAudioState} from '@app/features/voice/engine/VoiceEffectiv
 import {getEffectiveAudioState} from '@app/features/voice/engine/VoiceEffectiveAudioState';
 import {noteLocalVoiceActivity} from '@app/features/voice/engine/VoiceIdleActivityBridge';
 import {acquireVoiceInputContext, type VoiceInputContextLease} from '@app/features/voice/engine/VoiceInputAudioContext';
-import {isStudioMixerEnabled} from '@app/features/voice/studio2/engine';
 import {
 	createVoiceMicrophoneFailureLatchSnapshot,
 	isVoiceMicrophoneFailureLatchActive,
@@ -592,10 +591,14 @@ class VoiceEngineV2AppMediaExecutionAdapter extends Store {
 
 	private getMicrophonePublishOptions(channelId: string | null): TrackPublishOptions | undefined {
 		const profile = this.resolveActiveMicrophoneProfile();
+		// Master OUT is the single send (mixer enabled or bypassed), so
+		// stereo encoding is unconditional: sampling the enabled flag at
+		// publish time would leave a mono encoder if the mixer is turned
+		// on mid-call (refresh only updates bitrate, not opus stereo).
 		return buildMicrophonePublishOptions(
 			this.resolveMicrophoneChannelBitrate(channelId),
 			profile.stereoCapture,
-			isStudioMixerEnabled(),
+			true,
 		);
 	}
 

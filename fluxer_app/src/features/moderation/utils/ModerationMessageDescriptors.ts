@@ -18,7 +18,7 @@ export const REPORT_USER_PROFILE_DESCRIPTOR = msg({
 export const REPORT_COMMUNITY_DESCRIPTOR = msg({
 	message: 'Report community',
 	comment:
-		'Action label in community menus, on invites and in Explore, and the title of the report window it opens. Reports a whole community to the safety team.',
+		'Action label in community menus and on invites, and the title of the report window it opens. Reports a whole community to the safety team.',
 });
 export const TIMEOUT_DESCRIPTOR = msg({
 	message: 'Timeout',

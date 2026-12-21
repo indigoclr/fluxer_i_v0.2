@@ -33,7 +33,6 @@ const RAIL_ITEM_KIND_EXPANDED_FOLDER = 'expanded_folder';
 const RAIL_ITEM_GUILD_CODE = 0;
 const RAIL_ITEM_COLLAPSED_FOLDER_CODE = 1;
 const RAIL_ITEM_EXPANDED_FOLDER_CODE = 2;
-const RAIL_BOTTOM_DISCOVERY_BIT = 1;
 const RAIL_BOTTOM_ADD_GUILD_BIT = 2;
 const RAIL_BOTTOM_DOWNLOAD_BIT = 4;
 const RAIL_BOTTOM_HELP_BIT = 8;
@@ -130,7 +129,6 @@ function seedGuildRail(hint: Record<string, unknown>, rail: unknown): void {
 	const inlineDmRowCount = clampRounded(rail.inlineDmRowCount, 0, MAX_RAIL_INLINE_DM_ROWS);
 	const unread = Array.isArray(rail.inlineDmUnreadFlags) ? rail.inlineDmUnreadFlags : [];
 	let bottomMask = 0;
-	if (rail.discoveryVisible === true) bottomMask |= RAIL_BOTTOM_DISCOVERY_BIT;
 	if (rail.addGuildVisible === true) bottomMask |= RAIL_BOTTOM_ADD_GUILD_BIT;
 	if (rail.downloadVisible === true) bottomMask |= RAIL_BOTTOM_DOWNLOAD_BIT;
 	if (rail.helpVisible === true) bottomMask |= RAIL_BOTTOM_HELP_BIT;
@@ -230,7 +228,7 @@ function dmRootShellHint(accountKey: string, now: number): Record<string, unknow
 		ro: 0,
 		ri: Array.from({length: FALLBACK_RAIL_GUILD_COUNT}, () => [RAIL_ITEM_GUILD_CODE, 0]),
 		rgi: NO_SELECTED_ROW_INDEX,
-		rbm: RAIL_BOTTOM_DISCOVERY_BIT | RAIL_BOTTOM_ADD_GUILD_BIT | RAIL_BOTTOM_HELP_BIT,
+		rbm: RAIL_BOTTOM_ADD_GUILD_BIT | RAIL_BOTTOM_HELP_BIT,
 		rbi: NO_SELECTED_ROW_INDEX,
 		rs: 0,
 		gb: 0,

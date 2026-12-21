@@ -60,7 +60,7 @@ export function createStudioCore() {
 // ---- トラックとプリアンプ ----
 export const TRACK_KINDS = Object.freeze(['fixed-mono', 'additional-stereo', 'bus', 'master']);
 export const TRACK_CHAIN_ORDER = Object.freeze(
-  ['input-preamp', 'inserts', 'safety-valve-tap', 'fader', 'pan', 'output-preamp', 'mute']);
+  ['input-preamp', 'inserts', 'safety-valve-tap', 'fader', 'pan', 'mute']);
 
 export function clampPreampPercent(p) {
   if (!Number.isFinite(p)) throw new Error('preamp percent must be finite');
@@ -76,7 +76,7 @@ export function fixedMonoToStereo(frame) {
 const dbToGain = db => db === -Infinity ? 0 : 10 ** (db / 20);
 
 export function processTrackFrame({ kind, frame, inputPreampPercent = 100, faderDb = 0,
-  pan = 0, outputPreampPercent = 100, muted = false, inserts = [] }) {
+  pan = 0, muted = false, inserts = [] }) {
   if (!TRACK_KINDS.includes(kind)) throw new Error(`unknown track kind: ${kind}`);
   const stages = {};
   let cur = kind === 'fixed-mono' ? fixedMonoToStereo(frame) : { l: frame.l ?? 0, r: frame.r ?? 0 };
@@ -93,9 +93,6 @@ export function processTrackFrame({ kind, frame, inputPreampPercent = 100, fader
   const p = Math.min(1, Math.max(-1, pan));
   cur = { l: cur.l * (p > 0 ? 1 - p : 1), r: cur.r * (p < 0 ? 1 + p : 1) };
   stages['pan'] = { ...cur };
-  const outGain = clampPreampPercent(outputPreampPercent) / 100;
-  cur = { l: cur.l * outGain, r: cur.r * outGain };
-  stages['output-preamp'] = { ...cur }; // フェーダー後・ミュート直前
   if (muted) cur = { l: 0, r: 0 };
   stages['mute'] = { ...cur };
   return { output: cur, stages, order: TRACK_CHAIN_ORDER };

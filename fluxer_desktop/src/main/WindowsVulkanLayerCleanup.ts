@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import {execFileSync} from 'node:child_process';
+import {isPortableMode} from '@electron/common/UserDataPath';
 import log from 'electron-log';
 
 const VULKAN_IMPLICIT_LAYERS_REGISTRY_KEY = 'Software\\Khronos\\Vulkan\\ImplicitLayers';
@@ -56,6 +57,8 @@ function deleteVulkanLayerRegistryValue(root: string, valueName: string): void {
 
 export function removeFluxerVulkanLayerRegistrations(): void {
 	if (process.platform !== 'win32') return;
+	// Portable: never touch the registry.
+	if (isPortableMode()) return;
 	for (const root of VULKAN_REGISTRY_ROOTS) {
 		let valueNames: Array<string>;
 		try {

@@ -107,9 +107,6 @@ const api: DesktopStripAPI = {
 	setTabList: (accountRef: string, list: DesktopTabsTabList): void => {
 		ipcRenderer.send(DESKTOP_STRIP_CHANNELS.tabList, accountRef, list);
 	},
-	openQuickSwitcher: (accountRef: string): void => {
-		ipcRenderer.send(DESKTOP_STRIP_CHANNELS.quickSwitcher, accountRef);
-	},
 	showSplitDrop: (accountRef: string, side: DesktopTabsSplitPair['focus'] | null): void => {
 		ipcRenderer.send(DESKTOP_STRIP_CHANNELS.splitDrop, accountRef, side);
 	},

@@ -4,6 +4,7 @@ import {execFile} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {WINDOWS_LEGACY_SQUIRREL_ID, WINDOWS_VELOPACK_ID} from '@electron/common/DesktopIdentity';
+import {isPortableMode} from '@electron/common/UserDataPath';
 import log from 'electron-log';
 
 const UNINSTALL_REGISTRY_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall';
@@ -80,6 +81,8 @@ async function removeLegacySquirrelUninstallEntryAsync(): Promise<void> {
 
 export function removeLegacySquirrelUninstallEntry(): void {
 	if (process.platform !== 'win32') return;
+	// Portable: never touch the registry.
+	if (isPortableMode()) return;
 	if (!isRunningFromMigratedSquirrelRoot()) return;
 	removeLegacySquirrelUninstallEntryAsync().catch((error: unknown) => {
 		log.warn('[LegacyUninstallEntry] Failed to clean up the Squirrel uninstall entry', error);

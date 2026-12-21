@@ -183,7 +183,6 @@ export type ThemeVariableName =
 	| "--control-button-normal-bg"
 	| "--control-button-normal-text"
 	| "--count-indicator-gap"
-	| "--discovery-card-description-min-height"
 	| "--dm-sidebar-mobile-header-height"
 	| "--emoji-size-emoji"
 	| "--emoji-size-jumbo-emoji"
@@ -654,7 +653,6 @@ export const THEME_VARIABLES: ReadonlyArray<ThemeVariableDefinition> = [
 	{name: "--control-button-normal-bg", kind: "color", groupId: "buttons", groupLabel: "Buttons", source: "color-system"},
 	{name: "--control-button-normal-text", kind: "color", groupId: "buttons", groupLabel: "Buttons", source: "color-system"},
 	{name: "--count-indicator-gap", kind: "dimension", groupId: "layout", groupLabel: "Layout", source: "globals"},
-	{name: "--discovery-card-description-min-height", kind: "dimension", groupId: "layout", groupLabel: "Layout", source: "globals"},
 	{name: "--dm-sidebar-mobile-header-height", kind: "dimension", groupId: "layout", groupLabel: "Layout", source: "globals"},
 	{name: "--emoji-size-emoji", kind: "dimension", groupId: "emoji", groupLabel: "Emoji", source: "globals"},
 	{name: "--emoji-size-jumbo-emoji", kind: "dimension", groupId: "emoji", groupLabel: "Emoji", source: "globals"},
@@ -1126,7 +1124,6 @@ export const THEME_VARIABLE_NAMES: ReadonlyArray<string> = [
 	"--control-button-normal-bg",
 	"--control-button-normal-text",
 	"--count-indicator-gap",
-	"--discovery-card-description-min-height",
 	"--dm-sidebar-mobile-header-height",
 	"--emoji-size-emoji",
 	"--emoji-size-jumbo-emoji",
@@ -1598,7 +1595,6 @@ export const THEME_DARK_DEFAULT_VARIABLE_VALUES: Readonly<Record<string, string>
 	"--control-button-normal-bg": "transparent",
 	"--control-button-normal-text": "hsl(258, calc(10% * var(--saturation-factor)), 81.42%)",
 	"--count-indicator-gap": "0.25rem",
-	"--discovery-card-description-min-height": "5.25rem",
 	"--dm-sidebar-mobile-header-height": "3.5rem",
 	"--emoji-size-emoji": "1.5em",
 	"--emoji-size-jumbo-emoji": "3rem",
@@ -2070,7 +2066,6 @@ export const THEME_LIGHT_DEFAULT_VARIABLE_VALUES: Readonly<Record<string, string
 	"--control-button-normal-bg": "transparent",
 	"--control-button-normal-text": "hsl(220, calc(10% * var(--saturation-factor)), 50%)",
 	"--count-indicator-gap": "0.25rem",
-	"--discovery-card-description-min-height": "5.25rem",
 	"--dm-sidebar-mobile-header-height": "3.5rem",
 	"--emoji-size-emoji": "1.5em",
 	"--emoji-size-jumbo-emoji": "3rem",

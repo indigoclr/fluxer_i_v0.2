@@ -41,9 +41,10 @@ test('AF1-3 エンジン停止時はバイパスで直接マイクのみ(二重�
 	assert.match(eng, /setStudioMixerEnabled/);
 });
 
-test('AF1-4 ミキサー有効時はMasterをステレオでpublishする', () => {
+test('AF1-4 Masterは常時ステレオでpublishする(有効切替タイミングでモノラル化しない)', () => {
 	assert.match(publishOpts, /forceStereoMaster/);
-	assert.match(adapter, /isStudioMixerEnabled\(\)/);
+	assert.match(adapter, /buildMicrophonePublishOptions\([\s\S]*?true,\s*\)/);
+	assert.doesNotMatch(adapter, /profile\.stereoCapture,\s*isStudioMixerEnabled\(\)/);
 });
 
 test('AF1-5 パネルは通話中の実エンジン状態を表示し別捕捉しない', () => {

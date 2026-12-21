@@ -283,7 +283,6 @@ export interface TabStripActions {
 	readonly downloads: () => ReadonlyArray<DownloadEntryEvent>;
 	readonly downloadAction: (action: DesktopStripDownloadAction, id: string | null) => void;
 	readonly setTabList: (accountRef: string, list: DesktopTabsTabList) => void;
-	readonly openQuickSwitcher: (accountRef: string) => void;
 	readonly showSplitDrop: (accountRef: string, side: DesktopTabsSplitPair['focus'] | null) => void;
 	readonly loadFailed: () => void;
 	readonly capReached: () => void;
@@ -402,13 +401,6 @@ export class TabStrip {
 			],
 			[DESKTOP_STRIP_CHANNELS.loadFailed, () => this.actions.loadFailed()],
 			[DESKTOP_STRIP_CHANNELS.capReached, () => this.actions.capReached()],
-			[
-				DESKTOP_STRIP_CHANNELS.quickSwitcher,
-				(_event, accountRef) => {
-					const ref = readId(accountRef);
-					if (ref !== null) this.actions.openQuickSwitcher(ref);
-				},
-			],
 			[
 				DESKTOP_STRIP_CHANNELS.splitDrop,
 				(_event, accountRef, side) => {

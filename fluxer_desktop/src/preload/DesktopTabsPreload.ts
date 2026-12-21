@@ -347,13 +347,6 @@ export function createDesktopTabsPreloadAPI(renderer: IpcRenderer): {tabs: Deskt
 			},
 			onShowTab,
 			onTabList,
-			onQuickSwitcher: (callback: () => void): (() => void) =>
-				subscribe(
-					renderer,
-					DESKTOP_TABS_CHANNELS.quickSwitcher,
-					() => true,
-					() => callback(),
-				),
 			onSplitDrop: (callback: (side: DesktopTabsSplitPair['focus'] | null) => void): (() => void) =>
 				subscribe(
 					renderer,

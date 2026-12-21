@@ -40,7 +40,6 @@ const KEYBIND_COMMAND_VALUES = [
 	'nav_guild_slot_7',
 	'nav_guild_slot_8',
 	'nav_guild_slot_9',
-	'nav_quick_switcher',
 	'nav_add_guild',
 	'dnd_start',
 	'dnd_move_up',
@@ -101,7 +100,6 @@ const KEYBIND_COMMAND_VALUES = [
 	'system_switch_account_prev',
 	'system_switch_account_recent',
 	'system_jump_account_mention',
-	'nav_quick_switcher_accounts',
 	'system_switch_account_slot_1',
 	'system_switch_account_slot_2',
 	'system_switch_account_slot_3',
@@ -164,7 +162,6 @@ const ACCOUNT_KEYBIND_ACTIONS: ReadonlyArray<KeybindCommand> = Object.freeze([
 	'system_switch_account_prev',
 	'system_switch_account_recent',
 	'system_jump_account_mention',
-	'nav_quick_switcher_accounts',
 	...ACCOUNT_SWITCHER_SLOT_ACTIONS,
 ]);
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import {AppErrorBoundary} from '@app/features/app/components/AppErrorBoundary';
 import {SettingsSection} from '@app/features/app/components/dialogs/shared/SettingsSection';
 import {SettingsTabContainer, SettingsTabContent} from '@app/features/app/components/dialogs/shared/SettingsTabLayout';
 import {AUDIO_DESCRIPTOR} from '@app/features/i18n/utils/CommonMessageDescriptors';
@@ -25,15 +26,16 @@ import {
 import {useLingui} from '@lingui/react/macro';
 import {observer} from 'mobx-react-lite';
 import type React from 'react';
-import {useEffect, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 
 // Entry wiring: the existing voice_video tab stays reachable from normal
 // startup (設定 > Voice & video) and now hosts the studio panels behind a
 // fixed-height オーディオ設定 / ビデオ設定 / Discord設定 switcher, so every
 // panel is discoverable today. The same components are registered as the
 // audio_settings / video_settings / discord_settings tabs (type, tab list,
-// AllSettingsRenderer, section registry); those tabs stay hidden until
-// DesktopSettingsTabs resolves them in the normal desktop/mobile view.
+// AllSettingsRenderer, section registry, search index) and resolve in the
+// normal desktop/mobile settings view through DesktopSettingsTabs. Rendered
+// section ids must match the section registry ids for each tab.
 // The debug log has exactly one entry: the オーディオ設定 panel below.
 
 type StudioSettingsPanel = 'audio' | 'video' | 'discord';
@@ -90,7 +92,7 @@ const ShareControls: React.FC = () => {
 	const [source, setSource] = useState('画面全体');
 	const [audioSource, setAudioSource] = useState('アプリ音声');
 	const [status, setStatus] = useState('未共有');
-	const streamRef = {current: null as MediaStream | null};
+	const streamRef = useRef<MediaStream | null>(null);
 	const stopShare = () => { streamRef.current?.getTracks().forEach((t) => t.stop()); streamRef.current = null; setStatus('未共有'); };
 	const startScreen = async () => {
 		try {
@@ -144,11 +146,32 @@ const VideoSettingsPanel = observer(() => {
 	const voiceSettings = VoiceSettings;
 	return (
 		<>
-			<SettingsSection id="share" tabType="video_settings" title="画面共有・音声共有" data-flx="user.voice-video-tab.share">
+			<SettingsSection
+				id="studio-video"
+				tabType="video_settings"
+				title="画面共有・音声共有"
+				data-flx="user.voice-video-tab.share"
+			>
 				<ShareControls data-flx="user.voice-video-tab.share-controls-section" />
 			</SettingsSection>
-			<SettingsSection id="video" title={i18n._(VIDEO_DESCRIPTOR)} data-flx="user.voice-video-tab.video">
-				<VideoTab voiceSettings={voiceSettings} data-flx="user.voice-video-tab.video-tab" />
+			<SettingsSection
+				id="studio-camera"
+				tabType="video_settings"
+				title={i18n._(VIDEO_DESCRIPTOR)}
+				data-flx="user.voice-video-tab.video"
+			>
+				{/* Fault isolation: camera/device enumeration must not take the
+				    whole video tab (or the share controls above) down with it. */}
+				<AppErrorBoundary
+					fallback={() => (
+						<div data-flx="user.voice-video-tab.video-error">
+							ビデオ設定を開けませんでした。カメラデバイスの読み込みに失敗しています。画面共有・音声共有は上の欄から使えます。
+						</div>
+					)}
+					data-flx="user.voice-video-tab.video-error-boundary"
+				>
+					<VideoTab voiceSettings={voiceSettings} data-flx="user.voice-video-tab.video-tab" />
+				</AppErrorBoundary>
 			</SettingsSection>
 		</>
 	);
@@ -194,8 +217,9 @@ const VoiceVideoSections: React.FC = () => {
 							padding: '0 14px',
 							borderRadius: 8,
 							border: '1px solid var(--background-modifier-accent)',
-							background: panel === tab.id ? 'var(--background-secondary)' : 'transparent', color: 'var(--text-primary)', fontSize: 13, fontWeight: 600,
-							color: 'inherit',
+							background: panel === tab.id ? 'var(--background-secondary)' : 'transparent',
+							color: 'var(--text-primary)',
+							fontSize: 13,
 							fontWeight: panel === tab.id ? 700 : 400,
 							cursor: 'pointer',
 						}}

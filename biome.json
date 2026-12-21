@@ -178,7 +178,7 @@
 				"!fluxer_app/src/features/app/components/layout/AuthLayout.module.css",
 				"!fluxer_app/src/features/channel/components/ChannelOriginIcon.module.css",
 				"!fluxer_app/src/features/messaging/components/modals/MediaModal.module.css",
-				"!fluxer_app/src/features/search/components/quick_switcher/OtherAccountAvatar.module.css",
+				"!fluxer_app/src/features/messaging/components/popouts/inbox/OtherAccountsInboxHelpers.module.css",
 				"!fluxer_app/src/features/theme_settings/components/QuickCssEditorPanel.module.css",
 				"!fluxer_app/src/features/ui/components/BaseAvatar.module.css",
 				"!fluxer_app/src/features/ui/components/SliderTooltip.module.css",

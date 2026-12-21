@@ -11,7 +11,7 @@ export function clampPreampPercent(p: number): number;
 export function fixedMonoToStereo(frame: Partial<StereoFrame>): StereoFrame;
 export function processTrackFrame(opts: {
   kind: string; frame: Partial<StereoFrame>; inputPreampPercent?: number;
-  faderDb?: number; pan?: number; outputPreampPercent?: number; muted?: boolean;
+  faderDb?: number; pan?: number; muted?: boolean;
   inserts?: Array<(f: StereoFrame) => StereoFrame>;
 }): { output: StereoFrame; stages: Record<string, StereoFrame>; order: readonly string[] };
 export class SafetyValve {

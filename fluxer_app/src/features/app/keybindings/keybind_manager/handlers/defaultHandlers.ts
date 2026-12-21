@@ -48,7 +48,6 @@ import Permission from '@app/features/permissions/state/Permission';
 import {ComponentBus} from '@app/features/platform/utils/ComponentBus';
 import * as ReadStateCommands from '@app/features/read_state/commands/ReadStateCommands';
 import ReadStates from '@app/features/read_state/state/ReadStates';
-import QuickSwitcher from '@app/features/search/state/QuickSwitcher';
 import * as ThemeSettingsCommands from '@app/features/theme_settings/commands/ThemeSettingsCommands';
 import ActiveComposer from '@app/features/threads/state/ActiveComposer';
 import {getUnreadThreadIds} from '@app/features/threads/utils/ThreadViewUtils';
@@ -59,6 +58,7 @@ import {openUserSettingsModal} from '@app/features/user/commands/UserSettingsMod
 import Users from '@app/features/user/state/Users';
 import {openAccountGateFlow} from '@app/features/user/utils/AccountGatePresentation';
 import {openVoiceMessageComposerModal} from '@app/features/voice/components/VoiceMessageComposerModal';
+import {playPushToTalkTone} from '@app/features/voice/engine/PushToTalkSound';
 import VoiceRuntime from '@app/features/voice/engine/VoiceRuntime';
 import LocalVoiceState from '@app/features/voice/state/LocalVoiceState';
 import * as CallUtils from '@app/features/voice/utils/CallUtils';
@@ -119,11 +119,6 @@ function showPushToTalkDeafenedModalIfNeeded(host: HandlerHost, i18n: I18n): voi
 }
 
 export function registerDefaultKeybindHandlers(host: HandlerHost, i18n: I18n): void {
-	host.register('nav_quick_switcher', ({type}) => {
-		if (type !== 'press') return;
-		if (QuickSwitcher.getIsOpen()) QuickSwitcher.hide();
-		else QuickSwitcher.show();
-	});
 	host.register('system_toggle_shortcuts_overlay', ({type}) => {
 		if (type !== 'press') return;
 		if (ModalCommands.getTopModalKey() === KEYBOARD_SHORTCUTS_CHEATSHEET_MODAL_KEY) {
@@ -217,12 +212,16 @@ export function registerDefaultKeybindHandlers(host: HandlerHost, i18n: I18n): v
 	});
 	host.register('voice_push_to_talk', ({type, sourceId}) => {
 		if (type === 'release') {
-			Keybind.releaseHoldSource('voice_push_to_talk', sourceId, () => VoiceRuntime.engine?.applyPushToTalkHold(false));
+			Keybind.releaseHoldSource('voice_push_to_talk', sourceId, () => {
+				playPushToTalkTone(false);
+				VoiceRuntime.engine?.applyPushToTalkHold(false);
+			});
 			return;
 		}
 		if (!Keybind.isPushToTalkEffective()) return;
 		showPushToTalkDeafenedModalIfNeeded(host, i18n);
 		if (Keybind.pressHoldSource('voice_push_to_talk', sourceId)) {
+			playPushToTalkTone(true);
 			VoiceRuntime.engine?.applyPushToTalkHold(true);
 		}
 	});
@@ -238,14 +237,16 @@ export function registerDefaultKeybindHandlers(host: HandlerHost, i18n: I18n): v
 	});
 	host.register('voice_push_to_talk_priority', ({type, sourceId}) => {
 		if (type === 'release') {
-			Keybind.releaseHoldSource('voice_push_to_talk_priority', sourceId, () =>
-				VoiceRuntime.engine?.applyPushToTalkHold(false),
-			);
+			Keybind.releaseHoldSource('voice_push_to_talk_priority', sourceId, () => {
+				playPushToTalkTone(false);
+				VoiceRuntime.engine?.applyPushToTalkHold(false);
+			});
 			return;
 		}
 		if (!Keybind.isPushToTalkEffective()) return;
 		showPushToTalkDeafenedModalIfNeeded(host, i18n);
 		if (Keybind.pressHoldSource('voice_push_to_talk_priority', sourceId)) {
+			playPushToTalkTone(true);
 			VoiceRuntime.engine?.applyPushToTalkHold(true);
 		}
 	});

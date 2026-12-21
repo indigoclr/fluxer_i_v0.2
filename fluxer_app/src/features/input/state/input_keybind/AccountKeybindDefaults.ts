@@ -28,7 +28,6 @@ export function getAccountKeybindDefaults(
 		{action: 'system_switch_account_prev', combo: {key: '', code: 'BracketLeft', ctrlOrMeta: true, shift: true}},
 		{action: 'system_switch_account_recent', combo: {key: '', code: 'KeyJ', ctrlOrMeta: true}},
 		{action: 'system_jump_account_mention', combo: {key: '', code: 'KeyJ', ctrlOrMeta: true, shift: true}},
-		{action: 'nav_quick_switcher_accounts', combo: {key: '', code: 'KeyK', ctrlOrMeta: true, shift: true}},
 		...ACCOUNT_SWITCHER_SLOT_ACTIONS.map((action, index) => ({
 			action,
 			combo: accountSlotCombo(applePlatform, tabsMode, index + 1),

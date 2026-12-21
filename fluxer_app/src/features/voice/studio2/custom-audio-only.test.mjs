@@ -66,7 +66,7 @@ test('捕捉制約は3処理とも常時false（ブラウザ側処理も入ら�
 test('既知信号: 画面チェーン順でピーク・波形が無変化（除去による回路影響なし）', () => {
 	// 既知信号 1kHz相当の離散サンプル列（ピーク0.8）
 	const known = [0, 0.4, 0.8, 0.4, 0, -0.4, -0.8, -0.4];
-	// 固定モノラル入口→入力プリアンプ100%→インサート無し→フェーダー0dB→パン中央→出力プリアンプ100%
+	// 固定モノラル入口→入力プリアンプ100%→インサート無し→フェーダー0dB→パン中央→ミュート
 	for (const sample of known) {
 		const chain = C.processTrackFrame({
 			kind: 'fixed-mono',
@@ -74,7 +74,6 @@ test('既知信号: 画面チェーン順でピーク・波形が無変化（除
 			inputPreampPercent: 100,
 			faderDb: 0,
 			pan: 0,
-			outputPreampPercent: 100,
 		});
 		assert.equal(chain.output.l, sample);
 		assert.equal(chain.output.r, sample);
@@ -85,7 +84,6 @@ test('既知信号: 画面チェーン順でピーク・波形が無変化（除
 		'safety-valve-tap',
 		'fader',
 		'pan',
-		'output-preamp',
 		'mute',
 	]);
 	// 入力グラフ側も抑制スロットを挟まず source→inputMix→gate→volume の順であること

@@ -85,7 +85,7 @@ var {
 	--z-index-tooltip: 45000;
 	--z-index-toast: 50000;
 	--z-index-titlebar: 100000;
-	--native-titlebar-height: 32px;
+	--native-titlebar-height: 32px; /* titlebar protection area: fixed occupancy, UI never enters */
 	--macos-traffic-light-inset: 78px;
 
 	--radius-sm: 0.25rem;
@@ -320,7 +320,6 @@ var {
 	--active-now-action-padding-block: 0.3125rem;
 	--active-now-action-padding-inline: 0.625rem;
 
-	--discovery-card-description-min-height: 5.25rem;
 	--guild-list-indicator-inset: -0.15rem;
 	--guild-list-indicator-track-width: 0.5rem;
 	--guild-list-indicator-bar-width: 0.35rem;

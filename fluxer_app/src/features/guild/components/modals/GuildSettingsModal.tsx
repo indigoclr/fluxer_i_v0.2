@@ -6,7 +6,6 @@ import {MobileGuildSettingsView} from '@app/features/app/components/dialogs/comp
 import * as Modal from '@app/features/app/components/dialogs/Modal';
 import {SettingsModalContainer} from '@app/features/app/components/dialogs/shared/SettingsModalLayout';
 import settingsModalStyles from '@app/features/app/components/dialogs/shared/SettingsModalLayout.module.css';
-import RuntimeConfig from '@app/features/app/state/RuntimeConfig';
 import GatewaySessions from '@app/features/gateway/transport/GatewaySessionPool';
 import GuildSettingsModalState from '@app/features/guild/state/GuildSettingsModal';
 import Guilds from '@app/features/guild/state/Guilds';
@@ -37,7 +36,6 @@ export const GuildSettingsModal: React.FC<GuildSettingsModalProps> = observer(
 		const {i18n} = useLingui();
 		const guild = Guilds.getGuild(guildId);
 		const [selectedTab, setSelectedTab] = useState<GuildSettingsTabType>(initialTabProp ?? 'overview');
-		const discoveryEnabled = RuntimeConfig.discoveryEnabled;
 		const availableTabs = useMemo(() => {
 			const guildSettingsTabs = getGuildSettingsTabs(i18n);
 			if (!guild) return guildSettingsTabs;
@@ -51,12 +49,9 @@ export const GuildSettingsModal: React.FC<GuildSettingsModalProps> = observer(
 				if (tab.requireFeature && !guild.features.has(tab.requireFeature)) {
 					return false;
 				}
-				if (tab.requireDiscovery && !discoveryEnabled) {
-					return false;
-				}
 				return true;
 			});
-		}, [discoveryEnabled, guild, guildId, i18n.locale]);
+		}, [guild, guildId, i18n.locale]);
 
 		const initialMobileTab = useMemo(() => {
 			if (!initialTabProp || !MobileLayout.enabled) return;

@@ -48,10 +48,6 @@ const BINDINGS_DESCRIPTOR = msg({
 	message: 'Bindings',
 	comment: 'Settings search synonym. Used to match this term when the user types it in the settings search bar.',
 });
-const QUICK_SWITCHER_DESCRIPTOR = msg({
-	message: 'Quick switcher',
-	comment: 'Settings search synonym. Used to match this term when the user types it in the settings search bar.',
-});
 const MARK_READ_DESCRIPTOR = msg({
 	message: 'Mark read',
 	comment: 'Settings search synonym. Used to match this term when the user types it in the settings search bar.',
@@ -188,7 +184,6 @@ export const keybindsIndex: Array<SearchableSettingDescriptor> = [
 			SHORTCUT_DESCRIPTOR,
 			BIND_DESCRIPTOR,
 			BINDINGS_DESCRIPTOR,
-			QUICK_SWITCHER_DESCRIPTOR,
 			MARK_READ_DESCRIPTOR,
 			MARK_AS_READ_DESCRIPTOR,
 			MARK_CHANNEL_AS_READ_DESCRIPTOR,

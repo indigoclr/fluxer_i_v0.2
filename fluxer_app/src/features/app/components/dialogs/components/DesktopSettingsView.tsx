@@ -27,11 +27,8 @@ import {
 } from '@app/features/app/components/dialogs/shared/SettingsModalLayout';
 import {
 	BACK_TO_SETTINGS_DESCRIPTOR,
-	OPENS_IN_BROWSER_DESCRIPTOR,
 	SEARCH_SETTINGS_PLACEHOLDER_DESCRIPTOR,
 	SIGN_OUT_DESCRIPTOR,
-	SUBMIT_FEEDBACK_DESCRIPTOR,
-	WHATS_NEW_DESCRIPTOR,
 } from '@app/features/i18n/utils/CommonMessageDescriptors';
 import {ComponentBus} from '@app/features/platform/utils/ComponentBus';
 import {remFromPx} from '@app/features/theme/layout/RemFromPx';
@@ -96,10 +93,8 @@ import type {I18n} from '@lingui/core';
 import {Trans, useLingui} from '@lingui/react/macro';
 import {
 	ArrowSquareOutIcon,
-	ChatCircleDotsIcon,
 	PencilIcon,
 	SignOutIcon,
-	SparkleIcon,
 } from '@phosphor-icons/react';
 import {clsx} from 'clsx';
 import {AnimatePresence, motion} from 'framer-motion';
@@ -374,8 +369,6 @@ export const DesktopSettingsView: React.FC<DesktopSettingsViewProps> = observer(
 			if (checkUnsavedChanges()) return;
 			ModalCommands.push(modal(() => <LogoutModal data-flx="app.desktop-settings-view.handle-logout.logout-modal" />));
 		};
-		const patchNotesUrl = Routes.patchNotes();
-		const feedbackUrl = Routes.feedback();
 			const handleTabSelect = (tabType: UserSettingsTabType) => {
 			if (checkUnsavedChanges()) return;
 			onTabSelect(tabType);
@@ -663,34 +656,6 @@ export const DesktopSettingsView: React.FC<DesktopSettingsViewProps> = observer(
 													})}
 												</SettingsModalSidebarCategory>
 											))}
-											{patchNotesUrl && (
-												<SettingsModalSidebarItem
-													icon={SparkleIcon}
-													label={
-														<ExternalSidebarItemLabel
-															label={i18n._(WHATS_NEW_DESCRIPTOR)}
-															hint={i18n._(OPENS_IN_BROWSER_DESCRIPTOR)}
-															data-flx="app.desktop-settings-view.whats-new-label"
-														/>
-													}
-													onClick={() => void openExternalUrl(patchNotesUrl)}
-													data-flx="app.desktop-settings-view.settings-modal-sidebar-item.whats-new"
-												/>
-											)}
-											{feedbackUrl && (
-												<SettingsModalSidebarItem
-													icon={ChatCircleDotsIcon}
-													label={
-														<ExternalSidebarItemLabel
-															label={i18n._(SUBMIT_FEEDBACK_DESCRIPTOR)}
-															hint={i18n._(OPENS_IN_BROWSER_DESCRIPTOR)}
-															data-flx="app.desktop-settings-view.submit-feedback-label"
-														/>
-													}
-													onClick={() => void openExternalUrl(feedbackUrl)}
-													data-flx="app.desktop-settings-view.settings-modal-sidebar-item.submit-feedback"
-												/>
-											)}
 											<SettingsModalSidebarItem
 												icon={SignOutIcon}
 												label={i18n._(SIGN_OUT_DESCRIPTOR)}

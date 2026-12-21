@@ -566,10 +566,6 @@ const SKELETON_SURFACE_INVARIANTS: ReadonlyArray<SkeletonSurfaceInvariant> = [
 		counts: {'scrollNode.scrollTop = ': 2},
 	},
 	{
-		file: 'src/features/discovery/discovery/DiscoveryPage.tsx',
-		counts: {"import {useVirtualizer} from '@tanstack/react-virtual';": 1},
-	},
-	{
 		file: 'src/features/app/components/LongPressable.ts',
 		forbids: ['useImperativeHandle'],
 		requires: ['useMergeRefs'],

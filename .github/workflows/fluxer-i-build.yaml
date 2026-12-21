@@ -84,6 +84,16 @@ jobs:
         shell: bash
         run: pnpm --filter fluxer_desktop package:dir -- --win --x64
 
+      # Portable guard: .portable marker next to the exe makes userData /
+      # session / logs / crash-dumps live in <folder>\data\fluxer
+      # (UserDataPath.detectPortableMode). Without it data goes to %APPDATA%.
+      - name: Mark portable (data inside folder)
+        shell: pwsh
+        run: |
+          New-Item -ItemType File -Force fluxer_desktop/dist-electron/win-unpacked/.portable | Out-Null
+          if (-not (Test-Path fluxer_desktop/dist-electron/win-unpacked/.portable)) { exit 1 }
+          if (-not (Get-ChildItem fluxer_desktop/dist-electron/win-unpacked -Filter *.exe)) { exit 1 }
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:

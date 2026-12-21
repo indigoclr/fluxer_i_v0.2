@@ -171,7 +171,6 @@ export class StripStore {
 	private lastShownSplit: string | null = null;
 	private splitDropAccount: string | null = null;
 	private pendingFocus: PendingFocus | null = null;
-	private quickSwitcherTabId: string | null = null;
 	private saveTimer: number | null = null;
 	private loadFailures = 0;
 	private readonly mirrored = new Map<string, string | null>();
@@ -198,7 +197,6 @@ export class StripStore {
 			| 'lastShownSplit'
 			| 'splitDropAccount'
 			| 'pendingFocus'
-			| 'quickSwitcherTabId'
 			| 'saveTimer'
 			| 'loadFailures'
 			| 'mirrored'
@@ -216,7 +214,6 @@ export class StripStore {
 				lastShownSplit: false,
 				splitDropAccount: false,
 				pendingFocus: false,
-				quickSwitcherTabId: false,
 				popover: observableRef,
 				tooltip: observableRef,
 				downloads: observableRef,
@@ -403,11 +400,6 @@ export class StripStore {
 			this.newTab();
 			return;
 		}
-		if (this.model.newTabTarget === 'quick_switcher') {
-			this.showAccount(accountRef);
-			this.quickSwitcherTabId = this.model.activeTab?.accountRef === accountRef ? this.model.activeId : null;
-			return;
-		}
 		const tabs = this.model.accountTabs(accountRef);
 		const remembered = this.lastActiveByAccount.get(accountRef);
 		const anchor = tabs.find((tab) => tab.id === remembered) ?? tabs.at(-1);
@@ -425,9 +417,6 @@ export class StripStore {
 		const accountRef = this.model.activeTab?.accountRef ?? this.frontAccount?.accountRef ?? null;
 		if (accountRef === null) return;
 		switch (this.model.newTabTarget) {
-			case 'quick_switcher':
-				this.api.openQuickSwitcher(accountRef);
-				return;
 			case 'home':
 				this.model.openNewTab(HOME_ROUTE, {background: false, accountRef});
 				return;
@@ -646,7 +635,6 @@ export class StripStore {
 	private showActive(adopt = false): void {
 		const tab = this.model.activeTab;
 		if (!this.loaded || tab === null || tab.accountRef === null) return;
-		if (tab.id !== this.quickSwitcherTabId) this.quickSwitcherTabId = null;
 		this.lastShownTabId = tab.id;
 		this.lastShownSplit = this.splitKey();
 		this.lastActiveByAccount.set(tab.accountRef, tab.id);
@@ -764,9 +752,6 @@ export class StripStore {
 	private tabShown({accountRef, tabId, path}: DesktopStripTabShown): void {
 		if (this.ownedTab(accountRef, tabId) === undefined) return;
 		this.model.setTabRoute(tabId, path);
-		if (tabId !== this.quickSwitcherTabId) return;
-		this.quickSwitcherTabId = null;
-		this.api.openQuickSwitcher(accountRef);
 	}
 
 	runCommand(command: DesktopStripCommand): void {

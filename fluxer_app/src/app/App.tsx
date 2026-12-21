@@ -37,7 +37,6 @@ import {isDesktopLocalAppDocument} from '@app/features/platform/DesktopLocalAppR
 import SessionManager from '@app/features/platform/state/AuthSession';
 import {Logger} from '@app/features/platform/utils/AppLogger';
 import {loadLazyModule} from '@app/features/platform/utils/LazyModuleLoader';
-import {QUICK_SWITCHER_PORTAL_ID} from '@app/features/search/components/quick_switcher/QuickSwitcherConstants';
 import {useCustomThemeStyle, useInstanceCustomCss} from '@app/features/theme/hooks/useCustomThemeStyle';
 import {useRemScaleTracking} from '@app/features/theme/hooks/useRemScaleTracking';
 import {useThemeCssVariables} from '@app/features/theme/hooks/useThemeCssVariables';
@@ -255,13 +254,6 @@ export const AppWrapper = observer(({children}: AppWrapperProps) => {
 				<div className={styles.overlayScope} data-flx="app.app.app-wrapper.overlay-scope">
 					<NekoSprite data-flx="app.app.app-wrapper.neko-sprite" />
 					<ScreenReaderAnnouncer data-flx="app.app.app-wrapper.screen-reader-announcer" />
-					<div
-						id={QUICK_SWITCHER_PORTAL_ID}
-						className={styles.quickSwitcherPortal}
-						data-overlay-pass-through="true"
-						aria-hidden="true"
-						data-flx="app.app.app-wrapper.quick-switcher-portal"
-					/>
 					{overlaysReady && <GlobalOverlays data-flx="app.app.app-wrapper.global-overlays" />}
 					{overlaysReady && <IncomingCallManager data-flx="app.app.app-wrapper.incoming-call-manager" />}
 					{overlaysReady && voiceRuntime ? (

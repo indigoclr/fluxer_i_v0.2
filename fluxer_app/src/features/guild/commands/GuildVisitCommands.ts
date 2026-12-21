@@ -13,7 +13,6 @@ import {http} from '@app/features/platform/transport/RestTransport';
 import {failureCode, failureMessage} from '@app/features/platform/utils/ResponseInspection';
 import * as ToastCommands from '@app/features/ui/commands/ToastCommands';
 import {APIErrorCodes} from '@fluxer/constants/src/ApiErrorCodes';
-import type {GuildVisitStartResponse} from '@fluxer/schema/src/domains/guild/GuildVisitSchemas';
 import {i18n} from '@lingui/core';
 import {msg} from '@lingui/core/macro';
 import {when} from 'mobx';
@@ -47,25 +46,6 @@ export async function openGuildWhenAvailable(guildId: string, channelId?: string
 		() => false,
 	);
 	if (arrived) NavigationCommands.selectChannel(guildId, channelId);
-}
-
-const discoveryVisitsInFlight = new Set<string>();
-
-export async function visitFromDiscovery(guildId: string, fallback: () => void): Promise<void> {
-	if (discoveryVisitsInFlight.has(guildId)) return;
-	discoveryVisitsInFlight.add(guildId);
-	try {
-		const response = await http.post<GuildVisitStartResponse>(Endpoints.DISCOVERY_VISIT(guildId), {body: {}});
-		await openGuildWhenAvailable(response.body.guild_id);
-	} catch (error) {
-		if (failureCode(error) === APIErrorCodes.GUILD_VISIT_AGE_RESTRICTED) {
-			ToastCommands.error(i18n._(ADULTS_ONLY_COMMUNITY_DESCRIPTOR));
-			return;
-		}
-		fallback();
-	} finally {
-		discoveryVisitsInFlight.delete(guildId);
-	}
 }
 
 export async function joinVisitedGuild(guildId: string): Promise<void> {

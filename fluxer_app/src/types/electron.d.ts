@@ -293,6 +293,14 @@ export interface ElectronAPI {
 	getDesktopWindowBehaviorPendingRestart?(): Promise<boolean>;
 	desktopAppRelaunch?(): Promise<void>;
 	pickThemeLocalFiles?(): Promise<Array<ThemeLocalFileReference>>;
+	scanVst3Plugins?(): Promise<Array<{name: string; path: string; classId: string; subCategories?: string; vendor?: string; shellName?: string; error?: string}>>;
+	vstInstantiate?(args: {path: string; classId: string; channels: number; componentState?: string | null; controllerState?: string | null}): Promise<{instanceId: number; name: string; classId: string; latencySamples: number; inputChannels: number; outputChannels: number; hasEditor: boolean}>;
+	vstProcess?(args: {instanceId: number; channels: number; buffer: ArrayBuffer}): Promise<ArrayBuffer>;
+	vstOpenEditor?(args: {instanceId: number; title: string}): Promise<boolean>;
+	vstCloseEditor?(args: {instanceId: number}): Promise<boolean>;
+	vstGetState?(args: {instanceId: number}): Promise<{componentState: string | null; controllerState: string | null}>;
+	vstDispose?(args: {instanceId: number}): Promise<boolean>;
+	discordApiRequest?(req: {path: string; method?: string; token: string; body?: string}): Promise<{status: number; body: unknown}>;
 	readThemeLocalFiles?(paths: Array<string>): Promise<Array<ThemeLocalFileReadResult>>;
 	clearThemeLocalFiles?(): Promise<void>;
 	importThemeDirectory?(): Promise<Array<ThemeDirectoryCssFile>>;

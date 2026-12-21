@@ -40,7 +40,6 @@ const OPEN_COMMUNITY_MENU_FOR_DESCRIPTOR = msg({
 const GUILD_BADGE_FEATURES: ReadonlyArray<[string, BuiltInGuildBadgeKind]> = [
 	[GuildFeatures.VERIFIED, 'verified'],
 	[GuildFeatures.PARTNERED, 'partnered'],
-	[GuildFeatures.DISCOVERABLE, 'discoverable'],
 ];
 
 function resolveGuildBadgeVisible(features: ReadonlySet<string>): boolean {
