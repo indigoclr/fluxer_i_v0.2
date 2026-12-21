@@ -406,8 +406,6 @@ const VoiceDeviceSettingsMenu: React.FC<VoiceDeviceSettingsMenuProps> = observer
 					deviceType={deviceType}
 					data-flx="voice.voice-settings-menus.voice-device-settings-menu.voice-audio-device-submenu"
 				/>
-				{isInput && (
-				)}
 			</MenuGroup>
 			<MenuGroup data-flx="voice.voice-settings-menus.voice-device-settings-menu.menu-group--2">
 				{isInput ? (
