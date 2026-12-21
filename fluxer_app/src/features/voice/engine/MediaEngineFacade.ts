@@ -2243,6 +2243,13 @@ class MediaEngineFacade extends Store {
 		await voiceEngineV2AppScreenShareExecutionAdapter.startDeviceScreenShare(this.room, options, publishOptions);
 	}
 
+	async startSoundOnlyShare(
+		options: DeviceScreenShareCaptureOptions,
+		publishOptions?: TrackPublishOptions,
+	): Promise<void> {
+		await voiceEngineV2AppScreenShareExecutionAdapter.startDeviceScreenShare(this.room, options, publishOptions);
+	}
+
 	private createScreenShareControllerGateway(): VoiceEngineV2AppScreenShareControllerGateway {
 		const plannedScreenOperationIds = (commands: ReadonlyArray<VoiceEngineV2Command>): Array<number> => {
 			const operationIds: Array<number> = [];

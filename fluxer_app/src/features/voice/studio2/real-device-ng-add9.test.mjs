@@ -57,12 +57,12 @@ test('plugin editor params reach DSP nodes', () => {
 	assert.match(read('fluxer_app/src/features/voice/studio2/StudioPanel.tsx'), /studioEngine\.refreshPluginParams\(\)/);
 });
 
-test('mixer path: enabled by default every launch, no silent bypass', () => {
+test('mixer path: always in path, no enable/disable or bypass (io 2026-12-21)', () => {
 	const engine = read('fluxer_app/src/features/voice/studio2/engine.ts');
-	assert.match(engine, /if \(mixerEnabled === null\) mixerEnabled = true;/);
+	assert.ok(!engine.includes('mixerEnabled'), 'no mixer enable state');
 	assert.ok(!engine.includes('parsed.engineEnabled'), 'persisted stop must not bypass mixer');
 	const processor = read('fluxer_app/src/features/voice/utils/VoiceInputProcessor.ts');
 	assert.match(processor, /graph\.output\.connect\(this\.mixer\.inputNode\('fixed-mono'\)\)/);
-	assert.match(processor, /mixerMasterGain\.gain\.value = enabled \? 1 : 0/);
-	assert.match(processor, /mixerBypassGain\.gain\.value = enabled \? 0 : 1/);
+	assert.match(processor, /this\.mixer\.masterOut\.connect\(this\.destination\)/);
+	assert.ok(!processor.includes('mixerBypassGain'), 'no bypass gain');
 });

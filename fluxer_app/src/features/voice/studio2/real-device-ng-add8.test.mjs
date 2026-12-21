@@ -83,9 +83,9 @@ test('every stereo-path node is explicitly 2ch (no implicit mono fold)', () => {
 	assert.match(engine, /pinStereo\(send\.gain\)/);
 	// Fixed-mono pre-pan chain stays explicitly mono (no double upmix).
 	assert.match(engine, /pinMono\(n\.input\)/);
-	// Processor hops: master/bypass gains and destination are explicit 2ch.
-	assert.match(processor, /this\.mixerMasterGain = pinStereoNode\(/);
-	assert.match(processor, /this\.mixerBypassGain = pinStereoNode\(/);
+	// Processor hop: Master OUT connects directly, no bypass gain exists.
+	assert.doesNotMatch(processor, /mixerMasterGain|mixerBypassGain/);
+	assert.match(processor, /this\.mixer\.masterOut\.connect\(this\.destination\)/);
 	assert.match(processor, /this\.destination\.channelCount = 2/);
 	// Preview Master OUT stream destination is explicit 2ch too.
 	assert.match(engine, /dest\.channelCount = 2/);

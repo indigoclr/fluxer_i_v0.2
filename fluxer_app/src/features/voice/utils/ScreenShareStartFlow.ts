@@ -943,6 +943,33 @@ export async function startConfiguredDeviceScreenShare(videoDeviceId: string): P
 	});
 }
 
+// 音声共有別枠: 共有入力/共有出力/アプリ音声を選び、相手側は黒画面に
+// "Sound Only" と表示される。既存mutation直列化に乗せる。
+export async function startConfiguredSoundOnlyShare(soundOnly: {
+	sourceKind: 'input' | 'output' | 'app';
+	audioDeviceId?: string;
+	outputDeviceId?: string;
+	appName?: string;
+}): Promise<boolean> {
+	return scheduleConfiguredScreenShareMutation(async () => {
+		const {publishOptions} = await getConfiguredScreenShareOptions({
+			shareContext: 'device',
+			displayShareEnvironment: 'desktop-custom',
+		});
+		try {
+			await MediaEngine.startSoundOnlyShare({soundOnly, audioDeviceId: soundOnly.audioDeviceId}, publishOptions);
+		} catch (error) {
+			logger.error('Failed to start sound-only share', {error, sourceKind: soundOnly.sourceKind});
+		}
+		const didStart = didScreenShareStart();
+		if (didStart) {
+			ActiveScreenShareSource.setPublishedSource('device', null);
+			ActiveScreenShareSource.setSourceDimensions(null);
+		}
+		return didStart;
+	});
+}
+
 export async function switchConfiguredDeviceScreenShare(videoDeviceId: string): Promise<boolean> {
 	return scheduleConfiguredScreenShareMutation(async () => {
 		const {captureOptions, publishOptions} = await getConfiguredScreenShareOptions({

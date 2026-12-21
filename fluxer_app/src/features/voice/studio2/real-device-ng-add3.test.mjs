@@ -27,16 +27,13 @@ test('screen share picker shows 音声共有 toggle wired to share settings', ()
 	assert.match(picker, /muteStreamAudio: !checked/);
 });
 
-test('profile mic button is PTT hold (右Ctrl既定・生成トーン・ミュート表示なし)', () => {
+test('profile mic button toggles PTT enable, basic off (右Ctrl割当・ミュート表示なし)', () => {
 	const area = read('fluxer_app/src/features/app/components/layout/UserArea.tsx');
 	assert.match(area, /app\.user-area\.ptt-button/);
-	assert.match(area, /onPointerDown=\{handlePttPress\}/);
-	assert.match(area, /onPointerUp=\{handlePttRelease\}/);
-	assert.match(area, /pressHoldSource\('voice_push_to_talk', 'user-area-ptt-button'\)/);
-	assert.match(area, /applyPushToTalkHold\(true\)/);
-	assert.match(area, /applyPushToTalkHold\(false\)/);
-	assert.doesNotMatch(area, /toggleSelfMute/);
+	assert.match(area, /onClick=\{handlePttToggle\}/);
+	assert.match(area, /Keybind\.toggleTransmitMode\(\)/);
+	assert.doesNotMatch(area, /toggleSelfMute|handlePttPress/);
 	const keybind = read('fluxer_app/src/features/input/state/InputKeybind.ts');
-	assert.match(keybind, /transmitMode: TransmitMode = 'voice_push_to_talk'/);
+	assert.match(keybind, /transmitMode: TransmitMode = 'voice_activity'/);
 	assert.match(keybind, /code: 'ControlRight'/);
 });

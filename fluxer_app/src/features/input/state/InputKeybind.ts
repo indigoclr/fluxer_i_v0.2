@@ -1139,7 +1139,7 @@ const getDefaultKeybinds = (
 
 class Keybind {
 	customKeybinds: Array<CustomKeybindEntry> = [];
-	transmitMode: TransmitMode = 'voice_push_to_talk'; // studio default: PTT (右Ctrl)
+	transmitMode: TransmitMode = 'voice_activity'; // PTT basic off (io 2026-12-21); right Ctrl binding remains
 	pushToTalkHeld = false;
 	pushToMuteHeld = false;
 	prioritySpeakerHeld = false;

@@ -2,13 +2,13 @@
 
 import type React from 'react';
 import {useCallback, useEffect, useState} from 'react';
+import {loadStudioProfile} from './engine';
 
 // Development debug log: the single entry point for all debug output. Other
 // debug UIs must not be added elsewhere; collect everything here instead.
 // Secrets are masked before display and before copying. The log area has a
 // fixed height so opening/refreshing it never shifts the settings layout.
 
-const STUDIO_PROFILE_STORAGE_KEY = 'studio2-profile-v1';
 const DEBUG_LOG_STORAGE_KEY = 'studio2-debug-log-v1';
 const MAX_LOG_ENTRIES = 500;
 
@@ -53,13 +53,7 @@ interface ProfileSummary {
 }
 
 function buildReport(): string {
-	let profile: ProfileSummary = {};
-	try {
-		const raw = window.localStorage.getItem(STUDIO_PROFILE_STORAGE_KEY);
-		if (raw) profile = JSON.parse(raw) as ProfileSummary;
-	} catch {
-		profile = {};
-	}
+	const profile = loadStudioProfile() as ProfileSummary;
 	const lines: Array<string> = [];
 	lines.push(`生成時刻: ${new Date().toISOString()}`);
 	lines.push('レベル: 入力 -∞ / Master -∞ / 送信 -∞ / 受信 -∞ / 画面共有音声 -∞（エンジン未接続時は無音表示）');

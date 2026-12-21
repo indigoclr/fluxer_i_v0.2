@@ -18,15 +18,54 @@ class StudioVst3InsertProcessor extends AudioWorkletProcessor {
 		this.collect = new Float32Array(BLOCK_FRAMES * this.channels);
 		this.collectFrames = 0;
 		this.queue = [];
+		this.pendingBySeq = new Map();
+		this.nextPlaySeq = 0;
+		this.underrunBlocks = 0;
+		this.overrunBlocks = 0;
+		this.droppedBlocks = 0;
 		this.current = null;
 		this.currentFrame = 0;
 		this.port.onmessage = ({data}) => {
 			if (data.type === 'dispose') this.disposed = true;
 			if (data.type === 'bypass') this.bypass = data.value === true;
 			if (data.type === 'processed') {
-				this.queue.push(new Float32Array(data.buffer));
-				// Bound the queue: drop oldest if the host stalls then bursts.
-				while (this.queue.length > 8) this.queue.shift();
+				// Ordered playback by seq: parallel IPC completions must not
+				// reorder audio. Stale blocks are dropped and counted.
+				const seq = typeof data.seq === 'number' ? data.seq : this.nextPlaySeq;
+				if (seq < this.nextPlaySeq) {
+					this.droppedBlocks++;
+				} else {
+					this.pendingBySeq.set(seq, new Float32Array(data.buffer));
+					while (this.pendingBySeq.has(this.nextPlaySeq)) {
+						this.queue.push(this.pendingBySeq.get(this.nextPlaySeq));
+						this.pendingBySeq.delete(this.nextPlaySeq);
+						this.nextPlaySeq++;
+					}
+					// If a block never returns, do not stall forever: after a
+					// bounded gap, skip it (counted) and continue in order.
+					if (this.pendingBySeq.size > 8) {
+						this.droppedBlocks++;
+						this.nextPlaySeq++;
+						while (this.pendingBySeq.has(this.nextPlaySeq)) {
+							this.queue.push(this.pendingBySeq.get(this.nextPlaySeq));
+							this.pendingBySeq.delete(this.nextPlaySeq);
+							this.nextPlaySeq++;
+						}
+					}
+				}
+				while (this.queue.length > 8) {
+					this.queue.shift();
+					this.overrunBlocks++;
+					this.droppedBlocks++;
+				}
+				if ((this.underrunBlocks + this.overrunBlocks + this.droppedBlocks) % 64 === 1) {
+					this.port.postMessage({
+						type: 'bridge-stats',
+						underrun: this.underrunBlocks,
+						overrun: this.overrunBlocks,
+						dropped: this.droppedBlocks,
+					});
+				}
 			}
 		};
 	}
@@ -65,6 +104,7 @@ class StudioVst3InsertProcessor extends AudioWorkletProcessor {
 			if (!this.current) {
 				this.current = this.queue.shift() ?? null;
 				this.currentFrame = 0;
+				if (!this.current && frame === 0) this.underrunBlocks++;
 			}
 			for (let ch = 0; ch < output.length; ch++) {
 				const sourceChannel = Math.min(ch, this.channels - 1);

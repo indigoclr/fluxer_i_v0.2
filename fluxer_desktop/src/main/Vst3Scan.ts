@@ -182,6 +182,7 @@ export function registerVst3ScanHandlers(): void {
 				path: string;
 				classId: string;
 				channels: number;
+				sampleRate?: number;
 				componentState?: string | null;
 				controllerState?: string | null;
 			},
@@ -194,7 +195,7 @@ export function registerVst3ScanHandlers(): void {
 				modulePath: args.path,
 				classId: args.classId,
 				channels: args.channels === 1 ? 1 : 2,
-				sampleRate: 48000,
+				sampleRate: typeof args.sampleRate === 'number' && args.sampleRate >= 8000 && args.sampleRate <= 384000 ? args.sampleRate : 48000,
 				maxBlockSize: 4096,
 				componentState: args.componentState ?? null,
 				controllerState: args.controllerState ?? null,

@@ -7,7 +7,7 @@ import type {AppWindowIcon} from '@phosphor-icons/react';
 
 export const logger = new Logger('ScreenSharePickerModal');
 
-export type ScreenSharePickerTab = 'apps' | 'displays' | 'devices';
+export type ScreenSharePickerTab = 'apps' | 'displays' | 'devices' | 'audio';
 
 export const DESKTOP_SOURCE_PRELOAD_TTL_MS = 2_500;
 export const DESKTOP_SOURCE_LIST_POLL_INTERVAL_MS = 1_000;

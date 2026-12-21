@@ -90,6 +90,7 @@ import {
 import {resolveScreenShareTarget, type ScreenShareContext} from '@app/features/voice/utils/ScreenShareOptions';
 import {
 	startConfiguredDeviceScreenShare,
+	startConfiguredSoundOnlyShare,
 	startConfiguredDisplayScreenShare,
 	switchConfiguredDeviceScreenShare,
 	switchConfiguredDisplayScreenShare,
@@ -110,7 +111,7 @@ import {
 import type {DesktopSource, NativeAudioAvailability} from '@app/types/electron.d';
 import {msg} from '@lingui/core/macro';
 import {useLingui} from '@lingui/react/macro';
-import {AppWindowIcon, GearIcon, InfoIcon, MonitorIcon, VideoCameraIcon} from '@phosphor-icons/react';
+import {AppWindowIcon, GearIcon, InfoIcon, MonitorIcon, SpeakerHighIcon, VideoCameraIcon} from '@phosphor-icons/react';
 import {observer} from 'mobx-react-lite';
 import {
 	type MouseEvent as ReactMouseEvent,
@@ -432,7 +433,7 @@ function getScreenSharePreviewPrivacyBodyDescriptor(context: ScreenSharePreviewC
 }
 
 function getPickerShareContext(tab: ScreenSharePickerTab): ScreenShareContext {
-	if (tab === 'devices') return 'device';
+	if (tab === 'devices' || tab === 'audio') return 'device';
 	if (tab === 'apps') return 'app';
 	return 'display';
 }
@@ -574,6 +575,15 @@ function ScreenSharePickerModalFrame({
 				),
 			});
 		}
+		items.push({
+			key: 'audio',
+			label: (
+				<span className={styles.tabLabel} data-flx="voice.screen-share-picker-modal.tabs.tab-label--audio">
+					<SpeakerHighIcon className={styles.tabIcon} weight="fill" data-flx="voice.screen-share-picker-modal.tabs.tab-icon--audio" />
+					音声共有
+				</span>
+			),
+		});
 		return items;
 	}, [i18n.locale]);
 	return (
@@ -889,8 +899,8 @@ const ScreenSharePickerModalLoadedContent = observer(
 		mode = 'start',
 	}: ScreenSharePickerModalLoadedContentProps) => {
 		const {i18n} = useLingui();
-		const {inputDevices, videoDevices} = useMediaDevices({
-			autoRefresh: activeTab === 'devices',
+		const {inputDevices, outputDevices, videoDevices} = useMediaDevices({
+			autoRefresh: activeTab === 'devices' || activeTab === 'audio',
 			requestPermissions: false,
 		});
 		const videoQualityCaps = useVideoQualityCaps();
@@ -1157,6 +1167,7 @@ const ScreenSharePickerModalLoadedContent = observer(
 				apps: appCards,
 				displays: displayCards,
 				devices: deviceCards,
+				audio: [],
 			}),
 			[appCards, deviceCards, displayCards],
 		);
@@ -1266,6 +1277,26 @@ const ScreenSharePickerModalLoadedContent = observer(
 			if (!selectedDeviceId || pendingSelectionId) return;
 			void handleStartSelection(selectedDeviceId);
 		}, [activeTab, handleStartSelection, pendingSelectionId, selectedDeviceId]);
+		const [soundSourceKind, setSoundSourceKind] = useState<'input' | 'output' | 'app'>('output');
+		const [soundInputId, setSoundInputId] = useState('');
+		const [soundOutputId, setSoundOutputId] = useState('');
+		const [soundAppName, setSoundAppName] = useState('');
+		const [soundPending, setSoundPending] = useState(false);
+		const handleSoundOnlyStart = useCallback(async () => {
+			if (soundPending) return;
+			setSoundPending(true);
+			try {
+				const didStart = await startConfiguredSoundOnlyShare({
+					sourceKind: soundSourceKind,
+					audioDeviceId: soundSourceKind === 'input' ? soundInputId || undefined : undefined,
+					outputDeviceId: soundSourceKind === 'output' ? soundOutputId || undefined : undefined,
+					appName: soundSourceKind === 'app' ? soundAppName || undefined : undefined,
+				});
+				if (didStart) ModalCommands.pop();
+			} finally {
+				setSoundPending(false);
+			}
+		}, [soundAppName, soundInputId, soundOutputId, soundPending, soundSourceKind]);
 		const handleSettingsClick = useCallback(
 			(event: ReactMouseEvent<HTMLButtonElement>) => {
 				ContextMenuCommands.openAboveElementBottomRight(event, () => (
@@ -1300,10 +1331,10 @@ const ScreenSharePickerModalLoadedContent = observer(
 			[loadDesktopSources],
 		);
 		const activeCards = tabCards[activeTab];
-		const showDesktopSourceState = activeTab !== 'devices';
+		const showDesktopSourceState = activeTab !== 'devices' && activeTab !== 'audio';
 		const showNativeDisplayPickerState = showDesktopSourceState && usesNativeDisplayPicker;
 		const activeShareLabel = i18n._(activeTab === 'devices' ? SELECT_DEVICE_DESCRIPTOR : SHARE_SCREEN_DESCRIPTOR);
-		const showEmptyState = activeTab === 'devices' || hasLoadedDesktopSources || usesNativeDisplayPicker;
+		const showEmptyState = activeTab === 'devices' || activeTab === 'audio' || hasLoadedDesktopSources || usesNativeDisplayPicker;
 		const pickerActionLabel =
 			displayShareEnvironment === 'web'
 				? i18n._(OPEN_BROWSER_PICKER_DESCRIPTOR)
@@ -1420,7 +1451,45 @@ const ScreenSharePickerModalLoadedContent = observer(
 			audioSummary,
 		].filter((detail): detail is string => detail != null);
 		let pickerContent: ReactNode;
-		if (activeTab === 'devices' && devicePreviewPermissionStatus !== 'granted') {
+		if (activeTab === 'audio') {
+			pickerContent = (
+				<div style={{padding: 20, display: 'flex', flexDirection: 'column', gap: 14}} data-flx="voice.screen-share-picker-modal.audio-only">
+					<strong>音声共有（別枠）</strong>
+					<div>画面は共有せず音声だけを共有します。相手側は黒画面に「Sound Only」と表示されます。</div>
+					<label style={{display: 'flex', flexDirection: 'column', gap: 6}}>
+						共有入力
+						<select aria-label="共有入力" value={soundInputId} onChange={(e) => {setSoundInputId(e.target.value); setSoundSourceKind('input');}} data-flx="voice.screen-share-picker-modal.audio-only.input">
+							<option value="">システム既定の入力</option>
+							{inputDevices.filter((d) => d.deviceId).map((d) => (<option key={d.deviceId} value={d.deviceId}>{d.label || '入力デバイス'}</option>))}
+						</select>
+					</label>
+					<label style={{display: 'flex', flexDirection: 'column', gap: 6}}>
+						共有出力
+						<select aria-label="共有出力" value={soundOutputId} onChange={(e) => {setSoundOutputId(e.target.value); setSoundSourceKind('output');}} data-flx="voice.screen-share-picker-modal.audio-only.output">
+							<option value="">システム既定の出力（ループバック）</option>
+							{outputDevices.filter((d) => d.deviceId).map((d) => (<option key={d.deviceId} value={d.deviceId}>{d.label || '出力デバイス'}</option>))}
+						</select>
+					</label>
+					<label style={{display: 'flex', flexDirection: 'column', gap: 6}}>
+						アプリ音声
+						<select aria-label="アプリ音声" value={soundAppName} onChange={(e) => {setSoundAppName(e.target.value); setSoundSourceKind('app');}} data-flx="voice.screen-share-picker-modal.audio-only.app">
+							<option value="">開始時にアプリ／ウィンドウを選択</option>
+							{desktopSources.filter((src) => src.name).map((src) => (<option key={src.id} value={src.name}>{src.name}</option>))}
+						</select>
+					</label>
+					<div style={{display: 'flex', gap: 8}}>
+						{(['input', 'output', 'app'] as const).map((kind) => (
+							<Button key={kind} variant={soundSourceKind === kind ? 'primary' : 'secondary'} onClick={() => setSoundSourceKind(kind)} data-flx={`voice.screen-share-picker-modal.audio-only.kind-${kind}`}>
+								{kind === 'input' ? '共有入力を使う' : kind === 'output' ? '共有出力を使う' : 'アプリ音声を使う'}
+							</Button>
+						))}
+					</div>
+					<Button disabled={soundPending} submitting={soundPending} onClick={() => void handleSoundOnlyStart()} data-flx="voice.screen-share-picker-modal.audio-only.start">
+						音声共有を開始
+					</Button>
+				</div>
+			);
+		} else if (activeTab === 'devices' && devicePreviewPermissionStatus !== 'granted') {
 			pickerContent = (
 				<DevicePreviewPermissionState
 					status={devicePreviewPermissionStatus}

@@ -52,12 +52,22 @@ const GPU_ENCODER_REPORT_START_TIMEOUT_MS = 500;
 const SCREEN_SHARE_MONITOR_FIRST_TICK_MS = 2500;
 const SCREEN_SHARE_MONITOR_TICK_MS = 2000;
 
+export interface SoundOnlyShareOptions {
+	/** 共有入力 / 共有出力 / アプリ音声 */
+	sourceKind: 'input' | 'output' | 'app';
+	audioDeviceId?: string;
+	outputDeviceId?: string;
+	appName?: string;
+}
+
 export interface DeviceScreenShareCaptureOptions {
 	videoDeviceId?: string;
 	audioDeviceId?: string;
 	resolution?: ScreenShareCaptureOptions['resolution'];
 	sendUpdate?: boolean;
 	playSound?: boolean;
+	/** 音声共有別枠: black "Sound Only" video + selected audio. */
+	soundOnly?: SoundOnlyShareOptions;
 }
 
 export interface CapturedScreenShareTracks {

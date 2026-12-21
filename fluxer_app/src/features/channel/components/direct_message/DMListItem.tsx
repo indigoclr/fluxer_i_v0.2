@@ -503,6 +503,7 @@ const ResolvedDMListItem = observer(function ResolvedDMListItem({
 			<div
 				ref={setDesktopRef}
 				className={clsx(itemClassName, isMuted && styles.dmItemMuted, contextMenuOpen && styles.contextMenuActive)}
+				style={{pointerEvents: 'auto', cursor: 'pointer'}}
 				onClick={handleNavigate}
 				{...locationTabLinkProps(Routes.dmChannel(channel.id))}
 				onContextMenu={handleContextMenu}

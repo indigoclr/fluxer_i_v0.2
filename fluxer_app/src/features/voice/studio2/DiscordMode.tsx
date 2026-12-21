@@ -4,6 +4,7 @@ import type React from 'react';
 import {useCallback, useEffect, useState} from 'react';
 import Modal from '@app/features/ui/state/Modal';
 import {discordApi} from './discordApi';
+import {loadStudioProfile, updateStudioProfile} from './engine';
 
 // Discord mode screen (CHECKLIST: モード自体の画面になる。設定画面止まりで
 // ない). Server rail / channel list / chat / member list, display names
@@ -33,25 +34,16 @@ interface Message {
 
 const displayNameOf = (m: Member): string => m.nick || m.user.global_name || m.user.username;
 
-const STUDIO_PROFILE_STORAGE_KEY = 'studio2-profile-v1';
 function loadSavedToken(): string {
-	try {
-		const raw = window.localStorage.getItem(STUDIO_PROFILE_STORAGE_KEY);
-		const parsed = raw ? (JSON.parse(raw) as {discord?: {botToken?: string}}) : {};
-		return parsed.discord?.botToken ?? '';
-	} catch {
-		return '';
-	}
+	const parsed = loadStudioProfile() as {discord?: {botToken?: string}};
+	return parsed.discord?.botToken ?? '';
 }
 function saveToken(token: string): void {
-	try {
-		const raw = window.localStorage.getItem(STUDIO_PROFILE_STORAGE_KEY);
-		const profile = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+	// Persisted in the single portable profile; opening Discord mode never
+	// asks for the token again once saved.
+	updateStudioProfile((profile) => {
 		profile.discord = {...((profile.discord as Record<string, unknown>) ?? {}), botToken: token};
-		window.localStorage.setItem(STUDIO_PROFILE_STORAGE_KEY, JSON.stringify(profile));
-	} catch {
-		// in-memory only
-	}
+	});
 }
 
 export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => void}> = ({onClose, onOpenSettings}) => {
@@ -64,6 +56,8 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 	const [members, setMembers] = useState<Array<Member>>([]);
 	const [messages, setMessages] = useState<Array<Message>>([]);
 	const [draft, setDraft] = useState('');
+	const [dmName, setDmName] = useState<string | null>(null);
+	const [voiceChannelName, setVoiceChannelName] = useState<string | null>(null);
 	const [status, setStatus] = useState('未ログイン（ボットトークンで接続。表示名で表示します）');
 	const [menu, setMenu] = useState<{x: number; y: number; items: Array<{label: string; run: () => void}>} | null>(null);
 
@@ -85,9 +79,16 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 	const loadGuild = useCallback(
 		async (id: string) => {
 			setGuildId(id);
-			const ch = ((await api(`/guilds/${id}/channels`)) as Array<Channel & {position?: number}>)
-				.slice()
-				.sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+			let ch: Array<Channel & {position?: number}>;
+			try {
+				ch = ((await api(`/guilds/${id}/channels`)) as Array<Channel & {position?: number}>)
+					.filter((c) => c.type === 0 || c.type === 2 || c.type === 5)
+					.slice()
+					.sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+			} catch (e) {
+				setStatus(`チャンネル取得失敗: ${e instanceof Error ? e.message : String(e)}`);
+				return;
+			}
 			setChannels(ch);
 			const firstText = ch.find((c) => c.type === 0);
 			setChannelId(firstText?.id ?? null);
@@ -96,7 +97,13 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 			} catch {
 				setMembers([]);
 			}
-			if (firstText) setMessages((await api(`/channels/${firstText.id}/messages?limit=50`)) as Array<Message>);
+			if (firstText) {
+				try {
+					setMessages((await api(`/channels/${firstText.id}/messages?limit=50`)) as Array<Message>);
+				} catch (e) {
+					setStatus(`履歴取得失敗: ${e instanceof Error ? e.message : String(e)}`);
+				}
+			}
 		},
 		[api],
 	);
@@ -120,9 +127,16 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 
 	const openChannel = async (c: Channel) => {
 		if (c.type === 2) {
-			setStatus(`ボイス「${c.name}」: ボイス参加は未実装（次母集団）。送信源はMaster OUTのみに固定`);
+			// 通話表示: voice channel opens the call panel (display names).
+			// Discord voice transport itself remains separated; sending
+			// source stays Master OUT only.
+			setVoiceChannelName(c.name);
+			setDmName(null);
+			setStatus(`通話「${c.name}」を表示中（送信源はMaster OUTのみ）`);
 			return;
 		}
+		setVoiceChannelName(null);
+		setDmName(null);
 		setChannelId(c.id);
 		try {
 			setMessages((await api(`/channels/${c.id}/messages?limit=50`)) as Array<Message>);
@@ -131,11 +145,50 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 		}
 	};
 
+	// DM欄クリックでDMチャットへ遷移する: create/open the DM channel via
+	// the bot API and show its chat (display name only, never ID in UI).
+	const openDm = async (member: Member) => {
+		try {
+			const dm = (await api('/users/@me/channels', {
+				method: 'POST',
+				body: JSON.stringify({recipient_id: member.user.id}),
+			})) as {id: string};
+			setVoiceChannelName(null);
+			setDmName(displayNameOf(member));
+			setChannelId(dm.id);
+			setMessages((await api(`/channels/${dm.id}/messages?limit=50`)) as Array<Message>);
+			setStatus(`DM「${displayNameOf(member)}」のチャットを表示中`);
+		} catch (e) {
+			setStatus(`DM遷移失敗: ${e instanceof Error ? e.message : String(e)}`);
+		}
+	};
+
 	const send = async () => {
 		if (!channelId || !draft.trim()) return;
-		await api(`/channels/${channelId}/messages`, {method: 'POST', body: JSON.stringify({content: draft})});
-		setDraft('');
-		setMessages((await api(`/channels/${channelId}/messages?limit=50`)) as Array<Message>);
+		try {
+			await api(`/channels/${channelId}/messages`, {method: 'POST', body: JSON.stringify({content: draft})});
+			setDraft('');
+			setMessages((await api(`/channels/${channelId}/messages?limit=50`)) as Array<Message>);
+		} catch (e) {
+			setStatus(`送信失敗: ${e instanceof Error ? e.message : String(e)}`);
+		}
+	};
+
+	// New messages: poll the open channel (bot REST has no gateway here).
+	useEffect(() => {
+		if (!channelId || !token.trim()) return;
+		const timer = window.setInterval(() => {
+			void api(`/channels/${channelId}/messages?limit=50`)
+				.then((list) => setMessages(list as Array<Message>))
+				.catch(() => { /* transient poll failure: keep current view */ });
+		}, 5000);
+		return () => window.clearInterval(timer);
+	}, [api, channelId, token]);
+
+	const disconnect = () => {
+		setGuilds([]); setGuildId(null); setChannels([]); setChannelId(null);
+		setMembers([]); setMessages([]); setDmName(null); setVoiceChannelName(null);
+		setStatus('切断済み（トークンは保存されたままです）');
 	};
 
 	const context = (e: React.MouseEvent, items: Array<{label: string; run: () => void}>) => {
@@ -194,9 +247,7 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 							onContextMenu={(e) =>
 								context(e, [
 									{label: '開く', run: () => void openChannel(c)},
-									{label: 'チャンネル管理', run: onOpenSettings},
-									{label: 'モデレーション', run: onOpenSettings},
-								])
+									])
 							}
 							style={{display: 'block', width: '100%', textAlign: 'left', padding: '6px 8px', borderRadius: 4, border: 'none', cursor: 'pointer', background: c.id === channelId ? 'var(--background-modifier-selected, rgba(255,255,255,0.08))' : 'transparent', color: 'inherit'}}
 							data-flx="discord.mode.channels.channel"
@@ -220,15 +271,33 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 			{/* chat */}
 			<main style={{flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column'}} data-flx="discord.mode.chat">
 				<div style={{height: 48, minHeight: 48, display: 'flex', alignItems: 'center', gap: 8, padding: '0 16px', borderBottom: '1px solid var(--background-modifier-accent)'}}>
-					<strong>{channel ? `# ${channel.name}` : 'Discordモード'}</strong>
+					<strong>{voiceChannelName ? `通話: ${voiceChannelName}` : dmName ? `チャット: ${dmName}` : channel ? `# ${channel.name}` : 'Discordモード'}</strong>
 					<span style={{color: 'var(--text-secondary)', fontSize: 13, overflow: 'hidden', whiteSpace: 'nowrap'}}>{status}</span>
 				</div>
-				{guilds.length === 0 && (
+				{(
 					<div style={{display: 'flex', gap: 8, padding: 16, alignItems: 'center'}}>
 						<input type="password" aria-label="ボットトークン" placeholder="ボットトークン（保存され、Discord設定と共有）" value={token} autoComplete="off" onChange={(e) => setToken(e.target.value)} style={{flex: 1, minHeight: 40, padding: '8px 12px', borderRadius: 8, border: '1px solid var(--background-modifier-accent)', background: 'var(--background-secondary)', color: 'inherit'}} />
 						<button type="button" disabled={!token} onClick={() => void connect()} style={{minHeight: 40, padding: '8px 16px', borderRadius: 8, border: 'none', cursor: 'pointer', background: 'var(--brand-primary, #5865f2)', color: '#fff', fontWeight: 700}}>
-							接続
+							{guilds.length === 0 ? '接続' : '再接続'}
 						</button>
+						{guilds.length > 0 && (
+							<button type="button" onClick={disconnect} style={{minHeight: 40, padding: '8px 16px', borderRadius: 8, border: '1px solid var(--background-modifier-accent)', cursor: 'pointer', background: 'transparent', color: 'inherit', fontWeight: 700}}>
+								切断
+							</button>
+						)}
+					</div>
+				)}
+				{voiceChannelName && (
+					<div style={{padding: 16, borderBottom: '1px solid var(--background-modifier-accent)'}} data-flx="discord.mode.call-panel">
+						<strong>通話: {voiceChannelName}</strong>
+						<div style={{color: 'var(--text-secondary)', fontSize: 13}}>参加者は表示名で表示します。送信源はMaster OUTのみ（変更不可）。チャットは左のテキストチャンネル／メンバーDMから開けます。</div>
+						<div style={{display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap'}}>
+							{members.slice(0, 12).map((m) => (
+								<button key={m.user.id} type="button" onClick={() => void openDm(m)} style={{padding: '6px 10px', borderRadius: 8, border: '1px solid var(--background-modifier-accent)', background: 'var(--background-secondary)', color: 'inherit', cursor: 'pointer'}} data-flx="discord.mode.call-panel.member">
+									{displayNameOf(m)}
+								</button>
+							))}
+						</div>
 					</div>
 				)}
 				<div style={{flex: 1, overflowY: 'auto', padding: 16, display: 'flex', flexDirection: 'column', gap: 12}}>
@@ -238,8 +307,7 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 							onContextMenu={(e) =>
 								context(e, [
 									{label: 'コピー', run: () => void navigator.clipboard?.writeText(m.content)},
-									{label: 'モデレーション', run: onOpenSettings},
-								])
+									])
 							}
 							data-flx="discord.mode.chat.message"
 						>
@@ -266,19 +334,21 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 			<aside aria-label="メンバー" style={{width: 232, flex: 'none', background: 'var(--background-secondary, #2b2d31)', overflowY: 'auto', padding: 8}} data-flx="discord.mode.members">
 				<div style={{fontSize: 12, fontWeight: 700, color: 'var(--text-secondary)', padding: '8px 8px 4px'}}>メンバー — {members.length}</div>
 				{members.map((m) => (
-					<div
+					<button
 						key={m.user.id}
+						type="button"
+						title={`${displayNameOf(m)} とのDMチャットを開く`}
+						onClick={() => void openDm(m)}
 						onContextMenu={(e) =>
 							context(e, [
-								{label: 'DMを送る', run: onOpenSettings},
-								{label: 'モデレーション', run: onOpenSettings},
+								{label: 'DMチャットを開く', run: () => void openDm(m)},
 							])
 						}
-						style={{padding: '6px 8px', borderRadius: 4}}
+						style={{display: 'block', width: '100%', textAlign: 'left', padding: '6px 8px', borderRadius: 4, border: 'none', background: 'transparent', color: 'inherit', cursor: 'pointer'}}
 						data-flx="discord.mode.members.member"
 					>
 						{displayNameOf(m)}
-					</div>
+					</button>
 				))}
 				{members.length === 0 && <div style={{color: 'var(--text-secondary)', fontSize: 13, padding: 8}}>接続するとメンバーが表示名で並びます</div>}
 			</aside>

@@ -11,8 +11,8 @@
 //   processedTrackとして既存の単一マイクpublish経路でLiveKitへ送られる。
 // - 通話外プレビュー: 同じ入力AudioContext leaseを借りてグラフを構築し
 //   マイクを固定入力へ接続する(別contextは作らない)。
-// - エンジン停止時: processor側バイパスで直接マイクのみが送られ、
-//   Masterとマイクの二重送信は起きない。
+// - ミキサーは常に経由する。有効/無効の概念も迂回経路も存在せず、
+//   Master OUTだけが送信される。
 
 import {
 	acquireVoiceInputContext,
@@ -48,9 +48,43 @@ export interface EngineTrackConfig {
 	// PT send bank A-E: each slot is unassigned (dest null) or assigned to
 	// the Bus. Assignment, level, pan, pre/post and mute are per slot.
 	sends: Array<SendSlotConfig>;
+	inputSource?: string;
+	outputDest?: string;
 }
 
 export const STUDIO_PROFILE_STORAGE_KEY = 'studio2-profile-v1';
+
+// Single profile owner: every writer (tracks, plugin params, Discord token,
+// VST state) goes through load/update here so one surface can never clobber
+// another surface's keys. A corrupt profile is never overwritten blindly:
+// update refuses and reports false instead of erasing the saved token.
+export type StudioProfile = Record<string, unknown>;
+export function loadStudioProfile(): StudioProfile {
+	try {
+		const raw = window.localStorage.getItem(STUDIO_PROFILE_STORAGE_KEY);
+		if (!raw) return {};
+		const parsed = JSON.parse(raw) as unknown;
+		return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as StudioProfile) : {};
+	} catch {
+		return {};
+	}
+}
+export function updateStudioProfile(mutator: (profile: StudioProfile) => void): boolean {
+	try {
+		const raw = window.localStorage.getItem(STUDIO_PROFILE_STORAGE_KEY);
+		let profile: StudioProfile = {};
+		if (raw) {
+			const parsed = JSON.parse(raw) as unknown;
+			if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
+			profile = parsed as StudioProfile;
+		}
+		mutator(profile);
+		window.localStorage.setItem(STUDIO_PROFILE_STORAGE_KEY, JSON.stringify(profile));
+		return true;
+	} catch {
+		return false;
+	}
+}
 
 // [send-pure:start] Pure send rules (no AudioContext): the graph below and
 // real-device-ng-add6.test.mjs both execute exactly this block.
@@ -282,6 +316,8 @@ const defaultTrack = (id: string, kind: EngineTrackConfig['kind']): EngineTrackC
 	panRight: 50,
 	inserts: Array.from({length: 10}, () => ({plugin: 'なし', bypassed: false})),
 	sends: emptySends(),
+	inputSource: kind === 'fixed-mono' ? 'マイク（モノラル）' : kind === 'extra-stereo' ? 'アプリ音声（ステレオ）' : kind === 'bus' ? 'センド受信' : 'ミックスバス',
+	outputDest: kind === 'master' ? 'Master OUT' : 'Master',
 });
 
 export function defaultStudioTrackConfigs(): Array<EngineTrackConfig> {
@@ -300,9 +336,7 @@ export function loadStudioTrackConfigs(): Array<EngineTrackConfig> {
 		inputPreampPercent: resolveMicPreampPercent(t.kind, t.inputPreampPercent, VoiceSettings.getInputVolume()),
 	}));
 	try {
-		const raw = window.localStorage.getItem(STUDIO_PROFILE_STORAGE_KEY);
-		if (!raw) return defaults;
-		const parsed = JSON.parse(raw) as {tracks?: unknown};
+		const parsed = loadStudioProfile() as {tracks?: unknown};
 		if (!Array.isArray(parsed.tracks)) return defaults;
 		return defaults.map((fallback) => {
 			const saved = (parsed.tracks as Array<Partial<EngineTrackConfig>>).find((t) => t.id === fallback.id);
@@ -328,28 +362,7 @@ export function loadStudioTrackConfigs(): Array<EngineTrackConfig> {
 	}
 }
 
-// ---- 有効/バイパス状態(プロファイル永続、既定有効=単一Master送信) ----
-let mixerEnabled: boolean | null = null;
-const enabledListeners = new Set<(enabled: boolean) => void>();
-
-export function isStudioMixerEnabled(): boolean {
-	// Session-only, default ON every launch: a persisted "stopped" flag
-	// silently bypassed the whole mixer on the next call while the UI
-	// still showed the strip chain (screen != signal). Stopping is an
-	// explicit in-session action only.
-	if (mixerEnabled === null) mixerEnabled = true;
-	return mixerEnabled;
-}
-
-export function setStudioMixerEnabled(enabled: boolean): void {
-	mixerEnabled = enabled;
-	for (const listener of enabledListeners) listener(enabled);
-}
-
-export function onStudioMixerEnabledChange(listener: (enabled: boolean) => void): () => void {
-	enabledListeners.add(listener);
-	return () => enabledListeners.delete(listener);
-}
+// The mixer has no enable/disable state: audio always passes through it.
 
 
 // Explicit channel pinning: implicit channelCountMode 'max' lets a hop
@@ -404,6 +417,8 @@ export interface VstInsertStatus {
 
 interface VstInsertRuntime {
 	signature: string;
+	classId: string;
+	path: string;
 	node: AudioNode;
 	worklet: AudioWorkletNode | null;
 	instanceId: number | null;
@@ -423,6 +438,9 @@ export class StudioMixerGraph {
 	private insertSignature = '';
 	private lastConfigs: Array<EngineTrackConfig> = [];
 	private vstInserts = new Map<string, VstInsertRuntime>();
+	private insertMetricNodes = new Map<string, {input: AnalyserNode; output: AnalyserNode; reduction: () => number}>();
+	private insertParamUpdaters = new Map<string, (param: (id: string, def: number) => number) => void>();
+	private directRoute = new Map<string, 'master' | 'bus' | 'none'>();
 	private vstWorkletReady: Promise<boolean> | null = null;
 	private busInput: GainNode | null = null;
 
@@ -499,7 +517,7 @@ export class StudioMixerGraph {
 		// スロット毎に張り替える。
 		for (const cfg of configs) {
 			const n = this.nodes.get(cfg.id)!;
-			if (cfg.kind !== 'master') n.muteGain.connect(master.input); // direct unity route, no per-track Master gain
+			if (cfg.kind !== 'master') { n.muteGain.connect(master.input); this.directRoute.set(cfg.id, 'master'); } // direct unity route, no per-track Master gain
 		}
 		master.muteGain.connect(this.masterOut);
 		this.lastConfigs = configs;
@@ -521,22 +539,30 @@ export class StudioMixerGraph {
 	// (pluginParams["<track>.<slot>.<plugin>.<param>"]). They must reach
 	// the DSP nodes; saving them without wiring made every knob inaudible.
 	private pluginParams(): Record<string, number> {
-		try {
-			const raw = window.localStorage.getItem(STUDIO_PROFILE_STORAGE_KEY);
-			const parsed = raw ? (JSON.parse(raw) as {pluginParams?: Record<string, number>}) : {};
-			return parsed.pluginParams ?? {};
-		} catch {
-			return {};
-		}
+		const parsed = loadStudioProfile() as {pluginParams?: Record<string, number>};
+		return parsed.pluginParams ?? {};
 	}
 
 	refreshPluginParams(): void {
-		this.rebuildInserts(this.lastConfigs);
+		// Param edits update DSP nodes in place; rebuilding inserts on
+		// every slider tick caused dropouts and VST worklet swaps.
+		const params = this.pluginParams();
+		for (const cfg of this.lastConfigs) {
+			cfg.inserts.forEach((slot, slotIndex) => {
+				const updater = this.insertParamUpdaters.get(`${cfg.id}.${slotIndex}`);
+				if (updater) {
+					updater((id, def) => params[`${cfg.id}.${slotIndex}.${slot.plugin}.${id}`] ?? def);
+				}
+			});
+		}
+		this.insertSignature = JSON.stringify([this.lastConfigs.map((c) => c.inserts), params]);
 	}
 
 	private rebuildInserts(configs: Array<EngineTrackConfig>): void {
 		this.lastConfigs = configs;
 		const params = this.pluginParams();
+		this.insertMetricNodes.clear();
+		this.insertParamUpdaters.clear();
 		for (const cfg of configs) {
 			const n = this.nodes.get(cfg.id);
 			if (!n) continue;
@@ -546,19 +572,17 @@ export class StudioMixerGraph {
 			let prev: AudioNode = n.insertIn;
 			for (const [slotIndex, slot] of cfg.inserts.entries()) {
 				if (cfg.off || slot.plugin === 'なし' || slot.inactive) continue;
+				let built: {input: AudioNode; output: AudioNode; reduction?: () => number} | null = null;
 				if (slot.plugin.startsWith('VST3')) {
 					const vstNode = this.vstInsertNode(cfg, slotIndex, slot);
 					if (!vstNode) continue;
-					if (cfg.kind === 'fixed-mono') pinMono(vstNode);
-					else pinStereo(vstNode);
-					prev.connect(vstNode);
-					prev = vstNode;
-					n.insertNodes.push(vstNode);
-					continue;
+					built = {input: vstNode, output: vstNode};
+				} else {
+					if (slot.bypassed) continue;
+					built = this.makePlugin(slot.plugin, (id, def) => params[`${cfg.id}.${slotIndex}.${slot.plugin}.${id}`] ?? def);
+					if (!built) continue;
+					if (built.update) this.insertParamUpdaters.set(`${cfg.id}.${slotIndex}`, built.update);
 				}
-				if (slot.bypassed) continue;
-				const built = this.makePlugin(slot.plugin, (id, def) => params[`${cfg.id}.${slotIndex}.${slot.plugin}.${id}`] ?? def);
-				if (!built) continue;
 				if (cfg.kind === 'fixed-mono') {
 					pinMono(built.input);
 					pinMono(built.output);
@@ -566,14 +590,40 @@ export class StudioMixerGraph {
 					pinStereo(built.input);
 					pinStereo(built.output);
 				}
-				prev.connect(built.input);
-				prev = built.output;
-				n.insertNodes.push(built.input, built.output);
+				// EQ III / Dyn III dynamic display taps: input/output analysers
+				// around every insert (30FPS UI reads insertMetrics()).
+				const inAnalyser = this.ctx.createAnalyser();
+				const outAnalyser = this.ctx.createAnalyser();
+				inAnalyser.fftSize = 2048;
+				outAnalyser.fftSize = 2048;
+				prev.connect(inAnalyser);
+				inAnalyser.connect(built.input);
+				built.output.connect(outAnalyser);
+				prev = outAnalyser;
+				n.insertNodes.push(inAnalyser, built.input, built.output, outAnalyser);
+				this.insertMetricNodes.set(`${cfg.id}.${slotIndex}`, {
+					input: inAnalyser,
+					output: outAnalyser,
+					reduction: built.reduction ?? (() => 0),
+				});
 			}
 			prev.connect(n.insertOut);
 		}
 		this.pruneVstInserts(configs);
 		this.insertSignature = JSON.stringify([configs.map((c) => c.inserts), params]);
+	}
+
+	// Live insert metrics for the 30FPS plugin editors: input/output peak
+	// dBFS and gain reduction (dB, <= 0) measured at the actual DSP nodes.
+	insertMetrics(trackId: string, slotIndex: number): {inputDb: number; outputDb: number; reductionDb: number} {
+		const metric = this.insertMetricNodes.get(`${trackId}.${slotIndex}`);
+		if (!metric) return {inputDb: -Infinity, outputDb: -Infinity, reductionDb: 0};
+		const read = (analyser: AnalyserNode): number => {
+			const data = new Float32Array(analyser.fftSize);
+			analyser.getFloatTimeDomainData(data);
+			return channelPeakDbfs(data);
+		};
+		return {inputDb: read(metric.input), outputDb: read(metric.output), reductionDb: metric.reduction()};
 	}
 
 	// VST3 insert runtime: an AudioWorklet bridge node ships 1024-frame
@@ -598,6 +648,8 @@ export class StudioMixerGraph {
 			const gain = this.ctx.createGain();
 			runtime = {
 				signature,
+				classId: slot.vstClassId ?? '',
+				path: slot.vstPath ?? '',
 				node: gain,
 				worklet: null,
 				instanceId: null,
@@ -639,6 +691,7 @@ export class StudioMixerGraph {
 				path: slot.vstPath!,
 				classId: slot.vstClassId!,
 				channels: runtime.channels,
+				sampleRate: this.ctx.sampleRate,
 				componentState: slot.vstState?.componentState ?? null,
 				controllerState: slot.vstState?.controllerState ?? null,
 			});
@@ -656,15 +709,22 @@ export class StudioMixerGraph {
 				processorOptions: {channels: runtime.channels},
 			});
 			worklet.port.onmessage = (event: MessageEvent) => {
-				const data = event.data as {type: string; channels: number; buffer: ArrayBuffer};
+				const data = event.data as {type: string; seq?: number; channels: number; buffer: ArrayBuffer};
 				if (data.type !== 'block') return;
+				const seq = data.seq ?? 0;
 				if (runtime.instanceId === null || runtime.status === 'error') {
-					worklet.port.postMessage({type: 'processed', buffer: data.buffer}, [data.buffer]);
+					worklet.port.postMessage({type: 'processed', seq, buffer: data.buffer}, [data.buffer]);
 					return;
 				}
 				api
 					.vstProcess!({instanceId: runtime.instanceId, channels: data.channels, buffer: data.buffer})
-					.then((processed) => worklet.port.postMessage({type: 'processed', buffer: processed}, [processed]))
+					.then((processed) => {
+						// Length guard: a short/long host buffer must never reach
+						// the worklet as NaN samples; substitute silence instead.
+						const expected = 1024 * data.channels * 4;
+						const buffer = processed.byteLength === expected ? processed : new ArrayBuffer(expected);
+						worklet.port.postMessage({type: 'processed', seq, buffer}, [buffer]);
+					})
 					.catch((error: unknown) => {
 						runtime.status = 'error';
 						runtime.error = error instanceof Error ? error.message : String(error);
@@ -706,20 +766,28 @@ export class StudioMixerGraph {
 		if (runtime.instanceId !== null && api?.vstDispose) {
 			const instanceId = runtime.instanceId;
 			// Persist plugin state into the profile slot before disposing so
-			// reassigning/relaunching restores the same sound.
+			// reassigning/relaunching restores the same sound. The classId
+			// must still match: after a slot swap the old state must never
+			// land on the new plugin (state race guard).
 			void (async () => {
 				try {
 					const state = await api.vstGetState?.({instanceId});
 					if (state && (state.componentState || state.controllerState)) {
 						const [trackId, slotText] = key.split('.');
-						const raw = window.localStorage.getItem(STUDIO_PROFILE_STORAGE_KEY);
-						const profile = raw ? (JSON.parse(raw) as {tracks?: Array<{id: string; inserts?: Array<Record<string, unknown>>}>}) : {};
-						const track = profile.tracks?.find((t) => t.id === trackId);
-						const slot = track?.inserts?.[Number(slotText)];
-						if (slot && typeof slot.plugin === 'string' && slot.plugin.startsWith('VST3')) {
-							slot.vstState = state;
-							window.localStorage.setItem(STUDIO_PROFILE_STORAGE_KEY, JSON.stringify(profile));
-						}
+						updateStudioProfile((profile) => {
+							const tracks = profile.tracks as Array<{id: string; inserts?: Array<Record<string, unknown>>}> | undefined;
+							const track = tracks?.find((t) => t.id === trackId);
+							const slot = track?.inserts?.[Number(slotText)];
+							if (
+								slot &&
+								typeof slot.plugin === 'string' &&
+								slot.plugin.startsWith('VST3') &&
+								slot.vstClassId === runtime.classId &&
+								slot.vstPath === runtime.path
+							) {
+								slot.vstState = state;
+							}
+						});
 					}
 				} catch {
 					// State save is best-effort; disposal still proceeds.
@@ -727,6 +795,16 @@ export class StudioMixerGraph {
 				void api.vstDispose?.({instanceId});
 			})();
 		}
+	}
+
+	// Authorization recovery: drop the failed runtime and rebuild so the
+	// plugin is instantiated again (vendor popup can appear) without
+	// reassigning the slot.
+	retryVstInsert(trackId: string, slotIndex: number): void {
+		const key = `${trackId}.${slotIndex}`;
+		const runtime = this.vstInserts.get(key);
+		if (runtime) this.disposeVstInsert(key, runtime);
+		this.rebuildInserts(this.lastConfigs);
 	}
 
 	vstInsertStatus(trackId: string, slotIndex: number): VstInsertStatus | null {
@@ -738,7 +816,7 @@ export class StudioMixerGraph {
 			instanceId: runtime.instanceId,
 			latencySamples: runtime.latencySamples,
 			// 1024-frame bridge block at 48kHz plus plugin-reported latency.
-			latencyMs: (1024 + runtime.latencySamples) / 48,
+			latencyMs: ((1024 + runtime.latencySamples) / this.ctx.sampleRate) * 1000,
 			hasEditor: runtime.hasEditor,
 		};
 	}
@@ -746,58 +824,102 @@ export class StudioMixerGraph {
 	private makePlugin(
 		plugin: string,
 		param: (id: string, def: number) => number = (_id, def) => def,
-	): {input: AudioNode; output: AudioNode} | null {
+	): {input: AudioNode; output: AudioNode; reduction?: () => number; update?: (param: (id: string, def: number) => number) => void} | null {
 		const ctx = this.ctx;
 		switch (plugin) {
 			case 'iEQ': {
-				// 3セクション HP/ピーキング/LP、周波数とゲインは編集値そのまま
-				const hp = ctx.createBiquadFilter();
-				hp.type = 'highpass';
-				hp.frequency.value = param('s1freq', 100);
-				hp.gain.value = param('s1gain', 0);
-				const pk = ctx.createBiquadFilter();
-				pk.type = 'peaking';
-				pk.frequency.value = param('s2freq', 1000);
-				pk.gain.value = param('s2gain', 0);
-				const lp = ctx.createBiquadFilter();
-				lp.type = 'lowpass';
-				lp.frequency.value = param('s3freq', 8000);
-				lp.gain.value = param('s3gain', 0);
-				hp.connect(pk).connect(lp);
-				return {input: hp, output: lp};
+				// EQ III reference: input gain/polarity -> 3 bands (type, on/off,
+				// freq, gain, Q) -> output gain. Filters always exist so param
+				// edits update in place without rebuilding the insert chain.
+				const input = ctx.createGain();
+				const output = ctx.createGain();
+				const filters = [ctx.createBiquadFilter(), ctx.createBiquadFilter(), ctx.createBiquadFilter()];
+				let prev: AudioNode = input;
+				for (const filter of filters) { prev.connect(filter); prev = filter; }
+				prev.connect(output);
+				const apply = (param: (id: string, def: number) => number) => {
+					input.gain.value = dbToGain(param('inputGain', 0)) * (param('polarity', 0) >= 1 ? -1 : 1);
+					output.gain.value = dbToGain(param('outputGain', 0));
+					const bandOn = [param('s1on', 1), param('s2on', 1), param('s3on', 1)];
+					const bandType = [param('s1type', 0), param('s2type', 1), param('s3type', 2)];
+					const bandQ = [param('s1q', 1), param('s2q', 1), param('s3q', 1)];
+					const bandFreq = [param('s1freq', 100), param('s2freq', 1000), param('s3freq', 8000)];
+					const bandGain = [param('s1gain', 0), param('s2gain', 0), param('s3gain', 0)];
+					filters.forEach((filter, i) => {
+						const typeValue = Math.round(bandType[i]);
+						if (bandOn[i] < 1) {
+							filter.type = 'peaking';
+							filter.gain.value = 0;
+						} else {
+							filter.type = typeValue === 0 ? 'highpass' : typeValue === 2 ? 'lowpass' : 'peaking';
+							filter.gain.value = filter.type === 'peaking' ? bandGain[i] : 0;
+						}
+						filter.frequency.value = Math.min(20000, Math.max(20, bandFreq[i]));
+						filter.Q.value = Math.min(18, Math.max(0.1, bandQ[i]));
+					});
+				};
+				apply(param);
+				return {input, output, update: apply};
 			}
 			case 'iGATE': {
+				const input = ctx.createGain();
 				const comp = ctx.createDynamicsCompressor();
-				comp.threshold.value = param('threshold', -40);
 				comp.ratio.value = 20;
-				comp.knee.value = 0;
-				comp.attack.value = param('attack', 10) / 1000;
-				comp.release.value = param('release', 200) / 1000;
-				return {input: comp, output: comp};
+				const floor = ctx.createGain();
+				const output = ctx.createGain();
+				input.connect(comp); comp.connect(output);
+				input.connect(floor); floor.connect(output);
+				const apply = (param: (id: string, def: number) => number) => {
+					input.gain.value = dbToGain(param('inputGain', 0)) * (param('polarity', 0) >= 1 ? -1 : 1);
+					comp.threshold.value = param('threshold', -40);
+					comp.knee.value = Math.min(40, Math.max(0, param('knee', 0)));
+					comp.attack.value = param('attack', 10) / 1000;
+					comp.release.value = param('release', 200) / 1000;
+					const rangeDb = param('range', -100);
+					floor.gain.value = rangeDb <= -100 ? 0 : dbToGain(rangeDb);
+					output.gain.value = dbToGain(param('outputGain', 0));
+				};
+				apply(param);
+				return {input, output, reduction: () => comp.reduction, update: apply};
 			}
 			case 'iCOMP': {
+				const input = ctx.createGain();
 				const comp = ctx.createDynamicsCompressor();
-				comp.threshold.value = param('threshold', -18);
-				comp.ratio.value = param('ratio', 3);
-				comp.knee.value = 18; // ソフトニー
-				comp.attack.value = param('attack', 10) / 1000;
-				comp.release.value = param('release', 200) / 1000;
 				const makeup = ctx.createGain();
-				makeup.gain.value = dbToGain(param('makeup', 0));
-				comp.connect(makeup);
-				return {input: comp, output: makeup};
+				const output = ctx.createGain();
+				input.connect(comp); comp.connect(makeup); makeup.connect(output);
+				const apply = (param: (id: string, def: number) => number) => {
+					input.gain.value = dbToGain(param('inputGain', 0)) * (param('polarity', 0) >= 1 ? -1 : 1);
+					comp.threshold.value = param('threshold', -18);
+					comp.ratio.value = Math.min(20, Math.max(1, param('ratio', 3)));
+					comp.knee.value = Math.min(40, Math.max(0, param('knee', 18)));
+					comp.attack.value = param('attack', 10) / 1000;
+					comp.release.value = param('release', 200) / 1000;
+					makeup.gain.value = dbToGain(param('makeup', 0));
+					output.gain.value = dbToGain(param('outputGain', 0));
+				};
+				apply(param);
+				return {input, output, reduction: () => comp.reduction, update: apply};
 			}
 			case 'iLIMIT': {
+				const input = ctx.createGain();
 				const drive = ctx.createGain();
-				drive.gain.value = dbToGain(param('gain', 0));
 				const comp = ctx.createDynamicsCompressor();
-				comp.threshold.value = param('ceiling', -1);
 				comp.ratio.value = 20;
-				comp.knee.value = 0;
-				comp.attack.value = param('attack', 1) / 1000;
-				comp.release.value = param('release', 100) / 1000;
-				drive.connect(comp);
-				return {input: drive, output: comp};
+				const output = ctx.createGain();
+				input.connect(drive); drive.connect(comp); comp.connect(output);
+				const apply = (param: (id: string, def: number) => number) => {
+					input.gain.value = dbToGain(param('inputGain', 0)) * (param('polarity', 0) >= 1 ? -1 : 1);
+					const gainDb = param('gain', 0);
+					drive.gain.value = gainDb <= -60 ? 0 : dbToGain(gainDb);
+					comp.threshold.value = param('ceiling', -1);
+					comp.knee.value = Math.min(40, Math.max(0, param('knee', 0)));
+					comp.attack.value = Math.max(0.01, param('attack', 1)) / 1000;
+					comp.release.value = param('release', 100) / 1000;
+					output.gain.value = dbToGain(param('outputGain', 0));
+				};
+				apply(param);
+				return {input, output, reduction: () => comp.reduction, update: apply};
 			}
 			default:
 				return null;
@@ -818,6 +940,18 @@ export class StudioMixerGraph {
 			n.panLeftNode.pan.value = Math.min(1, Math.max(-1, (dual ? (cfg.panLeft ?? -50) : cfg.pan) / 50));
 			n.panRightNode.pan.value = Math.min(1, Math.max(-1, (dual ? (cfg.panRight ?? 50) : cfg.pan) / 50));
 			n.muteGain.gain.value = effectiveAudible(configs, cfg) ? 1 : 0;
+			// OUT selector routing: Bus means Bus input only (no simultaneous
+			// Master feed / double send); Master means Master input only.
+			if (cfg.kind !== 'master') {
+				const desiredRoute: 'master' | 'bus' = cfg.outputDest === 'Bus' && cfg.kind !== 'bus' ? 'bus' : 'master';
+				const masterNode = this.nodes.get('master');
+				if (this.directRoute.get(cfg.id) !== desiredRoute && masterNode && this.busInput) {
+					try { n.muteGain.disconnect(masterNode.input); } catch { /* not connected */ }
+					try { n.muteGain.disconnect(this.busInput); } catch { /* not connected */ }
+					n.muteGain.connect(desiredRoute === 'bus' ? this.busInput : masterNode.input);
+					this.directRoute.set(cfg.id, desiredRoute);
+				}
+			}
 			// Send bank A-E: rewire each slot's tap and Bus connection to
 			// match its assignment. Pre-fader taps insertOut (before fader,
 			// pan and mute); post-fader taps muteGain (after
@@ -908,26 +1042,28 @@ export function getLiveStudioMixer(): {graph: StudioMixerGraph; mode: StudioMixe
 }
 
 // ---- パネル用ファサード ----
-// 通話中(publishグラフ稼働中)は別捕捉せず有効/バイパス切替のみ。
-// 通話外は同じ入力context leaseでプレビューグラフを構築する。
+// ミキサーは常に経由する。通話中はpublishグラフがそのままMaster OUTを
+// 送り、通話外はパネル表示時に同じ入力context leaseでプレビューグラフを
+// 自動構築する(有効/無効の操作は存在しない)。
 class StudioEngineFacade {
 	private previewLease: VoiceInputContextLease | null = null;
 	private previewGraph: StudioMixerGraph | null = null;
 	private previewUnregister: (() => void) | null = null;
 	private streams: Array<MediaStream> = [];
+	private inputStreams = new Map<string, {stream: MediaStream; source: MediaStreamAudioSourceNode}>();
+	private desiredInputSources = new Map<string, string>();
 	lastError: string | null = null;
 
 	get running(): boolean {
-		return isStudioMixerEnabled() && getLiveStudioMixer() !== null;
+		return getLiveStudioMixer() !== null;
 	}
 
 	get mode(): StudioMixerMode | null {
 		return getLiveStudioMixer()?.mode ?? null;
 	}
 
-	async start(configs: Array<EngineTrackConfig>): Promise<void> {
+	async ensurePreview(configs: Array<EngineTrackConfig>): Promise<void> {
 		this.lastError = null;
-		setStudioMixerEnabled(true);
 		const live = getLiveStudioMixer();
 		if (live) {
 			// 通話中: Master OUTは既にpublish経路内。別捕捉・別contextは作らない。
@@ -952,20 +1088,52 @@ class StudioEngineFacade {
 		} catch (e) {
 			this.lastError = `マイク取得失敗: ${e instanceof Error ? e.message : String(e)}`;
 		}
+		for (const cfg of configs) {
+			const desired = this.desiredInputSources.get(cfg.kind) ?? cfg.inputSource;
+			if (desired && desired.startsWith('device:')) {
+				void this.connectInputDevice(cfg.kind, desired).catch((e: unknown) => {
+					this.lastError = `入力デバイス接続失敗: ${e instanceof Error ? e.message : String(e)}`;
+				});
+			}
+		}
 		await ctx.resume();
 	}
 
 	// 追加入力へアプリ音声(画面共有の音声トラック)を接続する
+	private stopInputStream(trackId: string): void {
+		const existing = this.inputStreams.get(trackId);
+		if (!existing) return;
+		try { existing.source.disconnect(); } catch { /* already disconnected */ }
+		for (const t of existing.stream.getTracks()) t.stop();
+		this.inputStreams.delete(trackId);
+	}
+
+	private attachInputStream(trackId: string, stream: MediaStream): void {
+		const live = getLiveStudioMixer();
+		if (!live) { for (const t of stream.getTracks()) t.stop(); return; }
+		// Switching devices replaces the old capture instead of stacking it.
+		this.stopInputStream(trackId);
+		stream.getVideoTracks().forEach((t) => t.stop());
+		const source = live.graph.context.createMediaStreamSource(stream);
+		source.connect(live.graph.inputNode(trackId));
+		this.inputStreams.set(trackId, {stream, source});
+	}
+
 	async connectAppAudio(): Promise<void> {
 		const live = getLiveStudioMixer();
-		if (!live) throw new Error('engine not started');
-		const stream = await navigator.mediaDevices.getDisplayMedia({video: true, audio: true});
-		if (stream.getAudioTracks().length === 0) {
-			for (const t of stream.getTracks()) t.stop();
-			throw new Error('共有音声トラックがありません');
+		if (!live) throw new Error('ミキサープレビュー/通話グラフがありません');
+		try {
+			const stream = await navigator.mediaDevices.getDisplayMedia({video: true, audio: true});
+			if (stream.getAudioTracks().length === 0) {
+				for (const t of stream.getTracks()) t.stop();
+				throw new Error('共有音声トラックがありません（音声共有を有効にして選択してください）');
+			}
+			this.attachInputStream('extra-stereo', stream);
+			this.lastError = null;
+		} catch (e) {
+			this.lastError = `アプリ音声接続失敗: ${e instanceof Error ? e.message : String(e)}`;
+			throw e;
 		}
-		this.streams.push(stream);
-		live.graph.context.createMediaStreamSource(stream).connect(live.graph.inputNode('extra-stereo'));
 	}
 
 	// IN selector device wiring: device:audioinput:<id> captures that input
@@ -973,6 +1141,9 @@ class StudioEngineFacade {
 	// output via the display-media loopback picker. App-audio label keeps
 	// the existing connectAppAudio path.
 	async connectInputDevice(kind: EngineTrackConfig['kind'], source: string): Promise<void> {
+		// Remember the selection even before a graph exists; ensurePreview
+		// reapplies it when the graph is built.
+		this.desiredInputSources.set(kind, source);
 		const live = getLiveStudioMixer();
 		if (!live) return;
 		if (source === 'アプリ音声（ステレオ）') return this.connectAppAudio();
@@ -998,8 +1169,7 @@ class StudioEngineFacade {
 				throw new Error('出力ループバック音声トラックがありません');
 			}
 		}
-		this.streams.push(stream);
-		live.graph.context.createMediaStreamSource(stream).connect(live.graph.inputNode(trackId));
+		this.attachInputStream(trackId, stream);
 	}
 
 	applyConfigs(configs: Array<EngineTrackConfig>): void {
@@ -1012,6 +1182,20 @@ class StudioEngineFacade {
 
 	vstInsertStatus(trackId: string, slotIndex: number): VstInsertStatus | null {
 		return getLiveStudioMixer()?.graph.vstInsertStatus(trackId, slotIndex) ?? null;
+	}
+
+	retryVstInsert(trackId: string, slotIndex: number): void {
+		getLiveStudioMixer()?.graph.retryVstInsert(trackId, slotIndex);
+	}
+
+	insertMetrics(trackId: string, slotIndex: number): {inputDb: number; outputDb: number; reductionDb: number} {
+		return (
+			getLiveStudioMixer()?.graph.insertMetrics(trackId, slotIndex) ?? {
+				inputDb: -Infinity,
+				outputDb: -Infinity,
+				reductionDb: 0,
+			}
+		);
 	}
 
 	peakDbfs(trackId: string): number {
@@ -1035,10 +1219,11 @@ class StudioEngineFacade {
 		return dest.stream;
 	}
 
-	stop(): void {
-		setStudioMixerEnabled(false);
-		// 通話中はprocessor側バイパスへ切り替わるだけ(publishは単一のまま)。
+	// Internal preview teardown (panel unmount only; not a user-facing
+	// mixer enable/disable). During a call the publish graph keeps running.
+	closePreview(): void {
 		if (!this.previewGraph) return;
+		for (const trackId of [...this.inputStreams.keys()]) this.stopInputStream(trackId);
 		for (const s of this.streams) for (const t of s.getTracks()) t.stop();
 		this.streams = [];
 		this.previewUnregister?.();

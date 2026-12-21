@@ -501,9 +501,19 @@ unsafe extern "system" fn host_create_instance(
     // Per spec the host vends IMessage and IAttributeList. Some plugins
     // pass the interface id as both cid and iid; accept either match and
     // vend a combined object answering both interfaces.
-    if cid == IID_MESSAGE || iid == IID_MESSAGE || cid == IID_ATTRIBUTE_LIST || iid == IID_ATTRIBUTE_LIST
-    {
-        unsafe { *obj = new_message() as *mut c_void };
+    if cid == IID_MESSAGE || cid == IID_ATTRIBUTE_LIST {
+        // Vend the exact interface requested: returning the IMessage
+        // vtable for an IAttributeList request makes the plugin call
+        // setInt through the wrong slot (crash/corruption).
+        let msg = new_message();
+        let result = unsafe { message_query_interface(msg as *mut c_void, &iid, obj) };
+        if result != K_RESULT_OK {
+            unsafe { message_release(msg as *mut c_void) };
+            unsafe { *obj = std::ptr::null_mut() };
+            return K_NO_INTERFACE;
+        }
+        // QI added a reference for the caller; drop the creation reference.
+        unsafe { message_release(msg as *mut c_void) };
         return K_RESULT_OK;
     }
     unsafe { *obj = std::ptr::null_mut() };

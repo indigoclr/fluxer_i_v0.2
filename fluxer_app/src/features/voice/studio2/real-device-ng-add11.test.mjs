@@ -63,7 +63,8 @@ test('panel switcher and share controls have no stale-state traps', () => {
 	const buttonStyle = voiceVideoTab.match(/data-flx=\{`user\.voice-video-tab\.panel-tab\.\$\{tab\.id\}`\}/);
 	assert.ok(buttonStyle);
 	assert.doesNotMatch(voiceVideoTab, /fontWeight: 600,\s*\n\s*color: 'inherit',\s*\n\s*fontWeight:/);
-	// Share stream handle must survive re-renders so stop actually stops it.
-	assert.match(voiceVideoTab, /const streamRef = useRef<MediaStream \| null>\(null\)/);
-	assert.doesNotMatch(voiceVideoTab, /const streamRef = \{current:/);
+	// Share controls use the real publish flows; stop goes through the
+	// media engine instead of a local capture handle.
+	assert.match(voiceVideoTab, /startConfiguredSoundOnlyShare/);
+	assert.match(voiceVideoTab, /MediaEngine\.setScreenShareEnabled\(false\)/);
 });

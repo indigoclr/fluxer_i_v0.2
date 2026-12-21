@@ -29,18 +29,34 @@ mod loader {
     use std::ffi::{c_char, c_void};
     #[link(name = "kernel32")]
     unsafe extern "system" {
-        fn LoadLibraryW(name: *const u16) -> *mut c_void;
+        fn LoadLibraryExW(name: *const u16, file: *mut c_void, flags: u32) -> *mut c_void;
         fn GetProcAddress(module: *mut c_void, name: *const c_char) -> *mut c_void;
         fn FreeLibrary(module: *mut c_void) -> i32;
+        fn GetLastError() -> u32;
     }
-    pub fn load(path: &std::path::Path) -> Option<usize> {
+    // Dependency DLLs beside the plugin (WaveShell helpers etc.) must be
+    // found: search the DLL's own directory plus default directories.
+    const LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR: u32 = 0x0000_0100;
+    const LOAD_LIBRARY_SEARCH_DEFAULT_DIRS: u32 = 0x0000_1000;
+    pub fn load(path: &std::path::Path) -> Result<usize, String> {
         let mut wide: Vec<u16> = path.to_string_lossy().encode_utf16().collect();
         wide.push(0);
-        let handle = unsafe { LoadLibraryW(wide.as_ptr()) };
+        let handle = unsafe {
+            LoadLibraryExW(
+                wide.as_ptr(),
+                std::ptr::null_mut(),
+                LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS,
+            )
+        };
         if handle.is_null() {
-            None
+            let code = unsafe { GetLastError() };
+            let os = std::io::Error::from_raw_os_error(code as i32);
+            Err(format!(
+                "stage=load win32Error={code} ({os}) path={} guidance=Waves Central / iLok License Managerで認可と依存DLLを確認してください",
+                path.display()
+            ))
         } else {
-            Some(handle as usize)
+            Ok(handle as usize)
         }
     }
     pub fn symbol(handle: usize, name: &str) -> *mut c_void {
@@ -62,13 +78,18 @@ mod loader {
     }
     const RTLD_NOW: i32 = 2;
     const RTLD_LOCAL: i32 = 0;
-    pub fn load(path: &std::path::Path) -> Option<usize> {
-        let cpath = std::ffi::CString::new(path.to_string_lossy().as_bytes()).ok()?;
+    pub fn load(path: &std::path::Path) -> Result<usize, String> {
+        let cpath = std::ffi::CString::new(path.to_string_lossy().as_bytes())
+            .map_err(|_| "stage=load pathにNULが含まれます".to_string())?;
         let handle = unsafe { dlopen(cpath.as_ptr(), RTLD_NOW | RTLD_LOCAL) };
         if handle.is_null() {
-            None
+            Err(format!(
+                "stage=load last_os_error={:?} path={}",
+                std::io::Error::last_os_error(),
+                path.display()
+            ))
         } else {
-            Some(handle as usize)
+            Ok(handle as usize)
         }
     }
     pub fn symbol(handle: usize, name: &str) -> *mut c_void {
@@ -141,7 +162,7 @@ impl Drop for Factory {
 fn open_factory(module_path: &str) -> std::result::Result<Factory, String> {
     let binary = resolve_module_binary(Path::new(module_path));
     let handle = loader::load(&binary)
-        .ok_or_else(|| format!("VST3モジュールを読み込めません: {}", binary.display()))?;
+        .map_err(|detail| format!("VST3モジュールを読み込めません: {detail}"))?;
     if cfg!(windows) {
         let init = loader::symbol(handle, "InitDll");
         if !init.is_null() {

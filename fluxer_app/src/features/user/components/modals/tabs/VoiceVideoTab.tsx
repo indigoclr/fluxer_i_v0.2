@@ -18,7 +18,9 @@ import VoiceSettings from '@app/features/voice/state/VoiceSettings';
 import {DebugLogSection} from '@app/features/voice/studio2/DebugLogSection';
 import {DiscordSettingsTab} from '@app/features/voice/studio2/DiscordSettingsTab';
 import {StudioPanel} from '@app/features/voice/studio2/StudioPanel';
+import MediaEngine from '@app/features/voice/engine/MediaEngineFacade';
 import {MediaDeviceRefreshType, refreshMediaDeviceLists} from '@app/features/voice/utils/MediaDeviceRefresh';
+import {startConfiguredDisplayScreenShare, startConfiguredSoundOnlyShare} from '@app/features/voice/utils/ScreenShareStartFlow';
 import {
 	VOICE_P2P_ALWAYS_AGREE_SETTING_DESCRIPTION_DESCRIPTOR,
 	VOICE_P2P_ALWAYS_AGREE_SETTING_DESCRIPTOR,
@@ -89,53 +91,47 @@ const AudioSettingsPanel = observer(() => {
 });
 
 const ShareControls: React.FC = () => {
-	const [source, setSource] = useState('画面全体');
-	const [audioSource, setAudioSource] = useState('アプリ音声');
-	const [status, setStatus] = useState('未共有');
-	const streamRef = useRef<MediaStream | null>(null);
-	const stopShare = () => { streamRef.current?.getTracks().forEach((t) => t.stop()); streamRef.current = null; setStatus('未共有'); };
+	const [audioSource, setAudioSource] = useState<'input' | 'output' | 'app'>('app');
+	const [status, setStatus] = useState('未共有（通話中に開始すると相手へ届きます）');
 	const startScreen = async () => {
 		try {
-			const stream = await navigator.mediaDevices.getDisplayMedia({video: true, audio: true});
-			streamRef.current = stream;
-			setStatus(`画面共有中: ${source}（映像${stream.getVideoTracks().length}・音声${stream.getAudioTracks().length}トラック実捕捉）`);
+			const didStart = await startConfiguredDisplayScreenShare(null);
+			setStatus(didStart ? '画面共有中（通話へpublish済み）' : '画面共有を開始できませんでした（通話中か、選択がキャンセルされました）');
 		} catch (e) { setStatus(`画面共有失敗: ${e instanceof Error ? e.message : String(e)}`); }
 	};
 	const startAudio = async () => {
 		try {
-			const stream = audioSource === '入力デバイス'
-				? await navigator.mediaDevices.getUserMedia({audio: true})
-				: await navigator.mediaDevices.getDisplayMedia({video: true, audio: true});
-			streamRef.current = stream;
-			setStatus(`音声共有中（画面なし画面共有）: ${audioSource}（音声${stream.getAudioTracks().length}トラック実捕捉）`);
+			const didStart = await startConfiguredSoundOnlyShare({sourceKind: audioSource});
+			setStatus(didStart ? '音声共有中（相手側は黒画面にSound Only表示）' : '音声共有を開始できませんでした（通話中か、選択がキャンセルされました）');
 		} catch (e) { setStatus(`音声共有失敗: ${e instanceof Error ? e.message : String(e)}`); }
 	};
-	const row: React.CSSProperties = {display: 'flex', gap: 8, alignItems: 'center', height: 36, minHeight: 36};
+	const stopShare = async () => {
+		await MediaEngine.setScreenShareEnabled(false).catch(() => {});
+		setStatus('未共有');
+	};
+	const row: React.CSSProperties = {display: 'flex', gap: 8, alignItems: 'center', minHeight: 44, flexWrap: 'wrap'};
+	const selectStyle: React.CSSProperties = {minHeight: 44, padding: '10px 16px', borderRadius: 8, border: '1px solid var(--background-modifier-accent)', background: 'var(--background-secondary)', color: 'var(--text-primary)', fontSize: 14};
+	const buttonStyle: React.CSSProperties = {minHeight: 44, padding: '7px 12px', borderRadius: 8, border: '1px solid var(--background-modifier-accent)', background: 'var(--background-secondary)', color: 'var(--text-primary)', fontSize: 13, fontWeight: 600, cursor: 'pointer'};
 	return (
 		<div data-flx="user.voice-video-tab.share-controls">
 			<div style={row}>
 				<strong style={{width: 110}}>画面共有</strong>
-				<select style={{minHeight: 44, padding: '10px 16px', borderRadius: 8, border: '1px solid var(--background-modifier-accent)', background: 'var(--background-secondary)', color: 'var(--text-primary)', fontSize: 14}} value={source} onChange={(e) => setSource(e.target.value)} aria-label="画面共有ソース">
-					<option>画面全体</option>
-					<option>ウィンドウ</option>
-					<option>範囲共有（リージョン）</option>
-				</select>
-				<button type="button" style={{minHeight: 36, padding: '7px 12px', borderRadius: 8, border: '1px solid var(--background-modifier-accent)', background: 'var(--background-secondary)', color: 'var(--text-primary)', fontSize: 13, fontWeight: 600, cursor: 'pointer'}} onClick={() => void startScreen()}>画面共有を開始</button>
-				<button type="button" style={{minHeight: 36, padding: '7px 12px', borderRadius: 8, border: '1px solid var(--background-modifier-accent)', background: 'var(--background-secondary)', color: 'var(--text-primary)', fontSize: 13, fontWeight: 600, cursor: 'pointer'}} onClick={stopShare}>停止</button>
+				<button type="button" style={buttonStyle} onClick={() => void startScreen()}>画面共有を開始（ソース選択）</button>
+				<button type="button" style={buttonStyle} onClick={() => void stopShare()}>停止</button>
 			</div>
 			<div style={row}>
 				<strong style={{width: 110}}>音声共有</strong>
-				<select style={{minHeight: 44, padding: '10px 16px', borderRadius: 8, border: '1px solid var(--background-modifier-accent)', background: 'var(--background-secondary)', color: 'var(--text-primary)', fontSize: 14}} value={audioSource} onChange={(e) => setAudioSource(e.target.value)} aria-label="音声共有ソース">
-					<option>アプリ音声</option>
-					<option>入力デバイス</option>
-					<option>出力デバイス</option>
+				<select style={selectStyle} value={audioSource} onChange={(e) => setAudioSource(e.target.value as 'input' | 'output' | 'app')} aria-label="音声共有ソース">
+					<option value="app">アプリ音声</option>
+					<option value="input">共有入力</option>
+					<option value="output">共有出力</option>
 				</select>
-				<button type="button" style={{minHeight: 36, padding: '7px 12px', borderRadius: 8, border: '1px solid var(--background-modifier-accent)', background: 'var(--background-secondary)', color: 'var(--text-primary)', fontSize: 13, fontWeight: 600, cursor: 'pointer'}} onClick={() => void startAudio()}>
-					音声共有を開始
+				<button type="button" style={buttonStyle} onClick={() => void startAudio()}>
+					音声共有を開始（別枠）
 				</button>
 			</div>
-			<div style={{height: 24, minHeight: 24, color: 'var(--text-secondary)', fontSize: 14}} data-flx="user.voice-video-tab.share-status">
-				状態: {status} / 範囲共有はリージョンキャプチャ方式 / アプリ音声も選択できます
+			<div style={{minHeight: 24, color: 'var(--text-secondary)', fontSize: 14}} data-flx="user.voice-video-tab.share-status">
+				状態: {status} / 音声共有は別枠で共有入力・共有出力・アプリ音声を選べ、相手側は黒画面にSound Onlyと表示されます。範囲共有はリージョンキャプチャ方式で、通話中の画面共有ピッカー「音声共有」タブでも選択できます。
 			</div>
 		</div>
 	);

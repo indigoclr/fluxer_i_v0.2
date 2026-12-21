@@ -11,11 +11,11 @@ test('engine real: shared 48k input context, no second AudioContext, meters meas
  assert.match(eng,/acquireVoiceInputContext/);
  assert.match(eng,/sampleRate: 48000/); assert.match(eng,/getUserMedia/);
  assert.match(eng,/getFloatTimeDomainData/);
- assert.match(panel,/エンジン開始/); assert.match(panel,/peakDbfs/);});
+ assert.match(panel,/ミキサー常時経由/); assert.doesNotMatch(panel,/エンジン開始|エンジン停止/); assert.match(panel,/peakDbfs/);});
 test('master OUT enters existing single publish path via processor',()=>{
  assert.match(proc,/graph\.output\.connect\(this\.mixer\.inputNode\('fixed-mono'\)\)/);
- assert.match(proc,/this\.mixerMasterGain\.connect\(this\.destination\)/);
+ assert.match(proc,/this\.mixer\.masterOut\.connect\(this\.destination\)/);
  assert.doesNotMatch(eng,/publishTrack/);});
-test('share real capture',()=>{assert.match(share,/getDisplayMedia/); assert.match(share,/実捕捉/);});
+test('share real publish flow',()=>{assert.match(share,/startConfiguredDisplayScreenShare/); assert.match(share,/startConfiguredSoundOnlyShare/); assert.doesNotMatch(share,/実捕捉/);});
 test('discord real REST display names',()=>{assert.match(readFileSync('fluxer_desktop/src/main/DiscordApiProxy.ts','utf8'),/discord\.com\/api\/v10/); assert.match(disc,/discordApi/); assert.match(disc,/users\/@me\/guilds/); assert.doesNotMatch(disc,/未接続）/);});
-test('share status from real tracks',()=>{assert.match(share,/getVideoTracks/);});
+test('share status from real start result',()=>{assert.match(share,/didStart/); assert.match(share,/Sound Only/);});

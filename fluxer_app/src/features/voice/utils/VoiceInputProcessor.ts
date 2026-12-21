@@ -8,13 +8,7 @@ import {
 	type VoiceInputContextLease,
 } from '@app/features/voice/engine/VoiceInputAudioContext';
 import {createVoiceSoftClipNode} from '@app/features/voice/engine/VoiceSharedAudioContext';
-import {
-	isStudioMixerEnabled,
-	loadStudioTrackConfigs,
-	onStudioMixerEnabledChange,
-	registerLiveStudioMixer,
-	StudioMixerGraph,
-} from '@app/features/voice/studio2/engine';
+import {loadStudioTrackConfigs, registerLiveStudioMixer, StudioMixerGraph} from '@app/features/voice/studio2/engine';
 import {getLocalSpeakingThresholdRms} from '@app/features/voice/engine/VoiceSpeakingThreshold';
 import VoiceSettings from '@app/features/voice/state/VoiceSettings';
 import {
@@ -61,15 +55,6 @@ function disconnectEdge(from: AudioNode, to: AudioNode): void {
 }
 
 
-
-// Master OUT hops are explicitly stereo: implicit 'max' channel mode
-// could fold the single Master send to mono at a gain hop.
-function pinStereoNode<T extends AudioNode>(node: T): T {
-	node.channelCount = 2;
-	node.channelCountMode = 'explicit';
-	node.channelInterpretation = 'speakers';
-	return node;
-}
 
 export class VoiceInputGraph {
 	readonly output: AudioNode;
@@ -264,10 +249,7 @@ export class VoiceInputTrackProcessor implements TrackProcessor<Track.Kind.Audio
 	// AF1: studio2ミキサーはこの単一入力AudioContext内で動き、Master OUTが
 	// processedTrackとして既存の単一マイクpublish経路で送られる。
 	private mixer: StudioMixerGraph | null = null;
-	private mixerBypassGain: GainNode | null = null;
-	private mixerMasterGain: GainNode | null = null;
 	private unregisterMixer: (() => void) | null = null;
-	private unsubscribeMixerEnabled: (() => void) | null = null;
 	private stallTimer: ReturnType<typeof setTimeout> | null = null;
 	private readonly onContextStateChange = () => this.watchContextState();
 
@@ -293,21 +275,17 @@ export class VoiceInputTrackProcessor implements TrackProcessor<Track.Kind.Audio
 		await this.graph.loadGate();
 		if (this.state !== 'idle') throw new Error(`Voice input processor cannot start while ${this.state}`);
 		this.destination = context.createMediaStreamDestination();
-		// Master OUTは48kHzステレオ(単一Master送信)。バイパス時も同一トラック。
+		// Master OUTはステレオ(単一Master送信)。ミキサーは常に経由し、
+		// 有効/無効も迂回経路も存在しない: graph -> fixed-mono -> Master
+		// OUT -> destination の単一経路だけが送信される。
 		this.destination.channelCount = 2;
 		this.destination.channelCountMode = 'explicit';
 		this.destination.channelInterpretation = 'speakers';
 		this.mixer = new StudioMixerGraph(context, loadStudioTrackConfigs());
-		this.mixerBypassGain = pinStereoNode(context.createGain());
-		this.mixerMasterGain = pinStereoNode(context.createGain());
+		this.graph.setMixerOwnsInputVolume(true);
 		this.graph.output.connect(this.mixer.inputNode('fixed-mono'));
-		this.graph.output.connect(this.mixerBypassGain);
-		this.mixerBypassGain.connect(this.destination);
-		this.mixer.masterOut.connect(this.mixerMasterGain);
-		this.mixerMasterGain.connect(this.destination);
-		this.applyMixerRouting();
+		this.mixer.masterOut.connect(this.destination);
 		this.unregisterMixer = registerLiveStudioMixer(this.mixer, 'publish');
-		this.unsubscribeMixerEnabled = onStudioMixerEnabledChange(() => this.applyMixerRouting());
 		const processedTrack = this.destination.stream.getAudioTracks()[0];
 		if (!processedTrack) throw new Error('Voice input processor produced no output track');
 		this.processedTrack = processedTrack;
@@ -329,12 +307,6 @@ export class VoiceInputTrackProcessor implements TrackProcessor<Track.Kind.Audio
 		}
 	}
 
-	private applyMixerRouting(): void {
-		const enabled = isStudioMixerEnabled();
-		this.graph?.setMixerOwnsInputVolume(enabled);
-		if (this.mixerMasterGain) this.mixerMasterGain.gain.value = enabled ? 1 : 0;
-		if (this.mixerBypassGain) this.mixerBypassGain.gain.value = enabled ? 0 : 1;
-	}
 
 	configure(): Promise<void> {
 		if (this.state !== 'live' || !this.graph) return Promise.resolve();
@@ -377,16 +349,10 @@ export class VoiceInputTrackProcessor implements TrackProcessor<Track.Kind.Audio
 		this.clearStallTimer();
 		this.lease?.context.removeEventListener('statechange', this.onContextStateChange);
 		this.graph?.dispose();
-		this.unsubscribeMixerEnabled?.();
-		this.unsubscribeMixerEnabled = null;
 		this.unregisterMixer?.();
 		this.unregisterMixer = null;
 		this.mixer?.dispose();
 		this.mixer = null;
-		this.mixerBypassGain?.disconnect();
-		this.mixerBypassGain = null;
-		this.mixerMasterGain?.disconnect();
-		this.mixerMasterGain = null;
 		this.destination?.disconnect();
 		if (this.processedTrack && this.processedTrack.readyState !== 'ended') this.processedTrack.stop();
 		this.lease?.release();

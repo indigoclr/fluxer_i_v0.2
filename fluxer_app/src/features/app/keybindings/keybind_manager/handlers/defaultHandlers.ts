@@ -213,7 +213,10 @@ export function registerDefaultKeybindHandlers(host: HandlerHost, i18n: I18n): v
 	host.register('voice_push_to_talk', ({type, sourceId}) => {
 		if (type === 'release') {
 			Keybind.releaseHoldSource('voice_push_to_talk', sourceId, () => {
-				playPushToTalkTone(false);
+				// Tone only while PTT is effective; disabled PTT stays silent.
+				if (Keybind.isPushToTalkEffective()) {
+					playPushToTalkTone(false);
+				}
 				VoiceRuntime.engine?.applyPushToTalkHold(false);
 			});
 			return;
@@ -238,7 +241,9 @@ export function registerDefaultKeybindHandlers(host: HandlerHost, i18n: I18n): v
 	host.register('voice_push_to_talk_priority', ({type, sourceId}) => {
 		if (type === 'release') {
 			Keybind.releaseHoldSource('voice_push_to_talk_priority', sourceId, () => {
-				playPushToTalkTone(false);
+				if (Keybind.isPushToTalkEffective()) {
+					playPushToTalkTone(false);
+				}
 				VoiceRuntime.engine?.applyPushToTalkHold(false);
 			});
 			return;

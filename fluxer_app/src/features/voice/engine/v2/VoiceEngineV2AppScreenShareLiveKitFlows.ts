@@ -62,6 +62,7 @@ import {
 	createLocalAudioTrack,
 	createLocalVideoTrack,
 	LocalAudioTrack,
+	LocalVideoTrack,
 	type LocalParticipant,
 	type LocalTrackPublication,
 	type LocalVideoTrack,
@@ -364,7 +365,10 @@ export class VoiceEngineV2AppScreenShareLiveKitFlows {
 		createdTracks: Array<LocalAudioTrack | LocalVideoTrack>,
 	): Promise<{videoTrack: LocalVideoTrack; audioTrack: LocalAudioTrack | undefined}> {
 		assert.ok(createdTracks);
-		const {videoDeviceId, audioDeviceId, resolution} = options || {};
+		const {videoDeviceId, audioDeviceId, resolution, soundOnly} = options || {};
+		if (soundOnly) {
+			return this.createSoundOnlyTracks(soundOnly, createdTracks);
+		}
 		await ensureNativeCameraPermissionForDeviceShare('start');
 		if (audioDeviceId !== undefined) {
 			await ensureNativeMicrophonePermissionForDeviceShare('start');
@@ -390,6 +394,76 @@ export class VoiceEngineV2AppScreenShareLiveKitFlows {
 			createdTracks.push(audioTrack);
 		}
 		return {videoTrack, audioTrack};
+	}
+
+	// 音声共有別枠: publish a black canvas labelled "Sound Only" as the
+	// video track plus the selected audio (共有入力 device, or 共有出力 /
+	// アプリ音声 via display-media loopback, discarding its video).
+	private async createSoundOnlyTracks(
+		soundOnly: NonNullable<DeviceScreenShareCaptureOptions['soundOnly']>,
+		createdTracks: Array<LocalAudioTrack | LocalVideoTrack>,
+	): Promise<{videoTrack: LocalVideoTrack; audioTrack: LocalAudioTrack}> {
+		const canvas = document.createElement('canvas');
+		canvas.width = 1280;
+		canvas.height = 720;
+		const draw = () => {
+			const ctx = canvas.getContext('2d');
+			if (!ctx) return;
+			ctx.fillStyle = '#000000';
+			ctx.fillRect(0, 0, canvas.width, canvas.height);
+			ctx.fillStyle = '#ffffff';
+			ctx.font = '600 64px sans-serif';
+			ctx.textAlign = 'center';
+			ctx.textBaseline = 'middle';
+			ctx.fillText('Sound Only', canvas.width / 2, canvas.height / 2);
+		};
+		draw();
+		const redrawTimer = window.setInterval(draw, 1000);
+		const canvasStream = canvas.captureStream(5);
+		const canvasTrack = canvasStream.getVideoTracks()[0];
+		if (!canvasTrack) {
+			window.clearInterval(redrawTimer);
+			throw new Error('Sound Only映像を作成できませんでした');
+		}
+		canvasTrack.addEventListener('ended', () => window.clearInterval(redrawTimer), {once: true});
+		const videoTrack = new LocalVideoTrack(canvasTrack);
+		createdTracks.push(videoTrack);
+		let audioTrack: LocalAudioTrack;
+		if (soundOnly.sourceKind === 'input') {
+			await ensureNativeMicrophonePermissionForDeviceShare('start');
+			audioTrack = await createLocalAudioTrack({
+				deviceId: soundOnly.audioDeviceId || undefined,
+				echoCancellation: false,
+				noiseSuppression: false,
+				autoGainControl: false,
+				voiceIsolation: false,
+				channelCount: 2,
+				sampleRate: 48000,
+			});
+		} else {
+			// 共有出力 / アプリ音声: system loopback capture; the picker the
+			// OS shows selects the display/app whose audio is shared.
+			const displayStream = await navigator.mediaDevices.getDisplayMedia({
+				video: true,
+				audio: {echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2},
+			});
+			displayStream.getVideoTracks().forEach((track) => track.stop());
+			const loopbackTrack = displayStream.getAudioTracks()[0];
+			if (!loopbackTrack) {
+				throw new Error('共有出力/アプリ音声を取得できませんでした（音声共有を有効にして選択してください）');
+			}
+			audioTrack = new LocalAudioTrack(loopbackTrack);
+		}
+		createdTracks.push(audioTrack);
+		return {videoTrack, audioTrack};
+	}
+
+	async startSoundOnlyShare(
+		room: Room | null,
+		options: DeviceScreenShareCaptureOptions,
+		publishOptions?: TrackPublishOptions,
+	): Promise<void> {
+		await this.startDeviceScreenShare(room, options, publishOptions);
 	}
 
 	private async publishDeviceTracks(

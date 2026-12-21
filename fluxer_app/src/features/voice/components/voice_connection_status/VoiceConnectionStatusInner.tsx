@@ -353,6 +353,29 @@ const ResolvedVoiceConnectionStatusInner = observer(function ResolvedVoiceConnec
 						</Link>
 					</FocusRing>
 				</div>
+				{/* 通話・チャット表示: both are clickable and navigate to the
+				    call/chat channel (DM route for private channels). */}
+				<div
+					style={{display: 'flex', gap: 6, minHeight: 28, alignItems: 'center'}}
+					data-flx="voice.voice-connection-status.call-chat-row"
+				>
+					<Link
+						to={channelRoute}
+						aria-label={`通話 ${channelSourceLabel} へ移動`}
+						style={{flex: 1, textAlign: 'center', padding: '5px 8px', borderRadius: 6, background: 'var(--background-secondary)', color: 'var(--text-primary)', textDecoration: 'none', fontSize: 12, fontWeight: 700, cursor: 'pointer', pointerEvents: 'auto'}}
+						data-flx="voice.voice-connection-status.call-link"
+					>
+						通話: {channelDisplayName}
+					</Link>
+					<Link
+						to={channelRoute}
+						aria-label={`チャット ${channelSourceLabel} へ移動`}
+						style={{flex: 1, textAlign: 'center', padding: '5px 8px', borderRadius: 6, background: 'var(--background-secondary)', color: 'var(--text-primary)', textDecoration: 'none', fontSize: 12, fontWeight: 700, cursor: 'pointer', pointerEvents: 'auto'}}
+						data-flx="voice.voice-connection-status.chat-link"
+					>
+						チャット
+					</Link>
+				</div>
 				{showVoiceConnectionId && connectionId && !isStage && (
 					<div
 						className={styles.connectionIdRow}

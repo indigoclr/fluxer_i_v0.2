@@ -9,12 +9,13 @@ import VoiceSettings from '@app/features/voice/state/VoiceSettings';
 import {
 	emptySendSlot,
 	emptySends,
+	loadStudioProfile,
 	METER_INTERVAL_MS,
 	normalizeSends,
 	resolveMicPreampPercent,
 	stripMicPreampForSave,
 	updatePeakHold,
-	STUDIO_PROFILE_STORAGE_KEY,
+	updateStudioProfile,
 	studioEngine,
 	type SendSlotConfig,
 } from './engine';
@@ -32,7 +33,6 @@ import {
 // status line keep their size whether or not a status message is present, so
 // the settings page never shifts or loses its scroll position.
 
-export {STUDIO_PROFILE_STORAGE_KEY};
 
 const INSERT_OPTIONS = ['なし', 'iEQ', 'iGATE', 'iCOMP', 'iLIMIT', 'VST3'] as const;
 type InsertOption = (typeof INSERT_OPTIONS)[number];
@@ -208,8 +208,8 @@ function useAudioDevices(): Array<AudioDeviceOption> {
 
 // VST3 catalog from the desktop scan (standard VST3 folders). Empty on web.
 let vstCache: Array<VstCatalogEntry> | null = null;
-async function loadVst3Catalog(): Promise<Array<VstCatalogEntry>> {
-	if (vstCache) return vstCache;
+async function loadVst3Catalog(forceRescan = false): Promise<Array<VstCatalogEntry>> {
+	if (vstCache && !forceRescan) return vstCache;
 	try {
 		vstCache = (await getElectronAPI()?.scanVst3Plugins?.()) ?? [];
 	} catch {
@@ -231,9 +231,7 @@ function loadTracks(): Array<TrackState> {
 			inputPreampPercent: resolveMicPreampPercent(t.kind, t.inputPreampPercent, VoiceSettings.getInputVolume()),
 		}));
 	try {
-		const raw = window.localStorage.getItem(STUDIO_PROFILE_STORAGE_KEY);
-		if (!raw) return withMicPreamp(defaultTracks());
-		const parsed = JSON.parse(raw) as {tracks?: unknown};
+		const parsed = loadStudioProfile() as {tracks?: unknown};
 		if (!Array.isArray(parsed.tracks)) return withMicPreamp(defaultTracks());
 		const defaults = defaultTracks();
 		return defaults.map((fallback) => {
@@ -261,14 +259,26 @@ function loadTracks(): Array<TrackState> {
 }
 
 function saveTracks(tracks: Array<TrackState>): void {
-	try {
-		const raw = window.localStorage.getItem(STUDIO_PROFILE_STORAGE_KEY);
-		const profile = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
-		profile.tracks = stripMicPreampForSave(tracks);
-		window.localStorage.setItem(STUDIO_PROFILE_STORAGE_KEY, JSON.stringify(profile));
-	} catch {
-		// Storage unavailable (private mode etc.): panel keeps working in-memory.
-	}
+	// Shared profile updater: never clobbers Discord token / plugin params,
+	// and never erases VST state saved by the engine after this panel's
+	// state was loaded (fader move must not delete plugin state).
+	updateStudioProfile((profile) => {
+		const existingTracks = Array.isArray(profile.tracks) ? (profile.tracks as Array<TrackState>) : [];
+		const merged = tracks.map((track) => {
+			const existing = existingTracks.find((t) => t.id === track.id);
+			if (!existing) return track;
+			return {
+				...track,
+				inserts: track.inserts.map((slot, i) => {
+					const existingSlot = existing.inserts?.[i];
+					const samePlugin =
+						existingSlot && existingSlot.vstPath === slot.vstPath && existingSlot.vstClassId === slot.vstClassId;
+					return samePlugin ? {...slot, vstState: slot.vstState ?? existingSlot?.vstState} : slot;
+				}),
+			};
+		});
+		profile.tracks = stripMicPreampForSave(merged);
+	});
 }
 
 // Reference console values (shared-request StudioMixerPanel/ChannelStrip
@@ -619,14 +629,17 @@ const TrackStrip: React.FC<TrackStripProps> = ({
 										{option === 'なし' ? 'No Insert（解除）' : option}
 									</button>
 								))}
-								<div style={{borderTop: '1px solid #333', padding: '4px 8px', color: '#9c9c9c', fontSize: 10}}>VST3（インストール済み）</div>
+								<div style={{borderTop: '1px solid #333', padding: '4px 8px', color: '#9c9c9c', fontSize: 10, display: 'flex', justifyContent: 'space-between', alignItems: 'center'}}>
+									<span>VST3（インストール済み）</span>
+									<button type="button" data-flx="voice.studio2.vst-rescan" onClick={() => void loadVst3Catalog(true).then(setVstCatalog)} style={{border: 'none', background: 'transparent', color: '#9c9c9c', fontSize: 10, cursor: 'pointer', padding: 0}}>再スキャン</button>
+								</div>
 								{vstCatalog.length === 0 ? (
 									<div style={{padding: '4px 8px', color: '#767676', fontSize: 11}}>VST3が見つかりません（標準フォルダを走査）</div>
 								) : (
 									vstCatalog.map((vst) => (
-										<button key={`${vst.path}:${vst.classId}`} type="button" role="menuitem" disabled={!vst.classId} title={vst.error ?? `${vst.shellName ? `${vst.shellName} / ` : ''}${vst.path}`} aria-pressed={slot.vstClassId === vst.classId && slot.vstPath === vst.path}
+										<button key={`${vst.path}:${vst.classId}`} type="button" role="menuitem" title={vst.error ?? `${vst.shellName ? `${vst.shellName} / ` : ''}${vst.path}`} aria-pressed={slot.vstClassId === vst.classId && slot.vstPath === vst.path}
 											onClick={() => { set({inserts: track.inserts.map((sl, i) => i === index ? {...sl, plugin: `VST3:${vst.name}`, vstPath: vst.path, vstClassId: vst.classId, vstState: undefined} : sl)}); setInsertMenu(null); setPluginPopup(index); }}
-											style={{display: 'block', width: '100%', textAlign: 'left', padding: '4px 8px', border: 'none', borderRadius: 2, background: slot.vstClassId === vst.classId && slot.vstPath === vst.path ? '#3a3a3d' : 'transparent', color: vst.classId ? '#e2e2e2' : '#8a8a8a', fontSize: 11, cursor: vst.classId ? 'pointer' : 'default'}}>
+											style={{display: 'block', width: '100%', textAlign: 'left', padding: '4px 8px', border: 'none', borderRadius: 2, background: slot.vstClassId === vst.classId && slot.vstPath === vst.path ? '#3a3a3d' : 'transparent', color: vst.classId ? '#e2e2e2' : '#c9a86a', fontSize: 11, cursor: 'pointer'}}>
 											{vst.name}{vst.shellName ? `（${vst.shellName}）` : ''}{vst.error ? ` — ${vst.error}` : ''}
 										</button>
 									))
@@ -1122,7 +1135,7 @@ const TrackStrip: React.FC<TrackStripProps> = ({
 			</div>
 
 			{pluginPopup !== null && track.inserts[pluginPopup] && track.inserts[pluginPopup].plugin !== 'なし' && (
-				<PluginPopup track={track} slot={track.inserts[pluginPopup]} index={pluginPopup} onClose={() => setPluginPopup(null)} />
+				<PluginPopup track={track} slot={track.inserts[pluginPopup]} index={pluginPopup} onClose={() => setPluginPopup(null)} onSlotChange={(next) => set({inserts: track.inserts.map((sl, i) => (i === pluginPopup ? next : sl))})} />
 			)}
 			{sendWindow !== null && track.sends[sendWindow]?.dest === 'bus' && (
 				<SendWindow
@@ -1190,93 +1203,171 @@ const TrackStrip: React.FC<TrackStripProps> = ({
 	);
 };
 
-// Visible plugin editors: parameters for the built-in inserts and the VST3
-// slot. Values persist in the same single studio profile as the strips.
-const PLUGIN_PARAMS: Record<string, Array<{id: string; label: string; min: number; max: number; def: number; unit: string}>> = {
+// Visible plugin editors: EQ III / Dyn III reference dynamic UI at 30FPS.
+// Values persist in the single studio profile via updateStudioProfile and
+// every value is wired to DSP in engine.makePlugin.
+interface PluginParamDef {id: string; label: string; min: number; max: number; def: number; unit: string}
+const PLUGIN_PARAMS: Record<string, Array<PluginParamDef>> = {
 	iEQ: [
-		{id: 's1freq', label: 'セクション1 周波数', min: 20, max: 20000, def: 100, unit: 'Hz'},
-		{id: 's1gain', label: 'セクション1 ゲイン', min: -24, max: 24, def: 0, unit: 'dB'},
-		{id: 's2freq', label: 'セクション2 周波数', min: 20, max: 20000, def: 1000, unit: 'Hz'},
-		{id: 's2gain', label: 'セクション2 ゲイン', min: -24, max: 24, def: 0, unit: 'dB'},
-		{id: 's3freq', label: 'セクション3 周波数', min: 20, max: 20000, def: 8000, unit: 'Hz'},
-		{id: 's3gain', label: 'セクション3 ゲイン', min: -24, max: 24, def: 0, unit: 'dB'},
+		{id: 'inputGain', label: '入力ゲイン', min: -24, max: 24, def: 0, unit: 'dB'},
+		{id: 'polarity', label: '入力極性（0=正/1=反転）', min: 0, max: 1, def: 0, unit: ''},
+		{id: 's1on', label: 'バンド1 有効', min: 0, max: 1, def: 1, unit: ''},
+		{id: 's1type', label: 'バンド1 タイプ（0=HP/1=Peak/2=LP）', min: 0, max: 2, def: 0, unit: ''},
+		{id: 's1freq', label: 'バンド1 周波数', min: 20, max: 20000, def: 100, unit: 'Hz'},
+		{id: 's1gain', label: 'バンド1 ゲイン', min: -24, max: 24, def: 0, unit: 'dB'},
+		{id: 's1q', label: 'バンド1 Q', min: 0.1, max: 18, def: 1, unit: ''},
+		{id: 's2on', label: 'バンド2 有効', min: 0, max: 1, def: 1, unit: ''},
+		{id: 's2type', label: 'バンド2 タイプ（0=HP/1=Peak/2=LP）', min: 0, max: 2, def: 1, unit: ''},
+		{id: 's2freq', label: 'バンド2 周波数', min: 20, max: 20000, def: 1000, unit: 'Hz'},
+		{id: 's2gain', label: 'バンド2 ゲイン', min: -24, max: 24, def: 0, unit: 'dB'},
+		{id: 's2q', label: 'バンド2 Q', min: 0.1, max: 18, def: 1, unit: ''},
+		{id: 's3on', label: 'バンド3 有効', min: 0, max: 1, def: 1, unit: ''},
+		{id: 's3type', label: 'バンド3 タイプ（0=HP/1=Peak/2=LP）', min: 0, max: 2, def: 2, unit: ''},
+		{id: 's3freq', label: 'バンド3 周波数', min: 20, max: 20000, def: 8000, unit: 'Hz'},
+		{id: 's3gain', label: 'バンド3 ゲイン', min: -24, max: 24, def: 0, unit: 'dB'},
+		{id: 's3q', label: 'バンド3 Q', min: 0.1, max: 18, def: 1, unit: ''},
+		{id: 'outputGain', label: '出力ゲイン', min: -24, max: 24, def: 0, unit: 'dB'},
 	],
 	iGATE: [
+		{id: 'inputGain', label: '入力ゲイン', min: -24, max: 24, def: 0, unit: 'dB'},
+		{id: 'polarity', label: '入力極性（0=正/1=反転）', min: 0, max: 1, def: 0, unit: ''},
 		{id: 'threshold', label: 'スレッショルド', min: -80, max: 0, def: -40, unit: 'dB'},
 		{id: 'range', label: 'レンジ（-∞まで）', min: -100, max: 0, def: -100, unit: 'dB'},
+		{id: 'knee', label: 'ニー', min: 0, max: 40, def: 0, unit: 'dB'},
 		{id: 'attack', label: 'アタック', min: 1, max: 500, def: 10, unit: 'ms'},
 		{id: 'release', label: 'リリース', min: 1, max: 2000, def: 200, unit: 'ms'},
+		{id: 'outputGain', label: '出力ゲイン', min: -24, max: 24, def: 0, unit: 'dB'},
 	],
 	iCOMP: [
+		{id: 'inputGain', label: '入力ゲイン', min: -24, max: 24, def: 0, unit: 'dB'},
+		{id: 'polarity', label: '入力極性（0=正/1=反転）', min: 0, max: 1, def: 0, unit: ''},
 		{id: 'threshold', label: 'スレッショルド', min: -60, max: 0, def: -18, unit: 'dB'},
 		{id: 'ratio', label: 'レシオ', min: 1, max: 20, def: 3, unit: ':1'},
+		{id: 'knee', label: 'ニー', min: 0, max: 40, def: 18, unit: 'dB'},
 		{id: 'attack', label: 'アタック', min: 1, max: 500, def: 10, unit: 'ms'},
 		{id: 'release', label: 'リリース', min: 1, max: 2000, def: 200, unit: 'ms'},
 		{id: 'makeup', label: 'メイクアップゲイン', min: 0, max: 24, def: 0, unit: 'dB'},
+		{id: 'outputGain', label: '出力ゲイン', min: -24, max: 24, def: 0, unit: 'dB'},
 	],
 	iLIMIT: [
+		{id: 'inputGain', label: '入力ゲイン', min: -24, max: 24, def: 0, unit: 'dB'},
+		{id: 'polarity', label: '入力極性（0=正/1=反転）', min: 0, max: 1, def: 0, unit: ''},
 		{id: 'gain', label: 'ゲイン（-∞〜+48dB）', min: -60, max: 48, def: 0, unit: 'dB'},
 		{id: 'ceiling', label: 'シーリング', min: -24, max: 0, def: -1, unit: 'dB'},
+		{id: 'knee', label: 'ニー', min: 0, max: 40, def: 0, unit: 'dB'},
 		{id: 'attack', label: 'アタック', min: 0.01, max: 100, def: 1, unit: 'ms'},
 		{id: 'release', label: 'リリース', min: 1, max: 2000, def: 100, unit: 'ms'},
+		{id: 'outputGain', label: '出力ゲイン', min: -24, max: 24, def: 0, unit: 'dB'},
 	],
 };
 
+const meterFraction = (db: number): number => Math.min(1, Math.max(0, (db + 60) / 60));
+const meterColor = (db: number): string => (db >= 0 ? '#e5392e' : db >= -6 ? '#f5c518' : '#35c759');
+
 // Plugin editor popup: opened by clicking an assigned insert slot.
-// Floating window over the mixer (Esc / ✕ closes), params persist in the
-// single studio profile. VST3 slots show the native host status and
-// reported latency, and open the plugin's own editor window.
-const VstPopupBody: React.FC<{track: TrackState; slot: InsertSlot; index: number}> = ({track, slot, index}) => {
+// Floating window over the mixer (Esc / ✕ closes). Built-ins show the
+// EQ III frequency graph (drag points: freq/gain, wheel: Q) or the
+// Dyn III transfer curve (drag threshold arrow, live cursor, GR meter),
+// refreshed at 30FPS from the actual DSP insert metrics. VST3 slots show
+// host status, authorization recovery (rescan / retry / vendor guidance)
+// and open the plugin's own editor window.
+const VstPopupBody: React.FC<{
+	track: TrackState;
+	slot: InsertSlot;
+	index: number;
+	onSlotChange?: (slot: InsertSlot) => void;
+}> = ({track, slot, index, onSlotChange}) => {
 	const [, setTick] = useState(0);
 	const [editorError, setEditorError] = useState<string | null>(null);
+	const [rescanning, setRescanning] = useState(false);
 	useEffect(() => {
 		const timer = window.setInterval(() => setTick((t) => t + 1), 250);
 		return () => window.clearInterval(timer);
 	}, []);
 	const status = studioEngine.vstInsertStatus(track.id, index);
 	const name = slot.plugin.replace(/^VST3:?/, '') || '未選択';
+	const rescan = async () => {
+		setRescanning(true);
+		try {
+			const catalog = await loadVst3Catalog(true);
+			const found = catalog.find((entry) => entry.path === slot.vstPath && entry.classId);
+			if (found && onSlotChange) {
+				onSlotChange({...slot, plugin: `VST3:${found.name}`, vstClassId: found.classId, vstState: undefined});
+			}
+			studioEngine.retryVstInsert(track.id, index);
+		} finally {
+			setRescanning(false);
+		}
+	};
 	return (
 		<div style={{color: '#c9c9c9', fontSize: 12, lineHeight: 1.7}}>
 			<div>VST3プラグイン「{name}」</div>
 			<div style={{color: '#9c9c9c'}}>
 				{!status
-					? 'ミキサーを有効にするとホストへ接続します。'
+					? 'ホストへ接続中…（ミキサーは常時経由します）'
 					: status.status === 'starting'
 						? 'ホストへ接続中…'
 						: status.status === 'error'
 							? `接続できません: ${status.error ?? '不明なエラー'}（音声は素通りし、処理しているふりはしません）`
 							: `接続済み（音声処理中）。レイテンシ: ${status.latencyMs.toFixed(1)}ms（プラグイン申告 ${status.latencySamples}サンプル＋ブリッジ1024サンプル）`}
 			</div>
-			{status?.status === 'running' && status.hasEditor && status.instanceId !== null ? (
+			{status?.status === 'error' || !slot.vstClassId ? (
+				<div style={{color: '#c9a86a'}}>
+					未認可の可能性があります。Waves Central / iLok License Manager でライセンスを有効化してから再スキャン・再試行してください。認可ポップアップが出た場合はそちらで完了してください。
+				</div>
+			) : null}
+			<div style={{display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap'}}>
 				<button
 					type="button"
-					style={{marginTop: 8, padding: '6px 14px', borderRadius: 4, border: '1px solid #141415', background: '#3a3a3d', color: '#e2e2e2', fontSize: 12, cursor: 'pointer'}}
-					data-flx="voice.studio2.plugin-popup.vst-editor"
-					onClick={() => {
-						setEditorError(null);
-						void getElectronAPI()
-							?.vstOpenEditor?.({instanceId: status.instanceId!, title: name})
-							.catch((error: unknown) => setEditorError(error instanceof Error ? error.message : String(error)));
-					}}
+					disabled={rescanning}
+					style={{padding: '6px 14px', borderRadius: 4, border: '1px solid #141415', background: '#3a3a3d', color: '#e2e2e2', fontSize: 12, cursor: 'pointer'}}
+					data-flx="voice.studio2.plugin-popup.vst-rescan"
+					onClick={() => void rescan()}
 				>
-					プラグインエディタを開く
+					{rescanning ? '再スキャン中…' : '再スキャン'}
 				</button>
-			) : null}
+				<button
+					type="button"
+					style={{padding: '6px 14px', borderRadius: 4, border: '1px solid #141415', background: '#3a3a3d', color: '#e2e2e2', fontSize: 12, cursor: 'pointer'}}
+					data-flx="voice.studio2.plugin-popup.vst-retry"
+					onClick={() => studioEngine.retryVstInsert(track.id, index)}
+				>
+					再試行
+				</button>
+				{status?.status === 'running' && status.hasEditor && status.instanceId !== null ? (
+					<button
+						type="button"
+						style={{padding: '6px 14px', borderRadius: 4, border: '1px solid #141415', background: '#3a3a3d', color: '#e2e2e2', fontSize: 12, cursor: 'pointer'}}
+						data-flx="voice.studio2.plugin-popup.vst-editor"
+						onClick={() => {
+							setEditorError(null);
+							void getElectronAPI()
+								?.vstOpenEditor?.({instanceId: status.instanceId!, title: name})
+								.catch((error: unknown) => setEditorError(error instanceof Error ? error.message : String(error)));
+						}}
+					>
+						プラグインエディタを開く
+					</button>
+				) : null}
+			</div>
 			{editorError ? <div style={{color: '#e57373'}}>{editorError}</div> : null}
 		</div>
 	);
 };
 
-const PluginPopup: React.FC<{track: TrackState; slot: InsertSlot; index: number; onClose: () => void}> = ({track, slot, index, onClose}) => {
+const PluginPopup: React.FC<{
+	track: TrackState;
+	slot: InsertSlot;
+	index: number;
+	onClose: () => void;
+	onSlotChange?: (slot: InsertSlot) => void;
+}> = ({track, slot, index, onClose, onSlotChange}) => {
 	const [values, setValues] = useState<Record<string, number>>(() => {
-		try {
-			const raw = window.localStorage.getItem(STUDIO_PROFILE_STORAGE_KEY);
-			const parsed = raw ? (JSON.parse(raw) as {pluginParams?: Record<string, number>}) : {};
-			return parsed.pluginParams ?? {};
-		} catch {
-			return {};
-		}
+		const parsed = loadStudioProfile() as {pluginParams?: Record<string, number>};
+		return parsed.pluginParams ?? {};
 	});
+	const [metrics, setMetrics] = useState({inputDb: -Infinity, outputDb: -Infinity, reductionDb: 0});
+	const [clipLatched, setClipLatched] = useState(false);
 	useEffect(() => {
 		const key = (e: KeyboardEvent) => {
 			if (e.key === 'Escape') onClose();
@@ -1284,51 +1375,181 @@ const PluginPopup: React.FC<{track: TrackState; slot: InsertSlot; index: number;
 		window.addEventListener('keydown', key);
 		return () => window.removeEventListener('keydown', key);
 	}, [onClose]);
+	// Dynamic behaviour fixed at 30FPS (same interval as strip meters).
+	useEffect(() => {
+		const timer = window.setInterval(() => {
+			const next = studioEngine.insertMetrics(track.id, index);
+			setMetrics(next);
+			if (next.outputDb >= 0 || next.inputDb >= 0) setClipLatched(true);
+		}, METER_INTERVAL_MS);
+		return () => window.clearInterval(timer);
+	}, [track.id, index]);
+	const paramKey = (id: string) => `${track.id}.${index}.${slot.plugin}.${id}`;
+	const getParam = (id: string, def: number): number => values[paramKey(id)] ?? def;
 	const setValue = (key: string, value: number) => {
-		setValues((prev) => {
-			const next = {...prev, [key]: value};
-			try {
-				const raw = window.localStorage.getItem(STUDIO_PROFILE_STORAGE_KEY);
-				const profile = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
-				profile.pluginParams = next;
-				window.localStorage.setItem(STUDIO_PROFILE_STORAGE_KEY, JSON.stringify(profile));
-				studioEngine.refreshPluginParams();
-			} catch {
-				// in-memory only
-			}
-			return next;
+		setValues((prev) => ({...prev, [key]: value}));
+		// Persist through the shared profile updater so the Discord token
+		// and track state are never clobbered; refresh DSP immediately.
+		updateStudioProfile((profile) => {
+			const current = (profile.pluginParams as Record<string, number> | undefined) ?? {};
+			profile.pluginParams = {...current, [key]: value};
 		});
+		studioEngine.refreshPluginParams();
 	};
+	const setParam = (id: string, value: number) => setValue(paramKey(id), value);
 	const isVst = slot.plugin.startsWith('VST3');
+	const isEq = slot.plugin === 'iEQ';
+	const threshold = getParam('threshold', slot.plugin === 'iLIMIT' ? getParam('ceiling', -1) : -18);
+	const ratio = slot.plugin === 'iCOMP' ? getParam('ratio', 3) : 20;
+	// Dyn III transfer curve points (input -60..0 -> output -60..0).
+	const dynOutput = (inputDb: number): number => {
+		if (slot.plugin === 'iGATE') {
+			const range = getParam('range', -100);
+			return inputDb >= threshold ? inputDb : Math.max(-60, inputDb + Math.max(-60, range));
+		}
+		return inputDb <= threshold ? inputDb : threshold + (inputDb - threshold) / ratio;
+	};
+	const dynPath = Array.from({length: 25}, (_, i) => {
+		const inputDb = -60 + i * 2.5;
+		const x = ((inputDb + 60) / 60) * 460 + 10;
+		const y = 150 - ((dynOutput(inputDb) + 60) / 60) * 140;
+		return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
+	}).join(' ');
+	const cursorInput = Math.min(0, Math.max(-60, metrics.inputDb));
+	const cursorX = ((cursorInput + 60) / 60) * 460 + 10;
+	const cursorY = 150 - ((Math.min(0, Math.max(-60, metrics.outputDb)) + 60) / 60) * 140;
+	const eqX = (freq: number): number => 10 + (Math.log10(Math.max(20, freq) / 20) / 3) * 460;
+	const eqY = (gain: number): number => 80 - (gain / 24) * 70;
+	const dragEqPoint = (band: number) => (event: React.PointerEvent) => {
+		event.preventDefault();
+		const svg = (event.currentTarget as Element).closest('svg');
+		if (!svg) return;
+		const rect = svg.getBoundingClientRect();
+		const move = (e: PointerEvent) => {
+			const x = ((e.clientX - rect.left) / rect.width) * 480;
+			const y = ((e.clientY - rect.top) / rect.height) * 160;
+			const freq = Math.round(20 * 10 ** (((x - 10) / 460) * 3));
+			const gain = Math.round(((80 - y) / 70) * 24 * 10) / 10;
+			setParam(`s${band}freq`, Math.min(20000, Math.max(20, freq)));
+			setParam(`s${band}gain`, Math.min(24, Math.max(-24, gain)));
+		};
+		const up = () => {
+			window.removeEventListener('pointermove', move);
+			window.removeEventListener('pointerup', up);
+		};
+		window.addEventListener('pointermove', move);
+		window.addEventListener('pointerup', up);
+	};
+	const dragThreshold = (event: React.PointerEvent) => {
+		event.preventDefault();
+		const svg = (event.currentTarget as Element).closest('svg');
+		if (!svg) return;
+		const rect = svg.getBoundingClientRect();
+		const move = (e: PointerEvent) => {
+			const x = ((e.clientX - rect.left) / rect.width) * 480;
+			const db = Math.round((((x - 10) / 460) * 60 - 60) * 10) / 10;
+			setParam(slot.plugin === 'iLIMIT' ? 'ceiling' : 'threshold', Math.min(0, Math.max(-80, db)));
+		};
+		const up = () => {
+			window.removeEventListener('pointermove', move);
+			window.removeEventListener('pointerup', up);
+		};
+		window.addEventListener('pointermove', move);
+		window.addEventListener('pointerup', up);
+	};
 	return (
 		<div role="dialog" aria-label={`${slot.plugin} 編集`} data-flx="voice.studio2.plugin-popup"
 			style={{position: 'fixed', top: 'var(--native-titlebar-height, 32px)', left: 0, right: 0, bottom: 0, zIndex: 950, background: 'rgba(0,0,0,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center'}}
 			onClick={onClose}>
-			<div style={{width: 'min(92vw, 520px)', background: '#2b2b2d', color: '#d9d9d9', borderRadius: 8, border: '1px solid rgba(255,255,255,0.16)', boxShadow: '0 16px 48px rgba(0,0,0,0.6)', padding: 14, boxSizing: 'border-box'}}
+			<div style={{width: 'min(94vw, 560px)', maxHeight: '92vh', overflowY: 'auto', background: '#2b2b2d', color: '#d9d9d9', borderRadius: 8, border: '1px solid rgba(255,255,255,0.16)', boxShadow: '0 16px 48px rgba(0,0,0,0.6)', padding: 14, boxSizing: 'border-box'}}
 				onClick={(e) => e.stopPropagation()}>
 				<div style={{display: 'flex', alignItems: 'center', height: 28}}>
-					<strong style={{flex: 1}}>{track.name} インサート{index + 1}: {slot.plugin}{slot.bypassed ? '（バイパス中）' : ''}</strong>
+					<strong style={{flex: 1}}>{track.name} インサート{index + 1}: {slot.plugin}{slot.bypassed ? '（バイパス中）' : ''}{isEq ? '（EQ III参考）' : !isVst ? '（Dyn III参考）' : ''}</strong>
 					<button type="button" aria-label="プラグイン編集を閉じる" title="閉じる (Esc)" onClick={onClose}
 						style={{border: 'none', background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: 16}}
 						data-flx="voice.studio2.plugin-popup.close">✕</button>
 				</div>
 				{isVst ? (
-					<VstPopupBody track={track} slot={slot} index={index} />
+					<VstPopupBody track={track} slot={slot} index={index} onSlotChange={onSlotChange} />
 				) : (
-					(PLUGIN_PARAMS[slot.plugin] ?? []).map((param) => {
-						const key = `${track.id}.${index}.${slot.plugin}.${param.id}`;
-						const value = values[key] ?? param.def;
-						return (
-							<label key={param.id} style={{display: 'flex', gap: 8, alignItems: 'center', fontSize: 12, height: 28}}>
-								<span style={{width: 180}}>{param.label}</span>
-								<input type="range" min={param.min} max={param.max} step={param.max - param.min > 100 ? 1 : 0.01} value={value}
-									onChange={(event) => setValue(key, Number(event.target.value))}
-									onClick={(event) => { if (event.altKey) setValue(key, param.def); }}
-									title="Alt+クリックで初期値" style={{flex: 1}} aria-label={`${slot.plugin} ${param.label}`} />
-								<span style={{width: 90, textAlign: 'right', fontVariantNumeric: 'tabular-nums'}}>{value.toFixed(2).slice(0, 6)} {param.unit}</span>
-							</label>
-						);
-					})
+					<>
+						{isEq ? (
+							<svg viewBox="0 0 480 160" style={{width: '100%', height: 160, background: '#1b1b1d', borderRadius: 4, touchAction: 'none'}} data-flx="voice.studio2.plugin-popup.eq-graph" role="img" aria-label="EQ III 周波数グラフ（ポイントをドラッグで周波数・ゲイン、ホイールでQ）">
+								<line x1="10" y1="80" x2="470" y2="80" stroke="#3a3a3d" />
+								{[100, 1000, 10000].map((freq) => (
+									<line key={freq} x1={eqX(freq)} y1="10" x2={eqX(freq)} y2="150" stroke="#2e2e30" />
+								))}
+								<path d={[1, 2, 3].map((band) => `${band === 1 ? 'M' : 'L'}${eqX(getParam(`s${band}freq`, [100, 1000, 8000][band - 1])).toFixed(1)},${eqY(getParam(`s${band}gain`, 0)).toFixed(1)}`).join(' ')} fill="none" stroke="#4a90d9" strokeWidth="2" />
+								{[1, 2, 3].map((band) => (
+									<circle
+										key={band}
+										cx={eqX(getParam(`s${band}freq`, [100, 1000, 8000][band - 1]))}
+										cy={eqY(getParam(`s${band}gain`, 0))}
+										r="9"
+										fill={getParam(`s${band}on`, 1) >= 1 ? '#f5c518' : '#555558'}
+										stroke="#141415"
+										style={{cursor: 'grab'}}
+										data-flx={`voice.studio2.plugin-popup.eq-point-${band}`}
+										onPointerDown={dragEqPoint(band)}
+										onWheel={(event) => {
+											event.preventDefault();
+											const q = getParam(`s${band}q`, 1) * (event.deltaY < 0 ? 1.2 : 1 / 1.2);
+											setParam(`s${band}q`, Math.min(18, Math.max(0.1, Math.round(q * 100) / 100)));
+										}}
+									/>
+								))}
+							</svg>
+						) : (
+							<svg viewBox="0 0 480 160" style={{width: '100%', height: 160, background: '#1b1b1d', borderRadius: 4, touchAction: 'none'}} data-flx="voice.studio2.plugin-popup.dyn-curve" role="img" aria-label="Dyn III 伝達カーブ（閾値矢印をドラッグ）">
+								<line x1="10" y1="150" x2="470" y2="10" stroke="#2e2e30" />
+								<path d={dynPath} fill="none" stroke="#4a90d9" strokeWidth="2" />
+								<line x1={((threshold + 60) / 60) * 460 + 10} y1="10" x2={((threshold + 60) / 60) * 460 + 10} y2="150" stroke="#f5c518" strokeDasharray="4 3" />
+								<polygon
+									points={`${((threshold + 60) / 60) * 460 + 2},10 ${((threshold + 60) / 60) * 460 + 18},10 ${((threshold + 60) / 60) * 460 + 10},24`}
+									fill="#f5c518"
+									style={{cursor: 'ew-resize'}}
+									data-flx="voice.studio2.plugin-popup.threshold-arrow"
+									onPointerDown={dragThreshold}
+								/>
+								<circle cx={cursorX} cy={cursorY} r="6" fill="#35c759" stroke="#141415" data-flx="voice.studio2.plugin-popup.dyn-cursor" />
+							</svg>
+						)}
+						<div style={{display: 'flex', gap: 12, alignItems: 'center', fontSize: 11, margin: '6px 0'}} data-flx="voice.studio2.plugin-popup.io-meter">
+							<span style={{width: 64}}>IN {Number.isFinite(metrics.inputDb) ? `${metrics.inputDb.toFixed(1)}dB` : '-∞'}</span>
+							<div style={{flex: 1, height: 10, background: '#141416', borderRadius: 2, overflow: 'hidden'}}>
+								<div style={{height: '100%', width: `${meterFraction(metrics.inputDb) * 100}%`, background: meterColor(metrics.inputDb)}} />
+							</div>
+							<span style={{width: 64}}>OUT {Number.isFinite(metrics.outputDb) ? `${metrics.outputDb.toFixed(1)}dB` : '-∞'}</span>
+							<div style={{flex: 1, height: 10, background: '#141416', borderRadius: 2, overflow: 'hidden'}}>
+								<div style={{height: '100%', width: `${meterFraction(metrics.outputDb) * 100}%`, background: meterColor(metrics.outputDb)}} />
+							</div>
+							<button type="button" aria-label="クリップ表示クリア" title="クリップ表示（クリックでクリア）" onClick={() => setClipLatched(false)}
+								style={{width: 18, height: 18, borderRadius: 2, border: '1px solid #141415', background: clipLatched ? '#e5392e' : '#1b1b1d', cursor: 'pointer', padding: 0}}
+								data-flx="voice.studio2.plugin-popup.clip" />
+						</div>
+						{!isEq && (
+							<div style={{display: 'flex', gap: 12, alignItems: 'center', fontSize: 11, margin: '6px 0'}} data-flx="voice.studio2.plugin-popup.gr-meter">
+								<span style={{width: 64}}>GR {metrics.reductionDb.toFixed(1)}dB</span>
+								<div style={{flex: 1, height: 10, background: '#141416', borderRadius: 2, overflow: 'hidden', display: 'flex', justifyContent: 'flex-end'}}>
+									<div style={{height: '100%', width: `${Math.min(100, Math.abs(metrics.reductionDb) * 4)}%`, background: Math.abs(metrics.reductionDb) > getParam('knee', 0) ? '#e8a13a' : '#8a6a3a'}} />
+								</div>
+							</div>
+						)}
+						{(PLUGIN_PARAMS[slot.plugin] ?? []).map((param) => {
+							const key = paramKey(param.id);
+							const value = values[key] ?? param.def;
+							return (
+								<label key={param.id} style={{display: 'flex', gap: 8, alignItems: 'center', fontSize: 12, height: 28}}>
+									<span style={{width: 210}}>{param.label}</span>
+									<input type="range" min={param.min} max={param.max} step={param.max - param.min > 100 ? 1 : param.max - param.min <= 2 ? 1 : 0.01} value={value}
+										onChange={(event) => setValue(key, Number(event.target.value))}
+										onClick={(event) => { if (event.altKey) setValue(key, param.def); }}
+										title="Alt+クリックで初期値" style={{flex: 1}} aria-label={`${slot.plugin} ${param.label}`} />
+									<span style={{width: 90, textAlign: 'right', fontVariantNumeric: 'tabular-nums'}}>{value.toFixed(2).slice(0, 6)} {param.unit}</span>
+								</label>
+							);
+						})}
+					</>
 				)}
 			</div>
 		</div>
@@ -1466,21 +1687,24 @@ const PttIndicator: React.FC = () => {
 
 export const StudioPanel: React.FC = () => {
 	const [tracks, setTracks] = useState<Array<TrackState>>(loadTracks);
-	const [engineOn, setEngineOn] = useState(() => studioEngine.running);
+	const [, setModeTick] = useState(0);
 	const [peaks, setPeaks] = useState<Record<string, StereoPeak>>({});
 	const [peakHolds, setPeakHolds] = useState<Record<string, StereoPeak>>({});
 	const tracksRef = useRef(tracks);
 	tracksRef.current = tracks;
 	useEffect(() => {
-		// 通話中publishグラフへも即時反映する(画面のチェーン=実際の信号)。
+		// ミキサーは常に経由する: パネル表示時にプレビューグラフを自動構築し
+		// (通話中はpublishグラフへ即時反映)、有効/無効操作は存在しない。
+		void studioEngine.ensurePreview(tracksRef.current).then(() => setModeTick((t) => t + 1));
+	}, []);
+	useEffect(() => {
 		studioEngine.applyConfigs(tracksRef.current);
 	}, [tracks]);
 	useEffect(() => {
 		// Meter refresh fixed at 30 FPS; peak hold is Pro Tools Infinite
 		// (never decays; click clears one strip, Alt+click clears all).
 		const timer = window.setInterval(() => {
-			setEngineOn(studioEngine.running);
-			if (!studioEngine.running) return;
+			setModeTick((t) => t + 1);
 			const next: Record<string, StereoPeak> = {};
 			for (const t of tracksRef.current) next[t.id] = studioEngine.peakDbfsStereo(t.id);
 			setPeaks(next);
@@ -1565,13 +1789,9 @@ export const StudioPanel: React.FC = () => {
 			>
 				<div style={{display: 'flex', gap: 8, alignItems: 'center'}}>
 					<PttIndicator data-flx="voice.studio2.panel.ptt" />
-					<span>PTT: <strong>右Ctrl</strong>（ControlRight）初期割当。他のショートカットは初期割当なし。</span>
-					<button type="button" data-flx="voice.studio2.engine-toggle" onClick={() => {
-						if (engineOn) { studioEngine.stop(); setEngineOn(false); setPeaks({}); setPeakHolds({}); }
-						else void studioEngine.start(tracksRef.current).then(() => setEngineOn(true));
-					}}>{engineOn ? 'エンジン停止' : 'エンジン開始（マイク→Master OUT）'}</button>
-					<button type="button" data-flx="voice.studio2.app-audio" disabled={!engineOn} onClick={() => void studioEngine.connectAppAudio()}>追加入力へアプリ音声を接続</button>
-					<span>{engineOn ? (studioEngine.mode === 'publish' ? 'エンジン稼働中: Master OUTを送信中' : 'エンジン稼働中: プレビュー') : 'エンジン停止中（直接マイク送信）'}</span>
+					<span>PTT基本オフ（プロフィール横ボタンで有効/無効切替、右Ctrl割当）。他のショートカットは初期割当なし。</span>
+					<button type="button" data-flx="voice.studio2.app-audio" onClick={() => void studioEngine.connectAppAudio()}>追加入力へアプリ音声を接続</button>
+					<span>{studioEngine.mode === 'publish' ? 'ミキサー常時経由: Master OUTを送信中' : 'ミキサー常時経由: プレビュー'}{studioEngine.lastError ? `（${studioEngine.lastError}）` : ''}</span>
 				</div>
 				<div style={{color: '#9c9c9c', fontSize: 12}}>
 					48kHz ステレオ / 送信は Master OUT のみ / Alt+クリックでリセット、Shift で微調整
@@ -1630,8 +1850,8 @@ export const StudioMixerOverlay: React.FC<{onClose: () => void}> = ({onClose}) =
 		return () => window.removeEventListener('keydown', key);
 	}, [onClose]);
 	return createPortal(
-		<div role="dialog" aria-label="ミキサー" style={{position: 'fixed', left: 0, right: 0, top: 'var(--native-titlebar-height, 32px)', bottom: 0, zIndex: 2000, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'flex-end', justifyContent: 'center'}} onClick={onClose} data-flx="voice.studio2.mixer-overlay">
-			<div style={{width: 'min(100vw, 980px)', maxHeight: '92vh', marginBottom: 0, overflowY: 'auto', background: '#262628', color: '#d9d9d9', borderRadius: '8px 8px 0 0', padding: 12, boxSizing: 'border-box'}} onClick={(e) => e.stopPropagation()} data-flx="voice.studio2.mixer-overlay.bottom-sheet">
+		<div role="dialog" aria-label="ミキサー" style={{position: 'fixed', left: 0, right: 0, top: 'var(--native-titlebar-height, 32px)', bottom: 0, zIndex: 2000, background: 'transparent', display: 'flex', alignItems: 'flex-end', justifyContent: 'center', pointerEvents: 'none'}} data-flx="voice.studio2.mixer-overlay">
+			<div style={{width: 'min(100vw, 980px)', maxHeight: '92vh', marginBottom: 0, overflowY: 'auto', background: '#262628', color: '#d9d9d9', borderRadius: '8px 8px 0 0', padding: 12, boxSizing: 'border-box', pointerEvents: 'auto', boxShadow: '0 -12px 40px rgba(0,0,0,0.55)'}} onClick={(e) => e.stopPropagation()} data-flx="voice.studio2.mixer-overlay.bottom-sheet">
 				<div style={{display: 'flex', alignItems: 'center', height: 32}}>
 					<strong style={{flex: 1}}>ミキサー</strong>
 					<button type="button" aria-label="ミキサーを閉じる" title="閉じる (Esc)" onClick={onClose} style={{border: 'none', background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: 16}} data-flx="voice.studio2.mixer-overlay.close">✕</button>

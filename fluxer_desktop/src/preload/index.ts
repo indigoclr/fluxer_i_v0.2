@@ -509,7 +509,7 @@ const api: ElectronAPI = {
 	desktopAppRelaunch: (): Promise<void> => ipcRenderer.invoke('desktop-app-relaunch'),
 	pickThemeLocalFiles: () => ipcRenderer.invoke('theme-local-files-pick'),
 	scanVst3Plugins: () => ipcRenderer.invoke('vst3-scan-plugins'),
-	vstInstantiate: (args: {path: string; classId: string; channels: number; componentState?: string | null; controllerState?: string | null}) =>
+	vstInstantiate: (args: {path: string; classId: string; channels: number; sampleRate?: number; componentState?: string | null; controllerState?: string | null}) =>
 		ipcRenderer.invoke('vst3-instantiate', args),
 	vstProcess: (args: {instanceId: number; channels: number; buffer: ArrayBuffer}) =>
 		ipcRenderer.invoke('vst3-process', args),

@@ -26,8 +26,7 @@ test('AF1-2 Master OUTはVoiceInputProcessorのprocessedTrackとしてpublish経
 	assert.match(proc, /registerLiveStudioMixer/);
 	// 土台入力グラフ出力 -> 固定モノラル入力、Master OUT -> processor destination
 	assert.match(proc, /graph\.output\.connect\(this\.mixer\.inputNode\('fixed-mono'\)\)/);
-	assert.match(proc, /this\.mixer\.masterOut\.connect\(this\.mixerMasterGain\)/);
-	assert.match(proc, /this\.mixerMasterGain\.connect\(this\.destination\)/);
+	assert.match(proc, /this\.mixer\.masterOut\.connect\(this\.destination\)/);
 	// destinationは48kHzステレオMaster
 	assert.match(proc, /this\.destination\.channelCount = 2/);
 	// 既存の単一publish経路がそのまま送る(別publishを作らない)
@@ -35,10 +34,10 @@ test('AF1-2 Master OUTはVoiceInputProcessorのprocessedTrackとしてpublish経
 	assert.doesNotMatch(eng, /publishTrack/);
 });
 
-test('AF1-3 エンジン停止時はバイパスで直接マイクのみ(二重送信なし)', () => {
-	assert.match(proc, /mixerBypassGain/);
-	assert.match(eng, /isStudioMixerEnabled/);
-	assert.match(eng, /setStudioMixerEnabled/);
+test('AF1-3 ミキサー常時経由・有効無効なし・迂回なし(io 2026-12-21)', () => {
+	assert.doesNotMatch(proc, /mixerBypassGain/);
+	assert.doesNotMatch(eng, /isStudioMixerEnabled|setStudioMixerEnabled|mixerEnabled/);
+	assert.match(proc, /this\.mixer\.masterOut\.connect\(this\.destination\)/);
 });
 
 test('AF1-4 Masterは常時ステレオでpublishする(有効切替タイミングでモノラル化しない)', () => {
@@ -48,6 +47,6 @@ test('AF1-4 Masterは常時ステレオでpublishする(有効切替タイミン
 });
 
 test('AF1-5 パネルは通話中の実エンジン状態を表示し別捕捉しない', () => {
-	assert.match(panel, /useState\(\(\) => studioEngine\.running\)/);
+	assert.match(panel, /studioEngine\.ensurePreview\(tracksRef\.current\)/);
 	assert.match(eng, /get running/);
 });

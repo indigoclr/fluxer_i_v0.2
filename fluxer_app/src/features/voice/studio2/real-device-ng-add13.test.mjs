@@ -38,10 +38,10 @@ test('keybind path (right Ctrl) sounds on press and release', () => {
 	assert.equal((handlers.match(/playPushToTalkTone\(false\)/g) ?? []).length, 2);
 });
 
-test('profile button uses shared player, indicator does not double-sound', () => {
+test('profile button toggles PTT enable, SE only from keybind while effective', () => {
 	const userArea = read('features/app/components/layout/UserArea.tsx');
-	assert.match(userArea, /playPushToTalkTone\(true\)/);
-	assert.match(userArea, /playPushToTalkTone\(false\)/);
+	assert.match(userArea, /Keybind\.toggleTransmitMode\(\)/);
+	assert.doesNotMatch(userArea, /playPushToTalkTone/);
 	assert.doesNotMatch(userArea, /new window\.AudioContext/);
 	const panel = read('features/voice/studio2/StudioPanel.tsx');
 	assert.doesNotMatch(panel, /tone\(880\)|tone\(660\)|new window\.AudioContext/);

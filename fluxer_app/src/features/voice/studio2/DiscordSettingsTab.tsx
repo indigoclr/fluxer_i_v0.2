@@ -3,14 +3,13 @@
 import type React from 'react';
 import {useEffect, useState} from 'react';
 import {discordApi} from './discordApi';
+import {loadStudioProfile, updateStudioProfile} from './engine';
 
 // Discord mode settings. Self-contained UI sharing the single studio profile
 // in localStorage with StudioPanel. Users and channels are shown by display
 // name, never by ID. The bot token is persisted in the single studio profile (which lives
 // in the portable data folder) so settings and mode share it; it is
 // never echoed into the debug log.
-
-const STUDIO_PROFILE_STORAGE_KEY = 'studio2-profile-v1';
 
 interface DiscordSettings {
 	botToken: string;
@@ -29,25 +28,21 @@ const defaultSettings = (): DiscordSettings => ({
 });
 
 function loadSettings(): DiscordSettings {
-	try {
-		const raw = window.localStorage.getItem(STUDIO_PROFILE_STORAGE_KEY);
-		if (!raw) return defaultSettings();
-		const parsed = JSON.parse(raw) as {discord?: Partial<DiscordSettings>};
-		return {...defaultSettings(), ...(parsed.discord ?? {})};
-	} catch {
-		return defaultSettings();
-	}
+	const parsed = loadStudioProfile() as {discord?: Partial<DiscordSettings>};
+	return {...defaultSettings(), ...(parsed.discord ?? {})};
 }
 
 function saveSettings(settings: DiscordSettings): void {
-	try {
-		const raw = window.localStorage.getItem(STUDIO_PROFILE_STORAGE_KEY);
-		const profile = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
-		profile.discord = settings;
-		window.localStorage.setItem(STUDIO_PROFILE_STORAGE_KEY, JSON.stringify(profile));
-	} catch {
-		// Storage unavailable: settings keep working in-memory.
-	}
+	// Shared profile updater: token persists in the portable profile and
+	// is never clobbered by track/plugin writers (or vice versa). An empty
+	// initial mount must not erase a saved token.
+	updateStudioProfile((profile) => {
+		const existing = (profile.discord as Partial<DiscordSettings> | undefined) ?? {};
+		profile.discord = {
+			...settings,
+			botToken: settings.botToken || existing.botToken || '',
+		};
+	});
 }
 
 const fieldStyle: React.CSSProperties = {display: 'block', marginBottom: 14, maxWidth: 480};

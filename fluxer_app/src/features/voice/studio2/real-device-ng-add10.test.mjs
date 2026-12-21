@@ -38,7 +38,7 @@ test('saved profile carries no second mic preamp value', async () => {
 	]);
 	assert.ok(!('inputPreampPercent' in saved[0]));
 	assert.equal(saved[1].inputPreampPercent, 150);
-	assert.match(panel, /stripMicPreampForSave\(tracks\)/);
+	assert.match(panel, /stripMicPreampForSave\(merged\)/);
 	assert.match(engine, /resolveMicPreampPercent\(fallback\.kind, saved\.inputPreampPercent, VoiceSettings\.getInputVolume\(\)\)/);
 });
 

@@ -35,7 +35,6 @@ import {LazyVoiceAudioSettingsMenu} from '@app/features/voice/components/LazyVoi
 import {VoiceConnectionStatus} from '@app/features/voice/components/VoiceConnectionStatus';
 import {getEffectiveAudioState} from '@app/features/voice/engine/VoiceEffectiveAudioState';
 import VoiceRuntime from '@app/features/voice/engine/VoiceRuntime';
-import {playPushToTalkTone} from '@app/features/voice/engine/PushToTalkSound';
 import {useMediaDevices} from '@app/features/voice/hooks/useMediaDevices';
 import LocalVoiceState from '@app/features/voice/state/LocalVoiceState';
 import StageChannels from '@app/features/voice/state/StageChannels';
@@ -151,25 +150,12 @@ const UserAreaInner = observer(
 		const [endedStageSlot, setEndedStageSlot] = useState(false);
 		const [mixerOpen, setMixerOpen] = useState(false);
 		const [discordModeOpen, setDiscordModeOpen] = useState(false);
-		const [pttHeld, setPttHeld] = useState(false);
-		// Profile mic button is PTT (spec): hold to transmit, right Ctrl is the
-		// default key, generated tone on press/release, no mute indication.
-		const handlePttPress = () => {
-			if (pttHeld) return;
-			if (!Keybind.isPushToTalkEffective()) Keybind.setTransmitMode('voice_push_to_talk');
-			setPttHeld(true);
-			if (Keybind.pressHoldSource('voice_push_to_talk', 'user-area-ptt-button')) {
-				playPushToTalkTone(true);
-				VoiceRuntime.engine?.applyPushToTalkHold(true);
-			}
-		};
-		const handlePttRelease = () => {
-			if (!pttHeld) return;
-			setPttHeld(false);
-			Keybind.releaseHoldSource('voice_push_to_talk', 'user-area-ptt-button', () => {
-				playPushToTalkTone(false);
-				VoiceRuntime.engine?.applyPushToTalkHold(false);
-			});
+		// Profile mic button toggles PTT enable/disable (io 2026-12-21).
+		// PTT basic setting is off; right Ctrl remains the default key and
+		// the on/off tone sounds only while PTT is effective (keybind path).
+		const pttEnabled = Keybind.isPushToTalkEnabled();
+		const handlePttToggle = () => {
+			Keybind.toggleTransmitMode();
 		};
 		if (hasVoiceConnection) {
 			lastStageRef.current =
@@ -354,20 +340,17 @@ const UserAreaInner = observer(
 						</FocusRingWrapper>
 					</Popout>
 					<div className={styles.controlsContainer} data-flx="app.user-area.user-area-inner.controls-container">
-						<Tooltip text={() => 'PTT（右Ctrl）押している間送信'} data-flx="app.user-area.user-area-inner.tooltip.ptt">
+						<Tooltip text={() => `PTT有効/無効切替（現在${pttEnabled ? '有効・右Ctrlで送信' : '無効'}）`} data-flx="app.user-area.user-area-inner.tooltip.ptt">
 							<FocusRing offset={-2} focusTarget={micButtonRef} ringTarget={micRingRef} data-flx="app.user-area.user-area-inner.focus-ring.ptt">
 								<div ref={micRingRef} data-flx="app.user-area.user-area-inner.div.ptt">
 									<button
 										ref={micButtonRef}
 										type="button"
-										aria-label="PTT（右Ctrl）押している間送信"
-										aria-pressed={pttHeld}
-										title="PTT（右Ctrl）押している間送信"
-										className={clsx(styles.controlButton, pttHeld && styles.active, micContextMenuOpen && styles.contextMenuHover)}
-										onPointerDown={handlePttPress}
-										onPointerUp={handlePttRelease}
-										onPointerLeave={handlePttRelease}
-										onPointerCancel={handlePttRelease}
+										aria-label="PTT有効/無効切替"
+										aria-pressed={pttEnabled}
+										title="PTT有効/無効切替"
+										className={clsx(styles.controlButton, pttEnabled && styles.active, micContextMenuOpen && styles.contextMenuHover)}
+										onClick={handlePttToggle}
 										onContextMenu={handleMicContextMenu}
 										data-flx="app.user-area.ptt-button"
 									>
