@@ -99,5 +99,8 @@ jobs:
         with:
           name: Fluxer-Portable-win-x64-${{ github.sha }}
           path: fluxer_desktop/dist-electron/win-unpacked
+          # .portable is a hidden file; upload-artifact drops hidden files
+          # unless this is set (build #26 artifact had no .portable).
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 14
