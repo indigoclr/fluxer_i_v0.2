@@ -23,6 +23,11 @@ env:
   CSC_IDENTITY_AUTO_DISCOVERY: "false"
   pnpm_config_pm_on_fail: ignore
   pnpm_config_trust_lockfile: "true"
+  # script-shell guard (do not remove; pair with the CRLF guard below):
+  # package scripts use POSIX env-prefix syntax (e.g.
+  # FLUXER_DESKTOP_RENDERER=true rspack ...), which Windows cmd.exe cannot
+  # parse (build #13). Force pnpm to run package scripts with Git Bash.
+  pnpm_config_script_shell: 'C:\Program Files\Git\bin\bash.exe'
 
 jobs:
   build-windows-x64:
