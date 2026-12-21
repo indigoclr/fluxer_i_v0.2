@@ -355,12 +355,6 @@ export async function bulkDeleteMyMessages(filter: BulkDeleteMyMessagesFilter): 
 	logger.debug('Bulk message deletion queued');
 }
 
-export async function resetPremiumState(): Promise<void> {
-	logger.debug('Resetting premium state for current user');
-	await http.post(Endpoints.USER_PREMIUM_RESET);
-	logger.debug('Reset premium state for current user');
-}
-
 export async function requestDataHarvest(): Promise<{
 	harvestId: string;
 }> {

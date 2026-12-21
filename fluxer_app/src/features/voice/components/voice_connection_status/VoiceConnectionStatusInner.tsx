@@ -11,8 +11,6 @@ import {Link} from '@app/features/platform/components/router/RouterReact';
 import {CheckboxItem} from '@app/features/ui/action_menu/ContextMenu';
 import {MenuGroup} from '@app/features/ui/action_menu/MenuGroup';
 import * as ContextMenuCommands from '@app/features/ui/commands/ContextMenuCommands';
-import * as ModalCommands from '@app/features/ui/commands/ModalCommands';
-import {modal} from '@app/features/ui/commands/ModalCommands';
 import {FocusRingWrapper} from '@app/features/ui/components/FocusRingWrapper';
 import FocusRing from '@app/features/ui/focus_ring/FocusRing';
 import {usePopout} from '@app/features/ui/hooks/usePopout';
@@ -28,22 +26,14 @@ import {
 	useVoiceParticipantAvatarEntries,
 	VoiceParticipantSpeakingAvatarStack,
 } from '@app/features/voice/components/VoiceParticipantAvatarList';
-import {AudioProcessingButton} from '@app/features/voice/components/voice_connection_status/AudioProcessingButton';
-import {AudioProcessingModal} from '@app/features/voice/components/voice_connection_status/AudioProcessingModal';
 import {LocalParticipantControls} from '@app/features/voice/components/voice_connection_status/LocalParticipantControls';
-import {
-	getAudioProcessingTooltip,
-	isAudioProcessingActive,
-} from '@app/features/voice/components/voice_connection_status/shared';
 import {VoiceDetailsPopout} from '@app/features/voice/components/voice_connection_status/VoiceDetailsPopout';
 import MediaEngine, {useMediaEngineVersion} from '@app/features/voice/engine/MediaEngineFacade';
 import StageOptimisticRoles from '@app/features/voice/state/StageOptimisticRoles';
 import VoiceSettings from '@app/features/voice/state/VoiceSettings';
-import {readEffectiveNoiseSuppressionBackend} from '@app/features/voice/utils/noise_suppression/NoiseSuppressionRuntime';
 import {IN_STAGE_STATUS_DESCRIPTOR} from '@app/features/voice/utils/StageMessageDescriptors';
 import {VOICE_DISCONNECT_DESCRIPTOR, VOICE_IN_CHAT_DESCRIPTOR} from '@app/features/voice/utils/VoiceMessageDescriptors';
 import {isStageVideoAllowed} from '@app/features/voice/utils/VoicePermissionUtils';
-import {getActiveVoiceProcessingMode} from '@app/features/voice/utils/VoiceProcessingProfile';
 import {Permissions} from '@fluxer/constants/src/ChannelConstants';
 import {msg} from '@lingui/core/macro';
 import {useLingui} from '@lingui/react/macro';
@@ -118,18 +108,7 @@ const ResolvedVoiceConnectionStatusInner = observer(function ResolvedVoiceConnec
 	const isConnecting = MediaEngine.connecting;
 	const storeIsConnected = MediaEngine.connected;
 	const voiceSettings = VoiceSettings;
-	const processingMode = getActiveVoiceProcessingMode(voiceSettings);
-	const noiseSuppressionBackend = readEffectiveNoiseSuppressionBackend();
-	const isProcessingActive = isAudioProcessingActive(processingMode, noiseSuppressionBackend);
 	const showVoiceConnectionId = voiceSettings.showVoiceConnectionId;
-	const openNoiseSuppressionModal = useCallback(() => {
-		ModalCommands.push(
-			modal(() => (
-				<AudioProcessingModal data-flx="voice.voice-connection-status.open-noise-suppression-modal.audio-processing-modal" />
-			)),
-		);
-	}, []);
-	const noiseSuppressionTooltip = getAudioProcessingTooltip(i18n, processingMode, noiseSuppressionBackend);
 	const currentLatency = MediaEngine.currentLatency;
 	const latencyHistory = MediaEngine.latencyHistory.slice(-30);
 	const connectionId = MediaEngine.connectionId;
@@ -282,26 +261,12 @@ const ResolvedVoiceConnectionStatusInner = observer(function ResolvedVoiceConnec
 					className={styles.controls}
 					data-flx="voice.voice-connection-status.voice-connection-status-inner.controls"
 				>
-					{isStage && isConnected && stageRole === 'invited' ? (
+					{isStage && isConnected && stageRole === 'invited' && (
 						<StageAcceptInviteButton
 							channel={channel}
 							className={styles.controlButton}
 							data-flx="voice.voice-connection-status.voice-connection-status-inner.stage-accept-invite-button"
 						/>
-					) : (
-						<span
-							className={clsx(styles.controlSlot, isStage && !isStageSpeaker && styles.controlReserved)}
-							aria-hidden={isStage && !isStageSpeaker ? true : undefined}
-							data-flx="voice.voice-connection-status.voice-connection-status-inner.resolved-voice-connection-status-inner.control-slot"
-						>
-							<AudioProcessingButton
-								active={isProcessingActive}
-								label={noiseSuppressionTooltip}
-								onClick={openNoiseSuppressionModal}
-								pressed={isProcessingActive}
-								data-flx="voice.voice-connection-status.voice-connection-status-inner.audio-processing-button.open-noise-suppression-modal"
-							/>
-						</span>
 					)}
 					{isStage && (
 						<StageMusicToggle

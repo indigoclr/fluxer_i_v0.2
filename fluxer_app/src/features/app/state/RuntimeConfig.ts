@@ -799,18 +799,6 @@ class RuntimeConfig {
 		return DeveloperOptions.selfHostedModeOverride || this.features.self_hosted;
 	}
 
-	get premiumEnabled(): boolean {
-		return this.features.premium_enabled;
-	}
-
-	get stripeEnabled(): boolean {
-		return this.features.stripe_enabled;
-	}
-
-	get stripeServiceable(): boolean {
-		return this.features.stripe_serviceable;
-	}
-
 	get emailsEnabled(): boolean {
 		return this.features.emails_enabled;
 	}
@@ -969,12 +957,6 @@ class RuntimeConfig {
 
 	get inviteUrlBase(): string {
 		const url = new URL(this.inviteEndpoint);
-		const path = url.pathname === '/' ? '' : url.pathname;
-		return `${url.host}${path}`;
-	}
-
-	get giftUrlBase(): string {
-		const url = new URL(this.giftEndpoint);
 		const path = url.pathname === '/' ? '' : url.pathname;
 		return `${url.host}${path}`;
 	}

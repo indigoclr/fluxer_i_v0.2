@@ -14,7 +14,7 @@ import {
 } from '@app/features/ui/action_menu/ContextMenuIcons';
 import * as ModalCommands from '@app/features/ui/commands/ModalCommands';
 import {modal} from '@app/features/ui/commands/ModalCommands';
-import type {MenuGroupType, MenuSheetItem} from '@app/features/ui/menu_bottom_sheet/MenuBottomSheet';
+import type {MenuGroupType} from '@app/features/ui/menu_bottom_sheet/MenuBottomSheet';
 import {MenuBottomSheet} from '@app/features/ui/menu_bottom_sheet/MenuBottomSheet';
 import {formatRoundedPercentage} from '@app/features/ui/utils/PercentageFormatting';
 import {getFormattingLocale} from '@app/features/user/utils/LocaleUtils';
@@ -28,17 +28,13 @@ import {
 	getVoiceDeafenedByModeratorsStatusLabel,
 	getVoiceVideoSettingsLabel,
 	VOICE_DEAFEN_DESCRIPTOR,
-	VOICE_DIRECT_INPUT_PROFILE_DESCRIPTOR,
-	VOICE_FOCUSED_VOICE_PROFILE_DESCRIPTOR,
 	VOICE_INPUT_DEVICE_DESCRIPTOR,
 	VOICE_INPUT_VOLUME_DESCRIPTOR,
 	VOICE_OUTPUT_DEVICE_DESCRIPTOR,
 	VOICE_OUTPUT_VOLUME_DESCRIPTOR,
 	VOICE_UNDEAFEN_DESCRIPTOR,
 } from '@app/features/voice/utils/VoiceMessageDescriptors';
-import {getActiveVoiceProcessingMode, type VoiceProcessingMode} from '@app/features/voice/utils/VoiceProcessingProfile';
 import {
-	CUSTOM_DESCRIPTOR,
 	VIDEO_SETTINGS_DESCRIPTOR,
 	VOICE_SETTINGS_DESCRIPTOR,
 } from '@app/features/voice/utils/VoiceSharedMessageDescriptors';
@@ -48,10 +44,6 @@ import {useLingui} from '@lingui/react/macro';
 import {observer} from 'mobx-react-lite';
 import type React from 'react';
 
-const INPUT_PROFILE_DESCRIPTOR = msg({
-	message: 'Input profile: {processingModeLabel}',
-	comment: 'Row label in the mobile voice settings input-profile picker. {processingModeLabel} is the profile name.',
-});
 
 const CAMERA_DEVICE_DESCRIPTOR = msg({
 	message: 'Camera device',
@@ -102,12 +94,6 @@ export const VoiceAudioSettingsBottomSheet: React.FC<VoiceAudioSettingsBottomShe
 		const deafenLabel = isGuildDeafened
 			? getVoiceDeafenedByModeratorsStatusLabel(i18n, true)
 			: i18n._(isDeafened ? VOICE_UNDEAFEN_DESCRIPTOR : VOICE_DEAFEN_DESCRIPTOR);
-		const processingMode = getActiveVoiceProcessingMode(voiceSettings);
-		const processingModeLabels: Record<VoiceProcessingMode, string> = {
-			voice: i18n._(VOICE_FOCUSED_VOICE_PROFILE_DESCRIPTOR),
-			studio: i18n._(VOICE_DIRECT_INPUT_PROFILE_DESCRIPTOR),
-			custom: i18n._(CUSTOM_DESCRIPTOR),
-		};
 		const handleToggleDeafen = () => {
 			VoiceStateCommands.toggleSelfDeaf(null);
 			onClose();
@@ -204,19 +190,6 @@ export const VoiceAudioSettingsBottomSheet: React.FC<VoiceAudioSettingsBottomShe
 		];
 		menuGroups.push({
 			items: volumeItems,
-		});
-		const processingItems: Array<MenuSheetItem> = [];
-		for (const mode of ['voice', 'studio', 'custom'] as const) {
-			processingItems.push({
-				label: i18n._(INPUT_PROFILE_DESCRIPTOR, {processingModeLabel: processingModeLabels[mode]}),
-				selected: processingMode === mode,
-				onSelect: () => {
-					VoiceSettingsCommands.setActiveInputVoiceProcessingMode(mode);
-				},
-			});
-		}
-		menuGroups.push({
-			items: processingItems,
 		});
 		menuGroups.push({
 			items: [

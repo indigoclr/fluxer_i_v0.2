@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import {Routes} from '@app/app/Routes';
 import RuntimeConfig from '@app/features/app/state/RuntimeConfig';
 import {resolveChannelIcon} from '@app/features/channel/components/ChannelIcon';
 import type {Channel} from '@app/features/channel/models/Channel';
@@ -18,7 +17,6 @@ import {splitConversationChannel} from '@app/features/desktop_tabs/state/Locatio
 import {desktopVoiceCallSince} from '@app/features/desktop_tabs/state/VoiceLeaseClient';
 import Guilds from '@app/features/guild/state/Guilds';
 import SessionManager from '@app/features/platform/state/AuthSession';
-import {getPremiumProductName, shouldShowFluxerPremiumIcon} from '@app/features/premium/utils/PremiumUtils';
 import ReadStates from '@app/features/read_state/state/ReadStates';
 import Users from '@app/features/user/state/Users';
 import * as AvatarUtils from '@app/features/user/utils/AvatarUtils';
@@ -38,20 +36,17 @@ const ME_SEGMENT = '@me';
 const ICON_EDGE_PX = 48;
 const ICON_IMAGE_SIZE = 64;
 
-export type NamedRouteLabels = FixedRouteLabels & Readonly<Record<'plutonium' | 'product', string>>;
-
-const PLUTONIUM_PATHS: ReadonlyArray<string> = [Routes.PLUTONIUM, Routes.LEGACY_PLUTONIUM];
+export type NamedRouteLabels = FixedRouteLabels & Readonly<Record<'product', string>>;
 
 export function namedRouteLabels(i18n: I18n): NamedRouteLabels {
-	return {...fixedRouteLabels(i18n), plutonium: getPremiumProductName(), product: RuntimeConfig.productName};
+	return {...fixedRouteLabels(i18n), product: RuntimeConfig.productName};
 }
 
 export function namedTabRoute(
 	route: string,
 	labels: NamedRouteLabels,
 ): {readonly label: string; readonly kind: TabIconKind} | null {
-	if (!PLUTONIUM_PATHS.includes(routePath(route))) return fixedNamedRoute(route, labels);
-	return {label: labels.plutonium, kind: shouldShowFluxerPremiumIcon() ? 'premium_atom' : 'premium_crown'};
+	return fixedNamedRoute(route, labels);
 }
 
 export function profileUserId(route: string): string | null {

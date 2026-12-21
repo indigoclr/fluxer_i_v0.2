@@ -14,8 +14,7 @@ type NamedRoutePath = RoutePaths[
 	| 'BOOKMARKS'
 	| 'MENTIONS'
 	| 'NOTIFICATIONS'
-	| 'YOU'
-	| 'OPERATOR_PASS'];
+	| 'YOU'];
 
 export const NAMED_ROUTE_DESCRIPTORS = {
 	friends: msg({
@@ -46,10 +45,6 @@ export const NAMED_ROUTE_DESCRIPTORS = {
 		message: 'You',
 		comment: 'Desktop tabs. Label of a tab showing the You page with your own profile and status.',
 	}),
-	operatorPass: msg({
-		message: 'Operator Pass',
-		comment: 'Desktop tabs. Label of a tab showing the Operator Pass page. Operator Pass is a product name.',
-	}),
 	profile: msg({
 		message: 'Profile',
 		comment: 'Desktop tabs. Label of a tab opening the profile of someone whose name is not loaded yet.',
@@ -72,7 +67,6 @@ const FIXED_NAMED_ROUTES: ReadonlyArray<{
 	{paths: ['/mentions'], label: 'mentions', kind: 'mentions'},
 	{paths: ['/notifications'], label: 'notifications', kind: 'notifications'},
 	{paths: ['/you'], label: 'you', kind: 'you'},
-	{paths: ['/channels/@operator-pass'], label: 'operatorPass', kind: 'operator_pass'},
 ];
 
 export function fixedRouteLabels(i18n: I18n): FixedRouteLabels {
@@ -84,7 +78,6 @@ export function fixedRouteLabels(i18n: I18n): FixedRouteLabels {
 		mentions: i18n._(NAMED_ROUTE_DESCRIPTORS.mentions),
 		notifications: i18n._(NAMED_ROUTE_DESCRIPTORS.notifications),
 		you: i18n._(NAMED_ROUTE_DESCRIPTORS.you),
-		operatorPass: i18n._(NAMED_ROUTE_DESCRIPTORS.operatorPass),
 		profile: i18n._(NAMED_ROUTE_DESCRIPTORS.profile),
 	};
 }

@@ -206,26 +206,6 @@ export const VOICE_OUTPUT_VOLUME_DESCRIPTOR = msg({
 	message: 'Output volume',
 	comment: 'Voice settings slider label for speaker or output volume.',
 });
-export const VOICE_FOCUSED_VOICE_PROFILE_DESCRIPTOR = msg({
-	message: 'Focused voice',
-	comment: 'Voice input processing profile optimized for spoken voice.',
-});
-export const VOICE_DIRECT_INPUT_PROFILE_DESCRIPTOR = msg({
-	message: 'Direct input',
-	comment: 'Voice input processing profile with raw microphone audio.',
-});
-export const VOICE_NOISE_SUPPRESSION_DESCRIPTOR = msg({
-	message: 'Noise suppression',
-	comment: 'Voice setting label for microphone background-noise filtering.',
-});
-export const VOICE_ECHO_CANCELLATION_DESCRIPTOR = msg({
-	message: 'Echo cancellation',
-	comment: 'Voice setting label for preventing speaker audio from feeding into the microphone.',
-});
-export const VOICE_AUTOMATIC_GAIN_CONTROL_DESCRIPTOR = msg({
-	message: 'Automatic gain control',
-	comment: 'Voice setting label for automatically evening out microphone volume.',
-});
 export const VOICE_TURN_ON_CAMERA_DESCRIPTOR = msg({
 	message: 'Turn on camera',
 	comment: 'Voice control button or tooltip label for enabling the camera.',
@@ -372,10 +352,8 @@ export const VOICE_P2P_LOWER_LATENCY_DESCRIPTOR = msg({
 	comment: 'Bullet point in the P2P call dialog. A benefit of peer-to-peer mode.',
 });
 export const VOICE_P2P_STREAM_QUALITY_DESCRIPTOR = msg({
-	message:
-		'Everyone in the call gets {premiumProductName} stream quality for free, with up to 4K source resolution and 60 fps.',
-	comment:
-		'Bullet point in the P2P call dialog. Preserve {premiumProductName}; it is inserted by code. 4K and fps are video terms.',
+	message: 'Everyone in the call gets high stream quality, with up to 4K source resolution and 60 fps.',
+	comment: 'Bullet point in the P2P call dialog. 4K and fps are video terms.',
 });
 export const VOICE_P2P_IP_ADDRESS_DESCRIPTOR = msg({
 	message: 'Other participants can see your IP address.',

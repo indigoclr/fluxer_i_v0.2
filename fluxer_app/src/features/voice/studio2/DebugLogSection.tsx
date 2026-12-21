@@ -112,16 +112,16 @@ export const DebugLogSection: React.FC = () => {
 				style={{height: 36, minHeight: 36, display: 'flex', gap: 8, alignItems: 'center', overflow: 'hidden'}}
 				data-flx="voice.studio2.debug-log.toolbar"
 			>
-				<button type="button" onClick={refresh} data-flx="voice.studio2.debug-log.refresh">
+				<button type="button" style={{minHeight: 36, padding: '7px 12px', borderRadius: 8, border: '1px solid var(--background-modifier-accent)', background: 'var(--background-secondary)', color: 'var(--text-primary)', fontSize: 13, fontWeight: 600, cursor: 'pointer'}} onClick={refresh} data-flx="voice.studio2.debug-log.refresh">
 					更新
 				</button>
-				<button type="button" onClick={() => void copyAll()} data-flx="voice.studio2.debug-log.copy-all">
+				<button type="button" style={{minHeight: 36, padding: '7px 12px', borderRadius: 8, border: '1px solid var(--background-modifier-accent)', background: 'var(--background-secondary)', color: 'var(--text-primary)', fontSize: 13, fontWeight: 600, cursor: 'pointer'}} onClick={() => void copyAll()} data-flx="voice.studio2.debug-log.copy-all">
 					全てコピー
 				</button>
-				<span style={{color: '#9a9aa0', fontSize: 12}}>トークン等の秘密情報は表示・コピーとも遮断します</span>
+				<span style={{color: '#9c9c9c', fontSize: 12}}>トークン等の秘密情報は表示・コピーとも遮断します</span>
 			</div>
 			<div
-				style={{height: 20, minHeight: 20, overflow: 'hidden', color: '#9a9aa0', fontSize: 12}}
+				style={{height: 20, minHeight: 20, overflow: 'hidden', color: '#9c9c9c', fontSize: 12}}
 				aria-live="polite"
 				data-flx="voice.studio2.debug-log.copy-status"
 			>
@@ -136,9 +136,9 @@ export const DebugLogSection: React.FC = () => {
 					margin: 0,
 					padding: 10,
 					boxSizing: 'border-box',
-					background: '#141416',
-					color: '#d7d7d7',
-					borderRadius: 6,
+					background: '#1b1b1d',
+					color: '#d9d9d9',
+					borderRadius: 8,
 					fontSize: 12,
 					lineHeight: 1.5,
 					whiteSpace: 'pre-wrap',

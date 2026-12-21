@@ -22,6 +22,7 @@ type InsertOption = (typeof INSERT_OPTIONS)[number];
 interface InsertSlot {
 	plugin: InsertOption;
 	bypassed: boolean;
+	inactive?: boolean;
 }
 
 interface TrackState {
@@ -39,10 +40,16 @@ interface TrackState {
 	outputPreampPercent: number; // 0 .. 200, after fader, before mute
 	muted: boolean;
 	soloed: boolean;
+	soloSafe?: boolean;
+	off?: boolean;
+	monitor?: boolean;
+	color?: string;
+	panLeft?: number;
+	panRight?: number;
 }
 
 const emptyInserts = (): Array<InsertSlot> =>
-	Array.from({length: 4}, () => ({plugin: 'なし' as InsertOption, bypassed: false}));
+	Array.from({length: 10}, () => ({plugin: 'なし' as InsertOption, bypassed: false}));
 
 const defaultTracks = (): Array<TrackState> => [
 	{
@@ -60,6 +67,11 @@ const defaultTracks = (): Array<TrackState> => [
 		outputPreampPercent: 100,
 		muted: false,
 		soloed: false,
+		soloSafe: false,
+		off: false,
+		monitor: false,
+		panLeft: -50,
+		panRight: 50,
 	},
 	{
 		id: 'extra-stereo',
@@ -76,6 +88,11 @@ const defaultTracks = (): Array<TrackState> => [
 		outputPreampPercent: 100,
 		muted: false,
 		soloed: false,
+		soloSafe: false,
+		off: false,
+		monitor: false,
+		panLeft: -50,
+		panRight: 50,
 	},
 	{
 		id: 'bus',
@@ -92,6 +109,11 @@ const defaultTracks = (): Array<TrackState> => [
 		outputPreampPercent: 100,
 		muted: false,
 		soloed: false,
+		soloSafe: false,
+		off: false,
+		monitor: false,
+		panLeft: -50,
+		panRight: 50,
 	},
 	{
 		id: 'master',
@@ -108,6 +130,11 @@ const defaultTracks = (): Array<TrackState> => [
 		outputPreampPercent: 100,
 		muted: false,
 		soloed: false,
+		soloSafe: false,
+		off: false,
+		monitor: false,
+		panLeft: -50,
+		panRight: 50,
 	},
 ];
 
@@ -158,40 +185,147 @@ function saveTracks(tracks: Array<TrackState>): void {
 	}
 }
 
-const stripStyle: React.CSSProperties = {
-	width: 152,
-	minWidth: 152,
-	maxWidth: 152,
+// Reference console values (shared-request StudioMixerPanel/ChannelStrip
+// console overrides, distilled): flat #262628 bank, #2e2e30 strips
+// (Master #333335), hairline #141415, radius 0/2, text #d9d9d9/#9c9c9c.
+const KIND_COLOR: Record<TrackState['kind'], string> = {
+	'fixed-mono': '#2fbfa5',
+	'extra-stereo': '#4a90d9',
+	bus: '#d9a441',
+	master: '#c94f42',
+};
+export const TRACK_COLORS = ['#2fbfa5','#4a90d9','#9b6dd6','#d94a7a','#d94a4a','#d97a2b','#d9a441','#7ab648','#4ab6c9','#8a8f98'] as const;
+const KIND_LABEL: Record<TrackState['kind'], string> = {
+	'fixed-mono': 'VOICE IN',
+	'extra-stereo': 'INPUT',
+	bus: 'BUS',
+	master: 'MASTER',
+};
+const stripStyle = (isMaster: boolean): React.CSSProperties => ({
+	width: isMaster ? 136 : 120,
+	minWidth: isMaster ? 136 : 120,
+	maxWidth: isMaster ? 136 : 120,
 	boxSizing: 'border-box',
-	background: 'linear-gradient(180deg,#2b2b2e 0%,#1d1d20 100%)',
-	border: '1px solid #111',
-	borderRadius: 4,
-	color: '#d7d7d7',
-	padding: '6px 6px 8px',
+	background: isMaster ? '#333335' : '#2e2e30',
+	borderInlineEnd: '1px solid #141415',
+	borderInlineStart: isMaster ? '2px solid #101011' : undefined,
+	borderRadius: 0,
+	color: '#d9d9d9',
+	padding: '0 4px 4px',
 	display: 'flex',
 	flexDirection: 'column',
-	gap: 6,
+	gap: 0,
 	fontSize: 11,
-};
+	flex: 'none',
+});
 const wellStyle: React.CSSProperties = {
-	background: '#141416',
-	border: '1px inset #3a3a3e',
+	background: '#1b1b1d',
+	border: 'none',
 	borderRadius: 2,
-	padding: '3px 4px',
-	minHeight: 22,
+	padding: '2px 4px',
+	minHeight: 20,
 	boxSizing: 'border-box',
 };
 const selectStyle: React.CSSProperties = {
 	width: '100%',
-	background: '#1a1a1c',
-	color: '#e8e8e8',
-	border: '1px solid #3a3a3e',
+	background: '#1b1b1d',
+	color: '#d9d9d9',
+	border: 'none',
 	borderRadius: 2,
 	fontSize: 11,
 	height: 20,
 	boxSizing: 'border-box',
 };
-const labelStyle: React.CSSProperties = {color: '#9a9aa0', fontSize: 10, letterSpacing: 0.4};
+const labelStyle: React.CSSProperties = {
+	color: '#9c9c9c',
+	fontSize: 10,
+	fontWeight: 700,
+	letterSpacing: '0.04em',
+	textTransform: 'uppercase',
+};
+const sectionStyle: React.CSSProperties = {
+	boxSizing: 'border-box',
+	padding: '3px 0',
+	borderBottom: '1px solid rgba(255,255,255,0.09)',
+};
+
+// Rotary knob (reference preamp/pan): 26px #3d3d40 disc, vertical drag,
+// Alt+click reset, Shift fine step via step prop. Accessible as slider.
+interface KnobProps {
+	label: string;
+	value: number;
+	min: number;
+	max: number;
+	step: number;
+	resetValue: number;
+	onChange: (value: number) => void;
+	'data-flx'?: string;
+}
+const Knob: React.FC<KnobProps> = ({label, value, min, max, step, resetValue, onChange, ...rest}) => {
+	const fraction = (value - min) / (max - min);
+	const angle = -135 + fraction * 270;
+	const clamp = (v: number) => Math.min(max, Math.max(min, Math.round(v / step) * step));
+	return (
+		<div
+			role="slider"
+			aria-label={label}
+			aria-valuemin={min}
+			aria-valuemax={max}
+			aria-valuenow={value}
+			tabIndex={0}
+			data-flx={rest['data-flx']}
+			onKeyDown={(event) => {
+				if (event.key === 'ArrowUp' || event.key === 'ArrowRight') onChange(clamp(value + step));
+				if (event.key === 'ArrowDown' || event.key === 'ArrowLeft') onChange(clamp(value - step));
+			}}
+			onPointerDown={(event) => {
+				if (event.altKey) {
+					onChange(resetValue);
+					return;
+				}
+				const startY = event.clientY;
+				const startValue = value;
+				const move = (e: PointerEvent) => {
+					const delta = ((startY - e.clientY) / 120) * (max - min);
+					onChange(clamp(startValue + delta));
+				};
+				const up = () => {
+					window.removeEventListener('pointermove', move);
+					window.removeEventListener('pointerup', up);
+				};
+				window.addEventListener('pointermove', move);
+				window.addEventListener('pointerup', up);
+			}}
+			style={{
+				width: 26,
+				height: 26,
+				borderRadius: '50%',
+				background: '#3d3d40',
+				border: '1px solid #141415',
+				boxShadow: 'inset 0 0 0 1px rgba(255,255,255,0.08)',
+				position: 'relative',
+				cursor: 'ns-resize',
+				touchAction: 'none',
+				flex: 'none',
+			}}
+		>
+			<div
+				style={{
+					position: 'absolute',
+					left: '50%',
+					top: 2,
+					width: 2,
+					height: 10,
+					marginLeft: -1,
+					borderRadius: 1,
+					background: '#d9d9d9',
+					transformOrigin: '50% 11px',
+					transform: `rotate(${angle}deg)`,
+				}}
+			/>
+		</div>
+	);
+};
 
 function formatDb(db: number): string {
 	return db <= -60 ? '-∞ dB' : `${db > 0 ? '+' : ''}${db.toFixed(1)} dB`;
@@ -213,34 +347,119 @@ const TrackStrip: React.FC<TrackStripProps> = ({track, fineStep, onChange, peakD
 		}
 	};
 	const isMaster = track.kind === 'master';
+	const kindColor = track.color ?? KIND_COLOR[track.kind];
+	const [renaming, setRenaming] = useState(false);
+	const [colorOpen, setColorOpen] = useState(false);
+	const stateButton = (active: boolean, activeBg: string, activeColor: string): React.CSSProperties => ({
+		width: 26,
+		height: 22,
+		minHeight: 22,
+		padding: 0,
+		background: active ? activeBg : '#3a3a3d',
+		color: active ? activeColor : '#bdbdbd',
+		border: '1px solid #141415',
+		borderRadius: 2,
+		fontSize: 10,
+		fontWeight: 700,
+		cursor: 'pointer',
+		flex: 'none',
+	});
 	return (
-		<div style={stripStyle} data-flx={`voice.studio2.strip.${track.id}`}>
+		<div style={stripStyle(isMaster)} data-kind={track.kind === 'extra-stereo' ? 'daw' : track.kind} data-flx={`voice.studio2.strip.${track.id}`}>
+			{/* color bar (reference: 4px kind color, full bleed) */}
+			<div style={{height: 4, marginInline: -4, background: kindColor, flex: 'none'}} />
 			<div
-				style={{
-					...wellStyle,
-					textAlign: 'center',
-					fontWeight: 700,
-					color: isMaster ? '#ffd479' : '#f0f0f0',
-					height: 24,
-					overflow: 'hidden',
-					whiteSpace: 'nowrap',
-				}}
-				data-flx={`voice.studio2.strip.${track.id}.name`}
+				style={{display: 'flex', alignItems: 'center', justifyContent: 'space-between', height: 20, minHeight: 20}}
 			>
-				{track.name}
+				<span style={labelStyle}>{KIND_LABEL[track.kind]}</span>
+				{isMaster ? (
+					<span style={{fontSize: 9, color: '#9c9c9c', fontVariantNumeric: 'tabular-nums'}} data-flx="voice.studio2.strip.master-latency">
+						LATENCY {track.inserts.filter((sl) => sl.plugin !== 'なし' && !sl.bypassed && !sl.inactive).length * 0}ms
+					</span>
+				) : null}
+				{peakDb >= 0 ? (
+					<span
+						style={{
+							width: 26,
+							height: 18,
+							borderRadius: 2,
+							background: '#f5c518',
+							color: '#1a1a1a',
+							fontSize: 10,
+							fontWeight: 800,
+							textAlign: 'center',
+							lineHeight: '18px',
+						}}
+					>
+						!
+					</span>
+				) : null}
 			</div>
 
-			<div data-flx={`voice.studio2.strip.${track.id}.inserts`}>
-				<div style={labelStyle}>インサート</div>
+			{/* IN PRE (reference 64px section; spec: input preamp 0-200% at入口) */}
+			<div style={{...sectionStyle, height: 64}} data-flx={`voice.studio2.strip.${track.id}.input-preamp`}>
+				<div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center'}}>
+					<span style={labelStyle}>IN PRE</span>
+					<span
+						aria-hidden
+						style={{
+							width: 8,
+							height: 8,
+							borderRadius: 2,
+							background: peakDb >= 0 ? '#e5392e' : '#1b1b1d',
+						}}
+					/>
+				</div>
+				<div style={{display: 'flex', alignItems: 'center', gap: 6, marginTop: 4}}>
+					<Knob
+						label={`${track.name} 入力プリアンプ`}
+						value={track.inputPreampPercent}
+						min={0}
+						max={200}
+						step={fineStep ? 1 : 5}
+						resetValue={100}
+						onChange={(v) => set({inputPreampPercent: v})}
+					/>
+					<span style={{fontVariantNumeric: 'tabular-nums', width: 56}}>
+						{track.inputPreampPercent}%
+						<br />
+						<span style={{color: '#9c9c9c'}}>
+							{track.inputPreampPercent === 0
+								? '-∞ dB'
+								: `${(20 * Math.log10(track.inputPreampPercent / 100)).toFixed(1)} dB`}
+						</span>
+					</span>
+				</div>
+			</div>
+
+			{/* Inserts A-J (reference slot rows 18px) */}
+			<div
+				style={{...sectionStyle, height: 196}}
+				aria-label={`${track.name} インサート`}
+				data-flx={`voice.studio2.strip.${track.id}.inserts`}
+			>
 				{track.inserts.map((slot, index) => (
-					<div key={index} style={{display: 'flex', gap: 2, marginTop: 2}}>
+					<div key={index} style={{display: 'flex', gap: 2, marginTop: 1, alignItems: 'center'}}>
+						<span style={{width: 10, color: '#8f8f8f', fontSize: 10, flex: 'none'}}>
+							{String.fromCharCode(65 + index)}
+						</span>
 						<select
+							className={slot.inactive ? 'studio2-slot slotInactive' : slot.plugin === 'なし' ? 'studio2-slot studio2-slot-empty' : 'studio2-slot'}
 							aria-label={`${track.name} インサート ${index + 1}`}
-							style={{...selectStyle, flex: 1}}
+							style={{
+								...selectStyle,
+								flex: 1,
+								height: 18,
+								fontSize: 10,
+								padding: '0 4px',
+								background: slot.inactive ? '#2a2a2c' : slot.bypassed ? '#323234' : slot.plugin === 'なし' ? '#1b1b1d' : '#3a3a3d',
+								color: slot.inactive ? '#767676' : slot.bypassed ? '#8a8a8a' : slot.plugin === 'なし' ? '#6f6f6f' : '#e2e2e2',
+								fontStyle: slot.inactive ? 'italic' : 'normal',
+							}}
 							value={slot.plugin}
 							onChange={(event) => {
-								const inserts = track.inserts.map((s, i) =>
-									i === index ? {...s, plugin: event.target.value as InsertOption} : s,
+								const inserts = track.inserts.map((sl, i) =>
+									i === index ? {...sl, plugin: event.target.value as InsertOption} : sl,
 								);
 								set({inserts});
 							}}
@@ -248,7 +467,7 @@ const TrackStrip: React.FC<TrackStripProps> = ({track, fineStep, onChange, peakD
 						>
 							{INSERT_OPTIONS.map((option) => (
 								<option key={option} value={option}>
-									{option}
+									{option === 'なし' ? '—' : option}
 								</option>
 							))}
 						</select>
@@ -257,22 +476,27 @@ const TrackStrip: React.FC<TrackStripProps> = ({track, fineStep, onChange, peakD
 							aria-label={`${track.name} インサート ${index + 1} バイパス`}
 							aria-pressed={slot.bypassed}
 							disabled={slot.plugin === 'なし'}
-							onClick={() => {
-								const inserts = track.inserts.map((s, i) =>
-									i === index ? {...s, bypassed: !s.bypassed} : s,
+							onClick={(event) => {
+								const inserts = track.inserts.map((sl, i) =>
+									i === index
+										? event.altKey
+											? {...sl, inactive: !sl.inactive}
+											: {...sl, bypassed: !sl.bypassed}
+										: sl,
 								);
 								set({inserts});
 							}}
 							style={{
-								width: 22,
-								height: 20,
-								background: slot.bypassed ? '#8a6d1f' : '#26262a',
-								color: '#e8e8e8',
-								border: '1px solid #3a3a3e',
+								width: 18,
+								height: 18,
+								background: slot.bypassed ? '#323234' : '#3a3a3d',
+								color: slot.bypassed ? '#8a8a8a' : '#bdbdbd',
+								border: '1px solid #141415',
 								borderRadius: 2,
 								fontSize: 10,
 								cursor: slot.plugin === 'なし' ? 'default' : 'pointer',
 								opacity: slot.plugin === 'なし' ? 0.35 : 1,
+								flex: 'none',
 							}}
 							data-flx={`voice.studio2.strip.${track.id}.insert-${index}-bypass`}
 						>
@@ -282,113 +506,161 @@ const TrackStrip: React.FC<TrackStripProps> = ({track, fineStep, onChange, peakD
 				))}
 			</div>
 
-			<div data-flx={`voice.studio2.strip.${track.id}.sends`}>
-				<div style={labelStyle}>センド</div>
+			{/* Sends (reference slot column; values inline) */}
+			<div
+				style={{...sectionStyle, height: 196}}
+				aria-label={`${track.name} センド`}
+				data-flx={`voice.studio2.strip.${track.id}.sends`}
+			>
 				{isMaster ? (
-					<div style={{...wellStyle, color: '#9a9aa0'}}>Master OUT のみ</div>
+					<div style={{...wellStyle, color: '#9c9c9c', height: 18, lineHeight: '18px', padding: '0 4px'}}>
+						Master OUT のみ
+					</div>
+				) : (
+					(
+						[
+							{letter: 'A', name: 'Bus', value: track.sendToBusDb, key: 'sendToBusDb', reset: -60},
+							{letter: 'B', name: 'Master', value: track.sendToMasterDb, key: 'sendToMasterDb', reset: 0},
+						] as const
+					).map((send) => (
+						<div key={send.key} style={{marginTop: 1}}>
+							<div
+								style={{
+									display: 'flex',
+									gap: 2,
+									alignItems: 'center',
+									height: 18,
+									padding: '0 4px',
+									borderRadius: 2,
+									background: send.value <= -60 ? '#1b1b1d' : '#3a3a3d',
+									color: send.value <= -60 ? '#6f6f6f' : '#e2e2e2',
+									fontSize: 10,
+								}}
+							>
+								<span style={{width: 10, color: '#8f8f8f'}}>{send.letter}</span>
+								<span style={{flex: 1, overflow: 'hidden', whiteSpace: 'nowrap'}}>{send.name}</span>
+								<span style={{fontVariantNumeric: 'tabular-nums'}}>{formatDb(send.value)}</span>
+							</div>
+							<input
+								type="range"
+								aria-label={`${track.name} センド ${send.name}`}
+								min={-60}
+								max={12}
+								step={fineStep ? 0.1 : 1}
+								value={send.value}
+								onChange={(event) => set({[send.key]: Number(event.target.value)} as Partial<TrackState>)}
+								onClick={(event) => resetOnAlt(event, {[send.key]: send.reset} as Partial<TrackState>)}
+								style={{width: '100%', height: 14, margin: 0}}
+								data-flx={`voice.studio2.strip.${track.id}.send-${send.name.toLowerCase()}`}
+							/>
+						</div>
+					))
+				)}
+			</div>
+
+			{/* I/O (reference 50px, IN/OUT tags) */}
+			<div style={{...sectionStyle, height: 50}} data-flx={`voice.studio2.strip.${track.id}.io`}>
+				<div style={{display: 'flex', gap: 2, alignItems: 'center', height: 20}}>
+					<span style={{...labelStyle, width: 26, flex: 'none'}}>IN</span>
+					<select
+						aria-label={`${track.name} 入力`}
+						style={{...selectStyle, flex: 1}}
+						value={track.inputSource}
+						onChange={(event) => set({inputSource: event.target.value})}
+						data-flx={`voice.studio2.strip.${track.id}.input`}
+					>
+						{INPUT_SOURCES[track.kind].map((source) => (
+							<option key={source} value={source}>
+								{source}
+							</option>
+						))}
+					</select>
+				</div>
+				<div style={{display: 'flex', gap: 2, alignItems: 'center', height: 20, marginTop: 1}}>
+					<span style={{...labelStyle, width: 26, flex: 'none'}}>OUT</span>
+					<select
+						aria-label={`${track.name} 出力`}
+						style={{...selectStyle, flex: 1}}
+						value={track.outputDest}
+						onChange={(event) => set({outputDest: event.target.value})}
+						data-flx={`voice.studio2.strip.${track.id}.output`}
+					>
+						{OUTPUT_DESTS[track.kind].map((dest) => (
+							<option key={dest} value={dest}>
+								{dest}
+							</option>
+						))}
+					</select>
+				</div>
+			</div>
+
+			{/* Pan: dualPan (L/R knobs) for stereo/bus, single knob otherwise */}
+			<div
+				style={{...sectionStyle, height: 40, display: 'flex', alignItems: 'center', gap: 6}}
+				data-flx={`voice.studio2.strip.${track.id}.pan`}
+			>
+				{track.kind === 'extra-stereo' || track.kind === 'bus' ? (
+					<div className="dualPan" style={{display: 'flex', alignItems: 'center', gap: 4}} data-flx={`voice.studio2.strip.${track.id}.dual-pan`}>
+						<Knob label={`${track.name} Lパン`} value={track.panLeft ?? -50} min={-50} max={50} step={fineStep ? 1 : 5} resetValue={-50} onChange={(v) => set({panLeft: v})} />
+						<Knob label={`${track.name} Rパン`} value={track.panRight ?? 50} min={-50} max={50} step={fineStep ? 1 : 5} resetValue={50} onChange={(v) => set({panRight: v})} />
+						<span style={{fontSize: 9, fontVariantNumeric: 'tabular-nums'}}>{track.panLeft ?? -50}/{track.panRight ?? 50}</span>
+					</div>
 				) : (
 					<>
-						<label style={{display: 'block'}}>
-							Bus {formatDb(track.sendToBusDb)}
-							<input
-								type="range"
-								min={-60}
-								max={12}
-								step={fineStep ? 0.1 : 1}
-								value={track.sendToBusDb}
-								onChange={(event) => set({sendToBusDb: Number(event.target.value)})}
-								onClick={(event) => resetOnAlt(event, {sendToBusDb: -60})}
-								style={{width: '100%'}}
-								data-flx={`voice.studio2.strip.${track.id}.send-bus`}
-							/>
-						</label>
-						<label style={{display: 'block'}}>
-							Master {formatDb(track.sendToMasterDb)}
-							<input
-								type="range"
-								min={-60}
-								max={12}
-								step={fineStep ? 0.1 : 1}
-								value={track.sendToMasterDb}
-								onChange={(event) => set({sendToMasterDb: Number(event.target.value)})}
-								onClick={(event) => resetOnAlt(event, {sendToMasterDb: 0})}
-								style={{width: '100%'}}
-								data-flx={`voice.studio2.strip.${track.id}.send-master`}
-							/>
-						</label>
+						<Knob
+							label={`${track.name} パン`}
+							value={track.pan}
+							min={-50}
+							max={50}
+							step={fineStep ? 1 : 5}
+							resetValue={0}
+							onChange={(v) => set({pan: v})}
+						/>
+						<span style={{width: 32, fontWeight: 700, fontVariantNumeric: 'tabular-nums'}}>
+							{track.pan === 0 ? 'C' : track.pan < 0 ? `L${-track.pan}` : `R${track.pan}`}
+						</span>
 					</>
 				)}
 			</div>
 
-			<div data-flx={`voice.studio2.strip.${track.id}.io`}>
-				<div style={labelStyle}>I/O</div>
-				<select
-					aria-label={`${track.name} 入力`}
-					style={selectStyle}
-					value={track.inputSource}
-					onChange={(event) => set({inputSource: event.target.value})}
-					data-flx={`voice.studio2.strip.${track.id}.input`}
-				>
-					{INPUT_SOURCES[track.kind].map((source) => (
-						<option key={source} value={source}>
-							{source}
-						</option>
-					))}
-				</select>
-				<select
-					aria-label={`${track.name} 出力`}
-					style={{...selectStyle, marginTop: 2}}
-					value={track.outputDest}
-					onChange={(event) => set({outputDest: event.target.value})}
-					data-flx={`voice.studio2.strip.${track.id}.output`}
-				>
-					{OUTPUT_DESTS[track.kind].map((dest) => (
-						<option key={dest} value={dest}>
-							{dest}
-						</option>
-					))}
-				</select>
-			</div>
-
-			<label style={{display: 'block'}} data-flx={`voice.studio2.strip.${track.id}.input-preamp`}>
-				<span style={labelStyle}>入力プリアンプ</span> {track.inputPreampPercent}%
-				<input
-					type="range"
-					min={0}
-					max={200}
-					step={fineStep ? 1 : 5}
-					value={track.inputPreampPercent}
-					onChange={(event) => set({inputPreampPercent: Number(event.target.value)})}
-					onClick={(event) => resetOnAlt(event, {inputPreampPercent: 100})}
-					style={{width: '100%'}}
-				/>
-			</label>
-
-			<label style={{display: 'block'}} data-flx={`voice.studio2.strip.${track.id}.pan`}>
-				<span style={labelStyle}>パン</span>{' '}
-				{track.pan === 0 ? '中央' : track.pan < 0 ? `L${-track.pan}` : `R${track.pan}`}
-				<input
-					type="range"
-					min={-50}
-					max={50}
-					step={fineStep ? 1 : 5}
-					value={track.pan}
-					onChange={(event) => set({pan: Number(event.target.value)})}
-					onClick={(event) => resetOnAlt(event, {pan: 0})}
-					style={{width: '100%'}}
-				/>
-			</label>
-
-			<div style={{display: 'flex', gap: 6, height: 168}} data-flx={`voice.studio2.strip.${track.id}.fader-meter`}>
+			{/* Fader + meter (reference 176px, scale / fader / 9px meter) */}
+			<div
+				style={{display: 'flex', gap: 2, height: 176, paddingTop: 12, boxSizing: 'border-box', justifyContent: 'center'}}
+				data-flx={`voice.studio2.strip.${track.id}.fader-meter`}
+			>
 				<div
+					aria-hidden
 					style={{
-						width: 44,
-						height: 168,
-						position: 'relative',
-						overflow: 'hidden',
-						flexShrink: 0,
+						width: 22,
+						display: 'flex',
+						flexDirection: 'column',
+						justifyContent: 'space-between',
+						fontSize: 9,
+						color: '#9c9c9c',
+						textAlign: 'right',
+						fontVariantNumeric: 'tabular-nums',
 					}}
 				>
+					{['+12', '+6', '0', '-5', '-10', '-15', '-20', '-30', '-40', '-60'].map((mark) => (
+						<span key={mark} style={mark === '0' ? {color: '#fff', fontWeight: 700} : undefined}>
+							{mark}
+						</span>
+					))}
+				</div>
+				<div style={{width: 32, position: 'relative', overflow: 'hidden', flex: 'none'}}>
+					<div
+						aria-hidden
+						style={{
+							position: 'absolute',
+							left: '50%',
+							top: 0,
+							bottom: 0,
+							width: 3,
+							marginLeft: -1,
+							background: '#141415',
+							boxShadow: 'inset 0 0 0 1px rgba(255,255,255,0.07)',
+						}}
+					/>
 					<input
 						type="range"
 						aria-label={`${track.name} フェーダー`}
@@ -398,17 +670,22 @@ const TrackStrip: React.FC<TrackStripProps> = ({track, fineStep, onChange, peakD
 						value={track.faderDb}
 						onChange={(event) => set({faderDb: Number(event.target.value)})}
 						onClick={(event) => resetOnAlt(event, {faderDb: 0})}
+						className="studio2-fader"
 						style={{
 							position: 'absolute',
 							width: 150,
-							left: -53,
+							left: -59,
 							top: 74,
 							transform: 'rotate(-90deg)',
 						}}
 						data-flx={`voice.studio2.strip.${track.id}.fader`}
 					/>
 				</div>
-				<div style={{flex: 1, display: 'flex', flexDirection: 'column', gap: 2}}>
+				<div style={{display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2}}>
+					<span
+						aria-hidden
+						style={{width: 8, height: 8, borderRadius: 2, background: peakDb >= 0 ? '#e5392e' : '#1b1b1d', flex: 'none'}}
+					/>
 					<div
 						role="meter"
 						aria-label={`${track.name} メーター`}
@@ -416,76 +693,739 @@ const TrackStrip: React.FC<TrackStripProps> = ({track, fineStep, onChange, peakD
 						aria-valuemax={0}
 						aria-valuenow={Math.max(-60, Math.min(0, peakDb))}
 						style={{
+							width: 9,
 							flex: 1,
-							background: 'linear-gradient(180deg,#7a1f1f 0 8%,#8a6d1f 8% 22%,#1f5c2e 22% 100%)',
-							border: '1px inset #3a3a3e',
-							borderRadius: 2,
+							background: 'linear-gradient(180deg,#e5392e 0 1%,#f5c518 1% 10%,#35c759 10% 100%)',
+							border: '1px solid #141415',
+							borderRadius: 0,
 							position: 'relative',
 							overflow: 'hidden',
 						}}
 						data-flx={`voice.studio2.strip.${track.id}.meter`}
 					>
-						{/* 実測ピークでマスク高さを決める。占有範囲は固定。 */}
-						<div style={{position: 'absolute', left: 0, right: 0, top: 0, height: `${Math.min(100, Math.max(0, (-peakDb / 60) * 100))}%`, background: '#101012'}} />
+						<div
+							style={{
+								position: 'absolute',
+								left: 0,
+								right: 0,
+								top: 0,
+								height: `${Math.min(100, Math.max(0, (-peakDb / 60) * 100))}%`,
+								background: '#1b1b1d',
+							}}
+						/>
+						<div
+							aria-hidden
+							style={{
+								position: 'absolute',
+								inset: 0,
+								background:
+									'repeating-linear-gradient(to top, transparent 0 5px, rgba(0,0,0,0.55) 5px 6px)',
+							}}
+						/>
 					</div>
-					<div style={{...wellStyle, textAlign: 'center', height: 22}}>{formatDb(track.faderDb)}</div>
-					<div style={{textAlign: 'center', color: '#9a9aa0', height: 16}}>ピーク {peakDb === -Infinity ? '-∞' : `${peakDb.toFixed(1)}dB`}</div>
+				</div>
+				<div
+					aria-hidden
+					style={{
+						width: 22,
+						display: 'flex',
+						flexDirection: 'column',
+						justifyContent: 'space-between',
+						fontSize: 9,
+						color: '#9c9c9c',
+						fontVariantNumeric: 'tabular-nums',
+					}}
+				>
+					{['0', '-6', '-12', '-18', '-24', '-30', '-40', '-50', '-60'].map((mark) => (
+						<span key={mark} style={mark === '-6' ? {color: '#f5c518'} : mark === '0' ? {color: '#fff', fontWeight: 700} : undefined}>
+							{mark}
+						</span>
+					))}
 				</div>
 			</div>
 
-			<label style={{display: 'block'}} data-flx={`voice.studio2.strip.${track.id}.output-preamp`}>
-				<span style={labelStyle}>出力プリアンプ</span> {track.outputPreampPercent}%
-				<input
-					type="range"
+			{/* Readout (reference 28px) */}
+			<div
+				style={{height: 28, padding: '3px 0', boxSizing: 'border-box', display: 'flex', gap: 4, alignItems: 'center', justifyContent: 'center'}}
+			>
+				<span
+					style={{
+						...wellStyle,
+						width: 56,
+						height: 22,
+						lineHeight: '22px',
+						padding: '0 4px',
+						textAlign: 'center',
+						fontWeight: 700,
+						fontVariantNumeric: 'tabular-nums',
+					}}
+				>
+					{track.faderDb.toFixed(1)}
+				</span>
+				<span style={{color: '#9c9c9c'}}>dB</span>
+			</div>
+
+			{/* OUT PRE: spec requires output preamp after fader, before mute
+			    (reference has none; spec wins, kept in signal order). */}
+			<div
+				style={{display: 'flex', alignItems: 'center', gap: 6, height: 32}}
+				data-flx={`voice.studio2.strip.${track.id}.output-preamp`}
+			>
+				<span style={labelStyle}>OUT PRE</span>
+				<Knob
+					label={`${track.name} 出力プリアンプ`}
+					value={track.outputPreampPercent}
 					min={0}
 					max={200}
 					step={fineStep ? 1 : 5}
-					value={track.outputPreampPercent}
-					onChange={(event) => set({outputPreampPercent: Number(event.target.value)})}
-					onClick={(event) => resetOnAlt(event, {outputPreampPercent: 100})}
-					style={{width: '100%'}}
+					resetValue={100}
+					onChange={(v) => set({outputPreampPercent: v})}
 				/>
-			</label>
+				<span style={{fontVariantNumeric: 'tabular-nums'}}>{track.outputPreampPercent}%</span>
+			</div>
 
-			<div style={{display: 'flex', gap: 4}} data-flx={`voice.studio2.strip.${track.id}.mute-solo`}>
+			{/* State buttons: OFF / S (Ctrl=SoloSafe) / M / I monitor */}
+			<div
+				style={{display: 'flex', gap: 3, height: 26, paddingTop: 3, boxSizing: 'border-box'}}
+				data-flx={`voice.studio2.strip.${track.id}.mute-solo`}
+			>
 				<button
 					type="button"
+					aria-label={`${track.name} トラックオフ`}
+					aria-pressed={track.off === true}
+					title="トラックオフ（無効化）: 音声停止、設定保持。ミュートとは別"
+					onClick={() => set({off: !track.off})}
+					className={track.off ? 'offActive' : undefined}
+					style={track.off ? {...stateButton(true, '#555558', '#fff'), width: 30} : {...stateButton(false, '#555558', '#fff'), width: 30}}
+					data-flx={`voice.studio2.strip.${track.id}.track-off`}
+				>
+					OFF
+				</button>
+				<button
+					type="button"
+					aria-label={`${track.name} ソロ（CtrlでSoloSafe）`}
+					aria-pressed={track.soloed}
+					disabled={isMaster}
+					onClick={(event) => {
+						if (event.ctrlKey || event.metaKey) set({soloSafe: !track.soloSafe});
+						else set({soloed: !track.soloed});
+					}}
+					className={track.soloSafe ? 'safeActive' : undefined}
+					style={{
+						...stateButton(track.soloed, '#f5c518', '#161616'),
+						opacity: isMaster ? 0.35 : 1,
+						boxShadow: track.soloSafe ? 'inset 0 0 0 2px #4da3ff' : undefined,
+					borderColor: track.soloed ? '#e8c832' : '#141415',
+					}}
+					data-flx={`voice.studio2.strip.${track.id}.solo`}
+				>
+					S
+				</button>
+				<button
+					type="button"
+					aria-label={`${track.name} ミュート`}
 					aria-pressed={track.muted}
 					onClick={() => set({muted: !track.muted})}
-					style={{
-						flex: 1,
-						height: 24,
-						background: track.muted ? '#b58900' : '#26262a',
-						color: track.muted ? '#111' : '#e8e8e8',
-						border: '1px solid #3a3a3e',
-						borderRadius: 2,
-						fontWeight: 700,
-						cursor: 'pointer',
-					}}
+					style={stateButton(track.muted, '#e08a1e', '#161616')}
 					data-flx={`voice.studio2.strip.${track.id}.mute`}
 				>
 					M
 				</button>
 				<button
 					type="button"
+					aria-label={`${track.name} 入力モニター`}
+					aria-pressed={track.monitor === true}
+					onClick={() => set({monitor: !track.monitor})}
+					style={stateButton(track.monitor === true, '#35c759', '#0c2416')}
+					data-flx={`voice.studio2.strip.${track.id}.monitor`}
+				>
+					I
+				</button>
+			</div>
+
+			{/* Name plate: bottom kind/track-color band; double-click rename,
+			    click color bar for TRACK_COLORS palette (incl. daw #9b6dd6) */}
+			{colorOpen ? (
+				<div style={{display: 'flex', flexWrap: 'wrap', gap: 2, padding: '2px 0'}} data-flx={`voice.studio2.strip.${track.id}.color-palette`}>
+					{TRACK_COLORS.map((c) => (
+						<button key={c} type="button" aria-label={`色 ${c}`} aria-pressed={kindColor === c}
+							onClick={() => {set({color: c}); setColorOpen(false);}}
+							style={{width: 16, height: 16, background: c, border: kindColor === c ? '2px solid #fff' : '1px solid #141415', borderRadius: 2, padding: 0, cursor: 'pointer'}} />
+					))}
+				</div>
+			) : null}
+			{renaming ? (
+				<input
+					className="renameInput"
+					aria-label={`${track.name} 名前変更`}
+					defaultValue={track.name}
+					autoFocus
+					onBlur={(event) => {set({name: event.target.value.trim() || track.name}); setRenaming(false);}}
+					onKeyDown={(event) => {if (event.key === 'Enter') (event.target as HTMLInputElement).blur();}}
+					style={{height: 24, margin: '4px -4px -4px', width: 'calc(100% + 8px)', boxSizing: 'border-box', background: '#1b1b1d', color: '#d9d9d9', border: 'none', textAlign: 'center', fontSize: 11, fontWeight: 700}}
+					data-flx={`voice.studio2.strip.${track.id}.rename`}
+				/>
+			) : (
+				<div
+					title="ダブルクリックで名前変更 / クリックで色変更"
+					onDoubleClick={() => setRenaming(true)}
+					onClick={() => setColorOpen((v) => !v)}
+					style={{
+						height: 24,
+						margin: '4px -4px -4px',
+						padding: '4px 3px',
+						boxSizing: 'border-box',
+						background: kindColor,
+						color: isMaster ? '#fff' : '#101012',
+						fontSize: 11,
+						fontWeight: 700,
+						lineHeight: '16px',
+						textAlign: 'center',
+						overflow: 'hidden',
+						whiteSpace: 'nowrap',
+						textOverflow: 'ellipsis',
+						cursor: 'pointer',
+					}}
+					data-flx={`voice.studio2.strip.${track.id}.name`}
+				>
+					{track.name}
+				</div>
+			)}
+		</div>
+	);
+};
+
+function formatDb(db: number): string {
+	return db <= -60 ? '-∞ dB' : `${db > 0 ? '+' : ''}${db.toFixed(1)} dB`;
+}
+
+interface TrackStripProps {
+	peakDb?: number;
+	track: TrackState;
+	fineStep: boolean;
+	onChange: (next: TrackState) => void;
+}
+
+const TrackStrip: React.FC<TrackStripProps> = ({track, fineStep, onChange, peakDb = -Infinity}) => {
+	const set = (patch: Partial<TrackState>) => onChange({...track, ...patch});
+	const resetOnAlt = (event: React.MouseEvent, patch: Partial<TrackState>) => {
+		if (event.altKey) {
+			event.preventDefault();
+			set(patch);
+		}
+	};
+	const isMaster = track.kind === 'master';
+	const kindColor = track.color ?? KIND_COLOR[track.kind];
+	const [renaming, setRenaming] = useState(false);
+	const [colorOpen, setColorOpen] = useState(false);
+	const stateButton = (active: boolean, activeBg: string, activeColor: string): React.CSSProperties => ({
+		width: 26,
+		height: 22,
+		minHeight: 22,
+		padding: 0,
+		background: active ? activeBg : '#3a3a3d',
+		color: active ? activeColor : '#bdbdbd',
+		border: '1px solid #141415',
+		borderRadius: 2,
+		fontSize: 10,
+		fontWeight: 700,
+		cursor: 'pointer',
+		flex: 'none',
+	});
+	return (
+		<div style={stripStyle(isMaster)} data-kind={track.kind === 'extra-stereo' ? 'daw' : track.kind} data-flx={`voice.studio2.strip.${track.id}`}>
+			{/* color bar (reference: 4px kind color, full bleed) */}
+			<div style={{height: 4, marginInline: -4, background: kindColor, flex: 'none'}} />
+			<div
+				style={{display: 'flex', alignItems: 'center', justifyContent: 'space-between', height: 20, minHeight: 20}}
+			>
+				<span style={labelStyle}>{KIND_LABEL[track.kind]}</span>
+				{peakDb >= 0 ? (
+					<span
+						style={{
+							width: 26,
+							height: 18,
+							borderRadius: 2,
+							background: '#f5c518',
+							color: '#1a1a1a',
+							fontSize: 10,
+							fontWeight: 800,
+							textAlign: 'center',
+							lineHeight: '18px',
+						}}
+					>
+						!
+					</span>
+				) : null}
+			</div>
+
+			{/* IN PRE (reference 64px section; spec: input preamp 0-200% at入口) */}
+			<div style={{...sectionStyle, height: 64}} data-flx={`voice.studio2.strip.${track.id}.input-preamp`}>
+				<div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center'}}>
+					<span style={labelStyle}>IN PRE</span>
+					<span
+						aria-hidden
+						style={{
+							width: 8,
+							height: 8,
+							borderRadius: 2,
+							background: peakDb >= 0 ? '#e5392e' : '#1b1b1d',
+						}}
+					/>
+				</div>
+				<div style={{display: 'flex', alignItems: 'center', gap: 6, marginTop: 4}}>
+					<Knob
+						label={`${track.name} 入力プリアンプ`}
+						value={track.inputPreampPercent}
+						min={0}
+						max={200}
+						step={fineStep ? 1 : 5}
+						resetValue={100}
+						onChange={(v) => set({inputPreampPercent: v})}
+					/>
+					<span style={{fontVariantNumeric: 'tabular-nums', width: 56}}>
+						{track.inputPreampPercent}%
+						<br />
+						<span style={{color: '#9c9c9c'}}>
+							{track.inputPreampPercent === 0
+								? '-∞ dB'
+								: `${(20 * Math.log10(track.inputPreampPercent / 100)).toFixed(1)} dB`}
+						</span>
+					</span>
+				</div>
+			</div>
+
+			{/* Inserts A-J (reference slot rows 18px) */}
+			<div
+				style={{...sectionStyle, height: 196}}
+				aria-label={`${track.name} インサート`}
+				data-flx={`voice.studio2.strip.${track.id}.inserts`}
+			>
+				{track.inserts.map((slot, index) => (
+					<div key={index} style={{display: 'flex', gap: 2, marginTop: 1, alignItems: 'center'}}>
+						<span style={{width: 10, color: '#8f8f8f', fontSize: 10, flex: 'none'}}>
+							{String.fromCharCode(65 + index)}
+						</span>
+						<select
+							className={slot.inactive ? 'studio2-slot slotInactive' : slot.plugin === 'なし' ? 'studio2-slot studio2-slot-empty' : 'studio2-slot'}
+							aria-label={`${track.name} インサート ${index + 1}`}
+							style={{
+								...selectStyle,
+								flex: 1,
+								height: 18,
+								fontSize: 10,
+								padding: '0 4px',
+								background: slot.inactive ? '#2a2a2c' : slot.bypassed ? '#323234' : slot.plugin === 'なし' ? '#1b1b1d' : '#3a3a3d',
+								color: slot.inactive ? '#767676' : slot.bypassed ? '#8a8a8a' : slot.plugin === 'なし' ? '#6f6f6f' : '#e2e2e2',
+								fontStyle: slot.inactive ? 'italic' : 'normal',
+							}}
+							value={slot.plugin}
+							onChange={(event) => {
+								const inserts = track.inserts.map((sl, i) =>
+									i === index ? {...sl, plugin: event.target.value as InsertOption} : sl,
+								);
+								set({inserts});
+							}}
+							data-flx={`voice.studio2.strip.${track.id}.insert-${index}`}
+						>
+							{INSERT_OPTIONS.map((option) => (
+								<option key={option} value={option}>
+									{option === 'なし' ? '—' : option}
+								</option>
+							))}
+						</select>
+						<button
+							type="button"
+							aria-label={`${track.name} インサート ${index + 1} バイパス`}
+							aria-pressed={slot.bypassed}
+							disabled={slot.plugin === 'なし'}
+							onClick={(event) => {
+								const inserts = track.inserts.map((sl, i) =>
+									i === index
+										? event.altKey
+											? {...sl, inactive: !sl.inactive}
+											: {...sl, bypassed: !sl.bypassed}
+										: sl,
+								);
+								set({inserts});
+							}}
+							style={{
+								width: 18,
+								height: 18,
+								background: slot.bypassed ? '#323234' : '#3a3a3d',
+								color: slot.bypassed ? '#8a8a8a' : '#bdbdbd',
+								border: '1px solid #141415',
+								borderRadius: 2,
+								fontSize: 10,
+								cursor: slot.plugin === 'なし' ? 'default' : 'pointer',
+								opacity: slot.plugin === 'なし' ? 0.35 : 1,
+								flex: 'none',
+							}}
+							data-flx={`voice.studio2.strip.${track.id}.insert-${index}-bypass`}
+						>
+							B
+						</button>
+					</div>
+				))}
+			</div>
+
+			{/* Sends (reference slot column; values inline) */}
+			<div
+				style={{...sectionStyle, height: 196}}
+				aria-label={`${track.name} センド`}
+				data-flx={`voice.studio2.strip.${track.id}.sends`}
+			>
+				{isMaster ? (
+					<div style={{...wellStyle, color: '#9c9c9c', height: 18, lineHeight: '18px', padding: '0 4px'}}>
+						Master OUT のみ
+					</div>
+				) : (
+					(
+						[
+							{letter: 'A', name: 'Bus', value: track.sendToBusDb, key: 'sendToBusDb', reset: -60},
+							{letter: 'B', name: 'Master', value: track.sendToMasterDb, key: 'sendToMasterDb', reset: 0},
+						] as const
+					).map((send) => (
+						<div key={send.key} style={{marginTop: 1}}>
+							<div
+								style={{
+									display: 'flex',
+									gap: 2,
+									alignItems: 'center',
+									height: 18,
+									padding: '0 4px',
+									borderRadius: 2,
+									background: send.value <= -60 ? '#1b1b1d' : '#3a3a3d',
+									color: send.value <= -60 ? '#6f6f6f' : '#e2e2e2',
+									fontSize: 10,
+								}}
+							>
+								<span style={{width: 10, color: '#8f8f8f'}}>{send.letter}</span>
+								<span style={{flex: 1, overflow: 'hidden', whiteSpace: 'nowrap'}}>{send.name}</span>
+								<span style={{fontVariantNumeric: 'tabular-nums'}}>{formatDb(send.value)}</span>
+							</div>
+							<input
+								type="range"
+								aria-label={`${track.name} センド ${send.name}`}
+								min={-60}
+								max={12}
+								step={fineStep ? 0.1 : 1}
+								value={send.value}
+								onChange={(event) => set({[send.key]: Number(event.target.value)} as Partial<TrackState>)}
+								onClick={(event) => resetOnAlt(event, {[send.key]: send.reset} as Partial<TrackState>)}
+								style={{width: '100%', height: 14, margin: 0}}
+								data-flx={`voice.studio2.strip.${track.id}.send-${send.name.toLowerCase()}`}
+							/>
+						</div>
+					))
+				)}
+			</div>
+
+			{/* I/O (reference 50px, IN/OUT tags) */}
+			<div style={{...sectionStyle, height: 50}} data-flx={`voice.studio2.strip.${track.id}.io`}>
+				<div style={{display: 'flex', gap: 2, alignItems: 'center', height: 20}}>
+					<span style={{...labelStyle, width: 26, flex: 'none'}}>IN</span>
+					<select
+						aria-label={`${track.name} 入力`}
+						style={{...selectStyle, flex: 1}}
+						value={track.inputSource}
+						onChange={(event) => set({inputSource: event.target.value})}
+						data-flx={`voice.studio2.strip.${track.id}.input`}
+					>
+						{INPUT_SOURCES[track.kind].map((source) => (
+							<option key={source} value={source}>
+								{source}
+							</option>
+						))}
+					</select>
+				</div>
+				<div style={{display: 'flex', gap: 2, alignItems: 'center', height: 20, marginTop: 1}}>
+					<span style={{...labelStyle, width: 26, flex: 'none'}}>OUT</span>
+					<select
+						aria-label={`${track.name} 出力`}
+						style={{...selectStyle, flex: 1}}
+						value={track.outputDest}
+						onChange={(event) => set({outputDest: event.target.value})}
+						data-flx={`voice.studio2.strip.${track.id}.output`}
+					>
+						{OUTPUT_DESTS[track.kind].map((dest) => (
+							<option key={dest} value={dest}>
+								{dest}
+							</option>
+						))}
+					</select>
+				</div>
+			</div>
+
+			{/* Pan: dualPan (L/R knobs) for stereo/bus, single knob otherwise */}
+			<div
+				style={{...sectionStyle, height: 40, display: 'flex', alignItems: 'center', gap: 6}}
+				data-flx={`voice.studio2.strip.${track.id}.pan`}
+			>
+				{track.kind === 'extra-stereo' || track.kind === 'bus' ? (
+					<div className="dualPan" style={{display: 'flex', alignItems: 'center', gap: 4}} data-flx={`voice.studio2.strip.${track.id}.dual-pan`}>
+						<Knob label={`${track.name} Lパン`} value={track.panLeft ?? -50} min={-50} max={50} step={fineStep ? 1 : 5} resetValue={-50} onChange={(v) => set({panLeft: v})} />
+						<Knob label={`${track.name} Rパン`} value={track.panRight ?? 50} min={-50} max={50} step={fineStep ? 1 : 5} resetValue={50} onChange={(v) => set({panRight: v})} />
+						<span style={{fontSize: 9, fontVariantNumeric: 'tabular-nums'}}>{track.panLeft ?? -50}/{track.panRight ?? 50}</span>
+					</div>
+				) : (
+					<>
+						<Knob
+							label={`${track.name} パン`}
+							value={track.pan}
+							min={-50}
+							max={50}
+							step={fineStep ? 1 : 5}
+							resetValue={0}
+							onChange={(v) => set({pan: v})}
+						/>
+						<span style={{width: 32, fontWeight: 700, fontVariantNumeric: 'tabular-nums'}}>
+							{track.pan === 0 ? 'C' : track.pan < 0 ? `L${-track.pan}` : `R${track.pan}`}
+						</span>
+					</>
+				)}
+			</div>
+
+			{/* Fader + meter (reference 176px, scale / fader / 9px meter) */}
+			<div
+				style={{display: 'flex', gap: 2, height: 176, paddingTop: 12, boxSizing: 'border-box', justifyContent: 'center'}}
+				data-flx={`voice.studio2.strip.${track.id}.fader-meter`}
+			>
+				<div
+					aria-hidden
+					style={{
+						width: 22,
+						display: 'flex',
+						flexDirection: 'column',
+						justifyContent: 'space-between',
+						fontSize: 9,
+						color: '#9c9c9c',
+						textAlign: 'right',
+						fontVariantNumeric: 'tabular-nums',
+					}}
+				>
+					{['+12', '+6', '0', '-5', '-10', '-15', '-20', '-30', '-40', '-60'].map((mark) => (
+						<span key={mark} style={mark === '0' ? {color: '#fff', fontWeight: 700} : undefined}>
+							{mark}
+						</span>
+					))}
+				</div>
+				<div style={{width: 32, position: 'relative', overflow: 'hidden', flex: 'none'}}>
+					<div
+						aria-hidden
+						style={{
+							position: 'absolute',
+							left: '50%',
+							top: 0,
+							bottom: 0,
+							width: 3,
+							marginLeft: -1,
+							background: '#141415',
+							boxShadow: 'inset 0 0 0 1px rgba(255,255,255,0.07)',
+						}}
+					/>
+					<input
+						type="range"
+						aria-label={`${track.name} フェーダー`}
+						min={-60}
+						max={12}
+						step={fineStep ? 0.1 : 1}
+						value={track.faderDb}
+						onChange={(event) => set({faderDb: Number(event.target.value)})}
+						onClick={(event) => resetOnAlt(event, {faderDb: 0})}
+						className="studio2-fader"
+						style={{
+							position: 'absolute',
+							width: 150,
+							left: -59,
+							top: 74,
+							transform: 'rotate(-90deg)',
+						}}
+						data-flx={`voice.studio2.strip.${track.id}.fader`}
+					/>
+				</div>
+				<div style={{display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2}}>
+					<span
+						aria-hidden
+						style={{width: 8, height: 8, borderRadius: 2, background: peakDb >= 0 ? '#e5392e' : '#1b1b1d', flex: 'none'}}
+					/>
+					<div
+						role="meter"
+						aria-label={`${track.name} メーター`}
+						aria-valuemin={-60}
+						aria-valuemax={0}
+						aria-valuenow={Math.max(-60, Math.min(0, peakDb))}
+						style={{
+							width: 9,
+							flex: 1,
+							background: 'linear-gradient(180deg,#e5392e 0 1%,#f5c518 1% 10%,#35c759 10% 100%)',
+							border: '1px solid #141415',
+							borderRadius: 0,
+							position: 'relative',
+							overflow: 'hidden',
+						}}
+						data-flx={`voice.studio2.strip.${track.id}.meter`}
+					>
+						<div
+							style={{
+								position: 'absolute',
+								left: 0,
+								right: 0,
+								top: 0,
+								height: `${Math.min(100, Math.max(0, (-peakDb / 60) * 100))}%`,
+								background: '#1b1b1d',
+							}}
+						/>
+						<div
+							aria-hidden
+							style={{
+								position: 'absolute',
+								inset: 0,
+								background:
+									'repeating-linear-gradient(to top, transparent 0 5px, rgba(0,0,0,0.55) 5px 6px)',
+							}}
+						/>
+					</div>
+				</div>
+				<div
+					aria-hidden
+					style={{
+						width: 22,
+						display: 'flex',
+						flexDirection: 'column',
+						justifyContent: 'space-between',
+						fontSize: 9,
+						color: '#9c9c9c',
+						fontVariantNumeric: 'tabular-nums',
+					}}
+				>
+					{['0', '-6', '-12', '-18', '-24', '-30', '-40', '-50', '-60'].map((mark) => (
+						<span key={mark} style={mark === '-6' ? {color: '#f5c518'} : mark === '0' ? {color: '#fff', fontWeight: 700} : undefined}>
+							{mark}
+						</span>
+					))}
+				</div>
+			</div>
+
+			{/* Readout (reference 28px) */}
+			<div
+				style={{height: 28, padding: '3px 0', boxSizing: 'border-box', display: 'flex', gap: 4, alignItems: 'center', justifyContent: 'center'}}
+			>
+				<span
+					style={{
+						...wellStyle,
+						width: 56,
+						height: 22,
+						lineHeight: '22px',
+						padding: '0 4px',
+						textAlign: 'center',
+						fontWeight: 700,
+						fontVariantNumeric: 'tabular-nums',
+					}}
+				>
+					{track.faderDb.toFixed(1)}
+				</span>
+				<span style={{color: '#9c9c9c'}}>dB</span>
+			</div>
+
+			{/* OUT PRE: spec requires output preamp after fader, before mute
+			    (reference has none; spec wins, kept in signal order). */}
+			<div
+				style={{display: 'flex', alignItems: 'center', gap: 6, height: 32}}
+				data-flx={`voice.studio2.strip.${track.id}.output-preamp`}
+			>
+				<span style={labelStyle}>OUT PRE</span>
+				<Knob
+					label={`${track.name} 出力プリアンプ`}
+					value={track.outputPreampPercent}
+					min={0}
+					max={200}
+					step={fineStep ? 1 : 5}
+					resetValue={100}
+					onChange={(v) => set({outputPreampPercent: v})}
+				/>
+				<span style={{fontVariantNumeric: 'tabular-nums'}}>{track.outputPreampPercent}%</span>
+			</div>
+
+			{/* State buttons: OFF / S (Ctrl=SoloSafe) / M / I monitor */}
+			<div
+				style={{display: 'flex', gap: 3, height: 26, paddingTop: 3, boxSizing: 'border-box'}}
+				data-flx={`voice.studio2.strip.${track.id}.mute-solo`}
+			>
+				<button
+					type="button"
+					aria-label={`${track.name} トラックオフ`}
+					aria-pressed={track.off === true}
+					title="トラックオフ（無効化）: 音声停止、設定保持。ミュートとは別"
+					onClick={() => set({off: !track.off})}
+					className={track.off ? 'offActive' : undefined}
+					style={track.off ? {...stateButton(true, '#555558', '#fff'), width: 30} : {...stateButton(false, '#555558', '#fff'), width: 30}}
+					data-flx={`voice.studio2.strip.${track.id}.track-off`}
+				>
+					OFF
+				</button>
+				<button
+					type="button"
+					aria-label={`${track.name} ソロ（CtrlでSoloSafe）`}
 					aria-pressed={track.soloed}
 					disabled={isMaster}
-					onClick={() => set({soloed: !track.soloed})}
+					onClick={(event) => {
+						if (event.ctrlKey || event.metaKey) set({soloSafe: !track.soloSafe});
+						else set({soloed: !track.soloed});
+					}}
+					className={track.soloSafe ? 'safeActive' : undefined}
 					style={{
-						flex: 1,
-						height: 24,
-						background: track.soloed ? '#2e7d32' : '#26262a',
-						color: '#e8e8e8',
-						border: '1px solid #3a3a3e',
-						borderRadius: 2,
-						fontWeight: 700,
-						cursor: isMaster ? 'default' : 'pointer',
+						...stateButton(track.soloed, '#f5c518', '#161616'),
 						opacity: isMaster ? 0.35 : 1,
+						boxShadow: track.soloSafe ? 'inset 0 0 0 2px #4da3ff' : undefined,
+					borderColor: track.soloed ? '#e8c832' : '#141415',
 					}}
 					data-flx={`voice.studio2.strip.${track.id}.solo`}
 				>
 					S
 				</button>
+				<button
+					type="button"
+					aria-label={`${track.name} ミュート`}
+					aria-pressed={track.muted}
+					onClick={() => set({muted: !track.muted})}
+					style={stateButton(track.muted, '#e08a1e', '#161616')}
+					data-flx={`voice.studio2.strip.${track.id}.mute`}
+				>
+					M
+				</button>
+				<button
+					type="button"
+					aria-label={`${track.name} 入力モニター`}
+					aria-pressed={track.monitor === true}
+					onClick={() => set({monitor: !track.monitor})}
+					style={stateButton(track.monitor === true, '#35c759', '#0c2416')}
+					data-flx={`voice.studio2.strip.${track.id}.monitor`}
+				>
+					I
+				</button>
+			</div>
+
+			{/* Name plate: bottom full-bleed kind-color band (reference) */}
+			<div
+				style={{
+					height: 24,
+					margin: '4px -4px -4px',
+					padding: '4px 3px',
+					boxSizing: 'border-box',
+					background: kindColor,
+					color: isMaster ? '#fff' : '#101012',
+					fontSize: 11,
+					fontWeight: 700,
+					lineHeight: '16px',
+					textAlign: 'center',
+					overflow: 'hidden',
+					whiteSpace: 'nowrap',
+					textOverflow: 'ellipsis',
+				}}
+				data-flx={`voice.studio2.strip.${track.id}.name`}
+			>
+				{track.name}
 			</div>
 		</div>
 	);
@@ -555,12 +1495,12 @@ const PluginEditor: React.FC<{tracks: Array<TrackState>}> = ({tracks}) => {
 	};
 	return (
 		<div
-			style={{minHeight: 120, background: '#1d1d20', borderRadius: 6, padding: 10, color: '#d7d7d7', marginTop: 8}}
+			style={{minHeight: 120, background: '#2b2b2d', borderRadius: 4, padding: 10, color: '#d9d9d9', border: '1px solid rgba(255,255,255,0.14)', marginTop: 8}}
 			data-flx="voice.studio2.plugin-editor"
 		>
 			<div style={{fontWeight: 700, marginBottom: 6}}>プラグイン編集（iEQ / iGATE / iCOMP / iLIMIT / VST3）</div>
 			{active.length === 0 ? (
-				<div style={{color: '#9a9aa0', fontSize: 12}}>
+				<div style={{color: '#9c9c9c', fontSize: 12}}>
 					インサートにプラグインを選ぶと、ここに編集画面が表示されます。VST3 は WaveShell 内プラグインを個別列挙し、レイテンシを表示します。
 				</div>
 			) : (
@@ -570,6 +1510,28 @@ const PluginEditor: React.FC<{tracks: Array<TrackState>}> = ({tracks}) => {
 							{track.name} インサート{index + 1}: {slot.plugin}
 							{slot.bypassed ? '（バイパス中）' : ''}
 							{slot.plugin === 'VST3' ? ' / レイテンシ: カタログ申告値を表示（下記VST3カタログ）' : ''}
+						</div>
+						<div style={{display: 'flex', gap: 8, alignItems: 'center', fontSize: 11, height: 22}}>
+							<span style={{fontWeight: 800}}>IN</span>
+							<span className="paramIoTrack" role="meter" aria-label="Input level" style={{flex: 'none', width: 52, height: 8, background: '#141416', border: '1px solid rgba(255,255,255,0.14)', overflow: 'hidden'}}>
+								<span className="paramIoFill" style={{display: 'block', width: '100%', height: '100%', background: 'var(--status-online, #30d158)', transformOrigin: 'left center', transform: slot.bypassed || slot.inactive ? 'scaleX(0)' : 'scaleX(0.5)'}} />
+							</span>
+							<span style={{fontWeight: 800}}>OUT</span>
+							<span className="paramIoTrack" role="meter" aria-label="Output level" style={{flex: 'none', width: 52, height: 8, background: '#141416', border: '1px solid rgba(255,255,255,0.14)', overflow: 'hidden'}}>
+								<span className="paramIoFill" style={{display: 'block', width: '100%', height: '100%', background: 'var(--status-online, #30d158)', transformOrigin: 'left center', transform: slot.bypassed || slot.inactive ? 'scaleX(0)' : 'scaleX(0.5)'}} />
+							</span>
+							<span style={{fontWeight: 800}}>GR</span>
+							<span className="paramGrTrack" role="meter" aria-label="Gain reduction" style={{flex: 1, minWidth: 64, height: 10, background: '#141416', border: '1px solid rgba(255,255,255,0.14)', overflow: 'hidden'}}>
+								<span className="paramGrFill" style={{display: 'block', width: '100%', height: '100%', background: '#e8a13a', transformOrigin: 'left center', transform: 'scaleX(0)'}} />
+							</span>
+							<button type="button" aria-pressed={!slot.bypassed}
+								className={!slot.bypassed ? 'miniToggle miniToggleActive' : 'miniToggle'}
+								style={!slot.bypassed
+									? {minHeight: 22, borderRadius: 2, background: '#274b73', border: '1px solid #4da3ff', color: '#d6e8ff', cursor: 'pointer'}
+									: {minHeight: 22, borderRadius: 2, background: '#3a3a3d', border: '1px solid #141415', color: '#bdbdbd', cursor: 'pointer'}}
+								data-flx={`voice.studio2.plugin-editor.${track.id}.${index}.active`}>
+								有効
+							</button>
 						</div>
 						{(PLUGIN_PARAMS[slot.plugin] ?? []).map((param) => {
 							const key = `${track.id}.${index}.${slot.plugin}.${param.id}`;
@@ -647,11 +1609,11 @@ const PttIndicator: React.FC = () => {
 				height: 22,
 				lineHeight: '22px',
 				textAlign: 'center',
-				borderRadius: 4,
+				borderRadius: 2,
 				fontWeight: 700,
-				background: pressed ? '#2e7d32' : '#26262a',
-				color: '#fff',
-				border: '1px solid #3a3a3e',
+				background: pressed ? '#35c759' : '#3a3a3d',
+				color: pressed ? '#0c2416' : '#d9d9d9',
+				border: '1px solid #141415',
 			}}
 			data-flx="voice.studio2.ptt-indicator"
 		>
@@ -694,6 +1656,28 @@ export const StudioPanel: React.FC = () => {
 			}}
 			data-flx="voice.studio2.panel"
 		>
+			<style>{`
+.studio2-fader{-webkit-appearance:none;appearance:none;background:transparent;height:26px}
+.studio2-fader::-webkit-slider-runnable-track{background:transparent}
+.studio2-fader::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:26px;border-radius:2px;background:#4b4b4e;border:1px solid #101011;box-shadow:inset 0 12px 0 -11px #f2f2f2;cursor:grab}
+.studio2-fader:hover::-webkit-slider-thumb{background:#5a5a5e}
+.studio2-fader:active::-webkit-slider-thumb{background:#6a6a6e;outline:1px solid #d9d9d9}
+.studio2-fader::-moz-range-track{background:transparent}
+.studio2-fader::-moz-range-thumb{width:18px;height:26px;border-radius:2px;background:#4b4b4e;border:1px solid #101011;cursor:grab}
+.studio2-fader:hover::-moz-range-thumb{background:#5a5a5e}
+.studio2-fader:active::-moz-range-thumb{background:#6a6a6e}
+.studio2-slot-empty:hover{background:#222224 !important}
+.studio2-slot:hover{background:#454548 !important}
+.studio2-slot.slotInactive{color:#767676;background:#2a2a2c;font-style:italic}
+.miniToggle{min-height:22px;border-radius:2px;background:#3a3a3d}
+.miniToggleActive{background:#274b73;border-color:#4da3ff;color:#d6e8ff}
+.safeActive{box-shadow:inset 0 0 0 2px #4da3ff}
+.offActive{background:#555558;border-color:#777;color:#fff}
+.paramIoTrack{background:#141416}
+.paramGrFill{background:#e8a13a}
+[data-flx="voice.studio2.panel"]{--mixer-ok:var(--status-online,#30d158);--mixer-warn:var(--status-idle,#ffb340);--mixer-danger:var(--status-danger,#ff453a);--mixer-accent:var(--brand-primary,#5865f2);--mixer-surface:var(--background-primary,#121214);--mixer-surface-deep:var(--background-primary,#17181c)}
+[data-kind="daw"] [data-flx$=".name"]{background:#9b6dd6}
+`}</style>
 			<div
 				style={{
 					height: 44,
@@ -716,20 +1700,20 @@ export const StudioPanel: React.FC = () => {
 					<button type="button" data-flx="voice.studio2.app-audio" disabled={!engineOn} onClick={() => void studioEngine.connectAppAudio()}>追加入力へアプリ音声を接続</button>
 					<span>{engineOn ? (studioEngine.mode === 'publish' ? 'エンジン稼働中: Master OUTを送信中' : 'エンジン稼働中: プレビュー') : 'エンジン停止中（直接マイク送信）'}</span>
 				</div>
-				<div style={{color: '#9a9aa0', fontSize: 12}}>
+				<div style={{color: '#9c9c9c', fontSize: 12}}>
 					48kHz ステレオ / 送信は Master OUT のみ / Alt+クリックでリセット、Shift で微調整
 				</div>
 			</div>
 			<div
 				style={{
 					display: 'flex',
-					gap: 8,
+					gap: 0,
 					overflowX: 'auto',
-					paddingBottom: 8,
-					background: '#171719',
-					borderRadius: 6,
-					padding: 8,
+					background: '#262628',
+					borderRadius: 0,
+					padding: 0,
 					boxSizing: 'border-box',
+					scrollbarGutter: 'stable',
 				}}
 				data-flx="voice.studio2.panel.strips"
 			>

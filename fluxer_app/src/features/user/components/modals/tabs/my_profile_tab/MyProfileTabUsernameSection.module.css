@@ -20,16 +20,3 @@
 		align-items: center;
 	}
 }
-
-.premiumButton {
-	display: none;
-	color: var(--text-primary);
-	transition: opacity 0.15s;
-	cursor: pointer;
-}
-
-@container app-viewport (min-width: 40rem) {
-	.premiumButton {
-		display: block;
-	}
-}

@@ -105,16 +105,6 @@ const NotificationsPage = createNamedLoadableComponent<AppRouteComponentProps>({
 	displayName: 'NotificationsPage',
 	load: async () => (await import('@app/features/notification/components/pages/NotificationsPage')).NotificationsPage,
 });
-const PlutoniumPageLayout = createNamedLoadableComponent<AppRouteComponentProps>({
-	displayName: 'PlutoniumPageLayout',
-	load: async () =>
-		(await import('@app/features/premium/components/plutonium_page/PlutoniumPageLayout')).PlutoniumPageLayout,
-});
-const OperatorPassRoutePage = createNamedLoadableComponent<AppRouteComponentProps>({
-	displayName: 'OperatorPassRoutePage',
-	load: async () =>
-		(await import('@app/features/premium/components/operator_pass/OperatorPassRoutePage')).OperatorPassRoutePage,
-});
 const StatusChangeBottomSheet = createNamedLoadableComponent<AppRouteComponentProps>({
 	displayName: 'StatusChangeBottomSheet',
 	load: async () =>
@@ -286,34 +276,6 @@ const legacyDiscoverRoute = createRoute({
 	path: Routes.LEGACY_DISCOVER,
 	onEnter: () => new Redirect(Routes.DISCOVER),
 });
-const plutoniumRoute = createRoute({
-	getParentRoute: () => guildsLayoutRoute,
-	id: 'plutonium',
-	path: Routes.PLUTONIUM,
-	preload: PlutoniumPageLayout.preload,
-	component: () => (
-		<DMLayout data-flx="app.router.app-routes.dm-layout--plutonium">
-			<PlutoniumPageLayout data-flx="app.router.app-routes.plutonium-page-layout" />
-		</DMLayout>
-	),
-});
-const legacyPlutoniumRoute = createRoute({
-	getParentRoute: () => guildsLayoutRoute,
-	id: 'legacyPlutonium',
-	path: Routes.LEGACY_PLUTONIUM,
-	onEnter: () => new Redirect(Routes.PLUTONIUM),
-});
-const operatorPassRoute = createRoute({
-	getParentRoute: () => guildsLayoutRoute,
-	id: 'operatorPass',
-	path: Routes.OPERATOR_PASS,
-	preload: OperatorPassRoutePage.preload,
-	component: () => (
-		<DMLayout data-flx="app.router.app-routes.dm-layout--operator-pass">
-			<OperatorPassRoutePage data-flx="app.router.app-routes.operator-pass-route-page" />
-		</DMLayout>
-	),
-});
 const userProfileRoute = createRoute({
 	getParentRoute: () => appLayoutRoute,
 	id: 'userProfile',
@@ -461,9 +423,6 @@ export const appRouteTree = appLayoutRoute.addChildren([
 		meRoute,
 		discoverRoute,
 		legacyDiscoverRoute,
-		plutoniumRoute,
-		legacyPlutoniumRoute,
-		operatorPassRoute,
 		favoritesRoute.addChildren([favoritesChannelRoute]),
 		channelsRoute.addChildren([membersRoute, rolesRoute, channelRoute.addChildren([messageRoute, threadPanelRoute])]),
 	]),

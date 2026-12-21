@@ -61,8 +61,7 @@ export const KeyboardModeListener = observer(() => {
 			path.startsWith(Routes.VERIFY_EMAIL) ||
 			path.startsWith(Routes.AUTHORIZE_IP) ||
 			path.startsWith(Routes.OAUTH_AUTHORIZE) ||
-			path.startsWith('/invite/') ||
-			path.startsWith('/gift/')
+			path.startsWith('/invite/')
 		);
 	}, [location.pathname]);
 	useEffect(() => {

@@ -721,7 +721,6 @@ export default () => {
 						'@app/features/messaging/components/modals/MessageCrosspostConfirmModal$',
 						'@app/features/auth/components/modals/ClaimAccountModal$',
 						'@app/features/auth/components/modals/RecoveryKitModal$',
-						'@app/features/premium/components/modals/GiftPlutoniumModal$',
 						'@app/features/voice/components/bottomsheets/VoiceParticipantBottomSheet$',
 						'@app/features/guild/components/bottomsheets/GuildHeaderBottomSheet$',
 						'@app/features/ui/action_menu/GuildFolderContextMenu$',
@@ -735,7 +734,6 @@ export default () => {
 						'@app/features/guild/components/modals/GuildFolderSettingsModal$',
 						'@app/features/app/components/dialogs/ConfirmModal$',
 						'@app/features/auth/components/modals/OAuthAuthorizeModal$',
-						'@app/features/premium/components/PremiumCheckoutReturnWatcher$',
 						'@app/features/channel/components/EmojiPicker$',
 						'@app/features/channel/components/StickersPicker$',
 						'@app/features/channel/components/pickers/gif/GifPicker$',
@@ -781,14 +779,6 @@ export default () => {
 						wrappedContextRegExp: /^\b\B$/u,
 						exprContextCritical: false,
 						wrappedContextCritical: false,
-					},
-				},
-				{
-					test: /[\\/]@sapphi-red[\\/]web-noise-suppressor[\\/]dist[\\/][^\\/]+[\\/]workletProcessor\.js$/,
-					type: 'asset/resource',
-					use: [{loader: path.join(ROOT_DIR, 'scripts/build/rspack/noise-suppressor-worklet-loader.cjs')}],
-					generator: {
-						filename: isProduction ? 'assets/[contenthash:16].worklet.js' : 'assets/[name].[hash].worklet.js',
 					},
 				},
 				{
@@ -1113,15 +1103,6 @@ export default () => {
 								priority: 54,
 								reuseExistingChunk: true,
 								enforce: true,
-								chunks: (chunk) => !chunk.canBeInitial() && !isWorkerPath({chunk}),
-							},
-							plutoniumAtom: {
-								test: /[\\/]node_modules[\\/]three[\\/]/,
-								name: 'plutonium-atom',
-								priority: 54,
-								reuseExistingChunk: true,
-								enforce: true,
-								maxAsyncSize: Number.POSITIVE_INFINITY,
 								chunks: (chunk) => !chunk.canBeInitial() && !isWorkerPath({chunk}),
 							},
 							editor: {

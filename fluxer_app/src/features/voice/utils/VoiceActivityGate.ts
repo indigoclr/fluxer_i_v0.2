@@ -27,9 +27,7 @@ export interface VoiceInputLevel {
 export function loadVoiceActivityGate(context: AudioContext, signal: AbortSignal): Promise<void> {
 	let pending = modules.get(context);
 	if (!pending) {
-		pending = import('@app/features/voice/utils/noise_suppression/NoiseSuppressionWorkletAssets').then((assets) =>
-			context.audioWorklet.addModule(assets.VOICE_GATE_WORKLET_URL),
-		);
+		pending = context.audioWorklet.addModule(new URL('./voiceGateProcessor.worklet.js', import.meta.url).href);
 		modules.set(context, pending);
 		void pending.catch(() => {
 			if (modules.get(context) === pending) modules.delete(context);

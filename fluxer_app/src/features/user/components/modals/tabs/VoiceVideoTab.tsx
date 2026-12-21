@@ -113,26 +113,26 @@ const ShareControls: React.FC = () => {
 		<div data-flx="user.voice-video-tab.share-controls">
 			<div style={row}>
 				<strong style={{width: 110}}>画面共有</strong>
-				<select value={source} onChange={(e) => setSource(e.target.value)} aria-label="画面共有ソース">
+				<select style={{minHeight: 44, padding: '10px 16px', borderRadius: 8, border: '1px solid var(--background-modifier-accent)', background: 'var(--background-secondary)', color: 'var(--text-primary)', fontSize: 14}} value={source} onChange={(e) => setSource(e.target.value)} aria-label="画面共有ソース">
 					<option>画面全体</option>
 					<option>ウィンドウ</option>
 					<option>範囲共有（リージョン）</option>
 				</select>
-				<button type="button" onClick={() => void startScreen()}>画面共有を開始</button>
-				<button type="button" onClick={stopShare}>停止</button>
+				<button type="button" style={{minHeight: 36, padding: '7px 12px', borderRadius: 8, border: '1px solid var(--background-modifier-accent)', background: 'var(--background-secondary)', color: 'var(--text-primary)', fontSize: 13, fontWeight: 600, cursor: 'pointer'}} onClick={() => void startScreen()}>画面共有を開始</button>
+				<button type="button" style={{minHeight: 36, padding: '7px 12px', borderRadius: 8, border: '1px solid var(--background-modifier-accent)', background: 'var(--background-secondary)', color: 'var(--text-primary)', fontSize: 13, fontWeight: 600, cursor: 'pointer'}} onClick={stopShare}>停止</button>
 			</div>
 			<div style={row}>
 				<strong style={{width: 110}}>音声共有</strong>
-				<select value={audioSource} onChange={(e) => setAudioSource(e.target.value)} aria-label="音声共有ソース">
+				<select style={{minHeight: 44, padding: '10px 16px', borderRadius: 8, border: '1px solid var(--background-modifier-accent)', background: 'var(--background-secondary)', color: 'var(--text-primary)', fontSize: 14}} value={audioSource} onChange={(e) => setAudioSource(e.target.value)} aria-label="音声共有ソース">
 					<option>アプリ音声</option>
 					<option>入力デバイス</option>
 					<option>出力デバイス</option>
 				</select>
-				<button type="button" onClick={() => void startAudio()}>
+				<button type="button" style={{minHeight: 36, padding: '7px 12px', borderRadius: 8, border: '1px solid var(--background-modifier-accent)', background: 'var(--background-secondary)', color: 'var(--text-primary)', fontSize: 13, fontWeight: 600, cursor: 'pointer'}} onClick={() => void startAudio()}>
 					音声共有を開始
 				</button>
 			</div>
-			<div style={{height: 24, minHeight: 24, color: '#9a9aa0', fontSize: 12}} data-flx="user.voice-video-tab.share-status">
+			<div style={{height: 24, minHeight: 24, color: 'var(--text-secondary)', fontSize: 14}} data-flx="user.voice-video-tab.share-status">
 				状態: {status} / 範囲共有はリージョンキャプチャ方式 / アプリ音声も選択できます
 			</div>
 		</div>
@@ -192,9 +192,9 @@ const VoiceVideoSections: React.FC = () => {
 						style={{
 							height: 32,
 							padding: '0 14px',
-							borderRadius: 6,
-							border: '1px solid rgba(128,128,128,0.45)',
-							background: panel === tab.id ? 'rgba(128,128,128,0.25)' : 'transparent',
+							borderRadius: 8,
+							border: '1px solid var(--background-modifier-accent)',
+							background: panel === tab.id ? 'var(--background-secondary)' : 'transparent', color: 'var(--text-primary)', fontSize: 13, fontWeight: 600,
 							color: 'inherit',
 							fontWeight: panel === tab.id ? 700 : 400,
 							cursor: 'pointer',

@@ -27,7 +27,6 @@ import {
 } from '@app/features/app/components/dialogs/shared/SettingsModalLayout';
 import {
 	BACK_TO_SETTINGS_DESCRIPTOR,
-	DONATE_DESCRIPTOR,
 	OPENS_IN_BROWSER_DESCRIPTOR,
 	SEARCH_SETTINGS_PLACEHOLDER_DESCRIPTOR,
 	SIGN_OUT_DESCRIPTOR,
@@ -39,7 +38,6 @@ import {remFromPx} from '@app/features/theme/layout/RemFromPx';
 import {Button} from '@app/features/ui/button/Button';
 import * as ModalCommands from '@app/features/ui/commands/ModalCommands';
 import {modal} from '@app/features/ui/commands/ModalCommands';
-import {MentionBadgeAnimated} from '@app/features/ui/components/MentionBadge';
 import {StatusAwareAvatar} from '@app/features/ui/components/StatusAwareAvatar';
 import {ArrowLeftIcon, ArrowRightIcon, CaretRightIcon} from '@app/features/ui/icons/DirectionalIcons';
 import SettingsSidebar from '@app/features/ui/state/SettingsSidebar';
@@ -99,7 +97,6 @@ import {Trans, useLingui} from '@lingui/react/macro';
 import {
 	ArrowSquareOutIcon,
 	ChatCircleDotsIcon,
-	HandHeartIcon,
 	PencilIcon,
 	SignOutIcon,
 	SparkleIcon,
@@ -379,8 +376,7 @@ export const DesktopSettingsView: React.FC<DesktopSettingsViewProps> = observer(
 		};
 		const patchNotesUrl = Routes.patchNotes();
 		const feedbackUrl = Routes.feedback();
-		const donateUrl = Routes.donate();
-		const handleTabSelect = (tabType: UserSettingsTabType) => {
+			const handleTabSelect = (tabType: UserSettingsTabType) => {
 			if (checkUnsavedChanges()) return;
 			onTabSelect(tabType);
 			setSearchQuery('');
@@ -636,17 +632,6 @@ export const DesktopSettingsView: React.FC<DesktopSettingsViewProps> = observer(
 																	label={
 																		<div className={styles.tabLabel} data-flx="app.desktop-settings-view.tab-label">
 																			<span data-flx="app.desktop-settings-view.span">{tab.label}</span>
-																			{tab.type === 'gift_inventory' && currentUser?.hasUnreadGiftInventory && (
-																				<span
-																					className={styles.badgeContainer}
-																					data-flx="app.desktop-settings-view.badge-container"
-																				>
-																					<MentionBadgeAnimated
-																						mentionCount={currentUser.unreadGiftInventoryCount ?? 1}
-																						data-flx="app.desktop-settings-view.mention-badge-animated"
-																					/>
-																				</span>
-																			)}
 																		</div>
 																	}
 																	selected={isSelected}
@@ -704,20 +689,6 @@ export const DesktopSettingsView: React.FC<DesktopSettingsViewProps> = observer(
 													}
 													onClick={() => void openExternalUrl(feedbackUrl)}
 													data-flx="app.desktop-settings-view.settings-modal-sidebar-item.submit-feedback"
-												/>
-											)}
-											{donateUrl && (
-												<SettingsModalSidebarItem
-													icon={HandHeartIcon}
-													label={
-														<ExternalSidebarItemLabel
-															label={i18n._(DONATE_DESCRIPTOR)}
-															hint={i18n._(OPENS_IN_BROWSER_DESCRIPTOR)}
-															data-flx="app.desktop-settings-view.donate-label"
-														/>
-													}
-													onClick={() => void openExternalUrl(donateUrl)}
-													data-flx="app.desktop-settings-view.settings-modal-sidebar-item.donate"
 												/>
 											)}
 											<SettingsModalSidebarItem

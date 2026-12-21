@@ -12,7 +12,7 @@ import type React from 'react';
 
 const HAVING_FUN_DESCRIPTOR = msg({
 	message: 'Having fun?',
-	comment: 'Friendly tagline shown on a Fluxer-branded button or upsell.',
+	comment: 'Friendly tagline shown on a Fluxer-branded button.',
 });
 const logger = new Logger('Modal');
 const MAX_INERT_FOCUS_RETRY_FRAMES = 120;

@@ -68,7 +68,6 @@ catalog:
   '@rspack/cli': 2.3.6
   '@rspack/core': 2.3.6
   '@rspack/dev-server': 2.2.3
-  '@sapphi-red/web-noise-suppressor': 0.4.0
   '@simplewebauthn/browser': 14.0.0
   '@simplewebauthn/server': 14.1.0
   '@svgr/webpack': 8.1.0

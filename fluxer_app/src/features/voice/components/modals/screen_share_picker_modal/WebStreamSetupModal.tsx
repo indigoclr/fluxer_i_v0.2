@@ -2,8 +2,6 @@
 
 import * as Modal from '@app/features/app/components/dialogs/Modal';
 import {Logger} from '@app/features/platform/utils/AppLogger';
-import * as PremiumModalCommands from '@app/features/premium/commands/PremiumModalCommands';
-import {shouldShowPremiumFeatures} from '@app/features/premium/utils/PremiumUtils';
 import {Button} from '@app/features/ui/button/Button';
 import * as ModalCommands from '@app/features/ui/commands/ModalCommands';
 import {Switch} from '@app/features/ui/components/form/FormSwitch';
@@ -34,7 +32,6 @@ import {
 import type {I18n} from '@lingui/core';
 import {msg} from '@lingui/core/macro';
 import {useLingui} from '@lingui/react/macro';
-import {AtomIcon} from '@phosphor-icons/react';
 import {clsx} from 'clsx';
 import {observer} from 'mobx-react-lite';
 import {useCallback, useState} from 'react';
@@ -110,28 +107,14 @@ function getModeTitle(i18n: I18n, mode: StreamingMode): string {
 }
 
 function applyQualityWrite(write: StreamSettingsQualityWrite): void {
-	if (write.kind === 'premium') {
-		PremiumModalCommands.open();
-		return;
-	}
 	if (write.kind === 'write') {
 		VoiceSettingsCommands.update(write.patch);
 	}
 }
 
-const PremiumIcon = () => (
-	<AtomIcon
-		weight="fill"
-		className={styles.premiumIcon}
-		aria-hidden={true}
-		data-flx="voice.web-stream-setup-modal.premium-icon"
-	/>
-);
-
 export const WebStreamSetupModal = observer(() => {
 	const {i18n} = useLingui();
 	const caps = useVideoQualityCaps();
-	const showPremiumFeatures = shouldShowPremiumFeatures();
 	const supportsAudio = supportsDesktopScreenShareAudioCapture();
 	const [shareAudio, setShareAudio] = useState(true);
 	const [starting, setStarting] = useState(false);
@@ -148,22 +131,14 @@ export const WebStreamSetupModal = observer(() => {
 		hintSetting: VoiceSettings.getScreenShareContentHint(),
 		bitrate: VoiceSettings.getScreenShareBitrateBudget(),
 	});
-	const menuState = selectStreamSettingsQualityMenuState({quality, target, showPremiumFeatures});
+	const menuState = selectStreamSettingsQualityMenuState({quality, target});
 	const resolutionTabs: Array<SegmentedTab<OfferedScreenShareResolution>> = menuState.resolutions.map((option) => ({
 		id: option.value,
 		label: getResolutionLabel(i18n, option.value),
-		icon:
-			showPremiumFeatures && option.locked ? (
-				<PremiumIcon data-flx="voice.screen-share-picker-modal.web-stream-setup-modal.resolution-tabs.premium-icon" />
-			) : undefined,
 	}));
 	const frameRateTabs: Array<SegmentedTab<string>> = menuState.frameRates.map((option) => ({
 		id: String(option.value),
 		label: i18n.number(option.value),
-		icon:
-			showPremiumFeatures && option.locked ? (
-				<PremiumIcon data-flx="voice.screen-share-picker-modal.web-stream-setup-modal.frame-rate-tabs.premium-icon" />
-			) : undefined,
 	}));
 	const selectedResolution = menuState.resolutions.find((option) => option.selected);
 	const selectedFrameRate = menuState.frameRates.find((option) => option.selected);

@@ -231,11 +231,10 @@ async function loadSignedInApp(): Promise<SignedInAppModules> {
 		Promise.all([
 			loadLazyModule(() => import('@app/features/messaging/utils/markdown/parser/MarkdownParserWasm')),
 			loadLazyModule(() => import('@app/features/invite/utils/InviteUtils')),
-			loadLazyModule(() => import('@app/features/gift/utils/GiftCodeUtils')),
 			loadLazyModule(() => import('@app/features/theme/utils/ThemeUtils')),
 		]).then(
-			([{loadMarkdownParserWasm, setBareLinkBaseSource}, {inviteLinkBases}, {giftLinkBases}, {themeLinkBases}]) => {
-				setBareLinkBaseSource(() => [...inviteLinkBases(), ...giftLinkBases(), ...themeLinkBases()]);
+			([{loadMarkdownParserWasm, setBareLinkBaseSource}, {inviteLinkBases}, {themeLinkBases}]) => {
+				setBareLinkBaseSource(() => [...inviteLinkBases(), ...themeLinkBases()]);
 				return loadMarkdownParserWasm();
 			},
 		),

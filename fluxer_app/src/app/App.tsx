@@ -85,11 +85,6 @@ const IncomingCallManager = createNamedLoadableComponent<Record<string, never>>(
 	displayName: 'IncomingCallManager',
 	load: async () => (await import('@app/features/voice/components/IncomingCallManager')).IncomingCallManager,
 });
-const PremiumCheckoutReturnWatcher = createNamedLoadableComponent<Record<string, never>>({
-	displayName: 'PremiumCheckoutReturnWatcher',
-	load: async () =>
-		(await import('@app/features/premium/components/PremiumCheckoutReturnWatcher')).PremiumCheckoutReturnWatcher,
-});
 
 const logger = new Logger('App');
 
@@ -287,7 +282,6 @@ export const App = observer((): React.ReactElement => {
 	return (
 		<AppI18nProvider i18n={i18n}>
 			<IconContext.Provider value={{color: 'currentColor', weight: 'fill'}}>
-				<PremiumCheckoutReturnWatcher data-flx="app.app.premium-checkout-return-watcher" />
 				<DndContext data-flx="app.app.dnd-context">
 					<RouterProvider router={router}>
 						<AppWrapper data-flx="app.app.app-wrapper">

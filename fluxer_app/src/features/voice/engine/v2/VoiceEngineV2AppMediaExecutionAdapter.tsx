@@ -98,17 +98,10 @@ import {
 	buildCameraPublishOptions,
 	findVideoPublishCodecPolicyViolation,
 } from '@app/features/voice/utils/CodecCapabilityDetector';
-import {awaitMicrophoneSessionWarmup} from '@app/features/voice/utils/noise_suppression/DeepFilter';
-import NoiseSuppressionAvailability from '@app/features/voice/utils/noise_suppression/NoiseSuppressionAvailability';
-import {readCaptureNoiseSuppressionBackend} from '@app/features/voice/utils/noise_suppression/NoiseSuppressionRuntime';
 import {applyBackgroundProcessor, clearCameraVideoProcessor} from '@app/features/voice/utils/VideoBackgroundProcessor';
 import {readVoiceInputProcessor, VoiceInputTrackProcessor} from '@app/features/voice/utils/VoiceInputProcessor';
 import {isVoiceSpeakPermissionDenied} from '@app/features/voice/utils/VoicePermissionUtils';
-import {
-	applyContentHintToTrack,
-	type ResolvedVoiceProcessing,
-	resolveVoiceProcessingFromStateForDeviceLabel,
-} from '@app/features/voice/utils/VoiceProcessingProfile';
+import {type ResolvedVoiceProcessing, resolveVoiceProcessingFromState} from '@app/features/voice/utils/VoiceProcessingProfile';
 import {NO_MICROPHONE_FOUND_DESCRIPTOR} from '@app/features/voice/utils/VoiceSharedMessageDescriptors';
 import {resolveVoiceChannelBitrate} from '@fluxer/constants/src/GuildConstants';
 import type {
@@ -155,9 +148,9 @@ function readConstraintValue<T>(constraint: T | {exact?: T; ideal?: T} | undefin
 function microphoneCaptureMatches(constraints: MediaTrackConstraints, options: AudioCaptureOptions): boolean {
 	return (
 		readConstraintValue(constraints.deviceId) === readConstraintValue(options.deviceId) &&
-		readConstraintValue(constraints.echoCancellation) === readConstraintValue(options.echoCancellation) &&
-		readConstraintValue(constraints.noiseSuppression) === readConstraintValue(options.noiseSuppression) &&
-		readConstraintValue(constraints.autoGainControl) === readConstraintValue(options.autoGainControl)
+		readConstraintValue(constraints.echoCancellation) === false &&
+		readConstraintValue(constraints.noiseSuppression) === false &&
+		readConstraintValue(constraints.autoGainControl) === false
 	);
 }
 
@@ -570,15 +563,9 @@ class VoiceEngineV2AppMediaExecutionAdapter extends Store {
 		return inputDevices[0].deviceId;
 	}
 
-	private resolveActiveInputDeviceLabel(): string | null {
-		const deviceId = this.resolveInputDeviceId();
-		const {inputDevices} = VoiceDevicePermissionState.getState();
-		const device = inputDevices.find((d) => d.deviceId === deviceId);
-		return device?.label || null;
-	}
 
 	private resolveActiveMicrophoneProfile(): ResolvedVoiceProcessing {
-		return resolveVoiceProcessingFromStateForDeviceLabel(VoiceSettings, this.resolveActiveInputDeviceLabel());
+		return resolveVoiceProcessingFromState(VoiceSettings);
 	}
 
 	private resolveMicrophoneChannelBitrate(channelId: string | null): number {
@@ -595,9 +582,9 @@ class VoiceEngineV2AppMediaExecutionAdapter extends Store {
 		const stereo = sendsStereoMicrophone(this.resolveMicrophoneChannelBitrate(channelId), profile.stereoCapture);
 		return {
 			deviceId: options.deviceId ?? this.resolveInputDeviceId(),
-			echoCancellation: options.echoCancellation ?? profile.echoCancellation,
-			noiseSuppression: options.noiseSuppression ?? profile.browserNoiseSuppression,
-			autoGainControl: options.autoGainControl ?? profile.autoGainControl,
+			echoCancellation: false,
+			noiseSuppression: false,
+			autoGainControl: false,
 			voiceIsolation: false,
 			...(stereo ? {channelCount: {ideal: 2}} : {}),
 		};
@@ -682,12 +669,6 @@ class VoiceEngineV2AppMediaExecutionAdapter extends Store {
 			return;
 		}
 		const processor = readVoiceInputProcessor(audioTrack);
-		const browserNoiseSuppressionTurnsOff =
-			readConstraintValue(audioTrack.constraints.noiseSuppression) === true &&
-			this.getMicrophoneCaptureOptions().noiseSuppression === false;
-		if (browserNoiseSuppressionTurnsOff) {
-			await processor?.configure();
-		}
 		const captureOptions = this.getMicrophoneCaptureOptions();
 		if (!microphoneCaptureMatches(audioTrack.constraints, captureOptions)) {
 			try {
@@ -702,28 +683,10 @@ class VoiceEngineV2AppMediaExecutionAdapter extends Store {
 			}
 		}
 		await this.refreshMicrophonePublishSettings(room, this.getActiveChannelId());
-		this.applyMicrophoneContentHint(audioTrack);
 		await processor?.configure();
-		if (processor) processor.reportRuntime();
-		else this.reportRawMicrophoneRuntime(audioTrack);
 	}
 
-	private reportRawMicrophoneRuntime(track: LocalAudioTrack): void {
-		const rawTrack = track.mediaStreamTrack;
-		NoiseSuppressionAvailability.setVoiceInputRuntime(
-			track,
-			readCaptureNoiseSuppressionBackend(rawTrack),
-			rawTrack.getSettings(),
-			null,
-		);
-	}
 
-	private applyMicrophoneContentHint(audioTrack: LocalAudioTrack): void {
-		const profile = resolveVoiceProcessingFromStateForDeviceLabel(VoiceSettings, this.resolveActiveInputDeviceLabel());
-		if (audioTrack.mediaStreamTrack) {
-			applyContentHintToTrack(audioTrack.mediaStreamTrack, profile.contentHint);
-		}
-	}
 
 	private async republishMicrophoneAfterSettingsChange(room: Room): Promise<void> {
 		assertObjectLike<Room>(room, 'republishMicrophoneAfterSettingsChange.room');
@@ -753,7 +716,6 @@ class VoiceEngineV2AppMediaExecutionAdapter extends Store {
 				void this.requestMicrophoneRefresh(room, {republish: true});
 			},
 			onGraphFailed: (processor) => {
-				NoiseSuppressionAvailability.setVoiceInputGraphUnavailable(true);
 				const removeProcessor = async (): Promise<void> => {
 					await this.microphoneEnablePromise?.catch(() => {});
 					const track = this.getLocalAudioTrack(room);
@@ -765,7 +727,6 @@ class VoiceEngineV2AppMediaExecutionAdapter extends Store {
 			},
 			onGraphStalled: (processor) => {
 				logger.warn('Voice input AudioContext is not running; sending the microphone without processing');
-				NoiseSuppressionAvailability.setVoiceInputGraphUnavailable(true);
 				void (async () => {
 					await this.microphoneEnablePromise?.catch(() => {});
 					const track = this.getLocalAudioTrack(room);
@@ -778,7 +739,6 @@ class VoiceEngineV2AppMediaExecutionAdapter extends Store {
 	}
 
 	private beginVoiceInputRecovery(room: Room): void {
-		NoiseSuppressionAvailability.setVoiceInputGraphUnavailable(true);
 		if (this.voiceInputRecovery) return;
 		const lease = acquireVoiceInputContext();
 		if (!lease) return;
@@ -799,7 +759,6 @@ class VoiceEngineV2AppMediaExecutionAdapter extends Store {
 	private endVoiceInputRecovery(): void {
 		this.voiceInputRecovery?.cleanup();
 		this.voiceInputRecovery = null;
-		NoiseSuppressionAvailability.setVoiceInputGraphUnavailable(false);
 	}
 
 	private reinstallVoiceInputProcessor(room: Room): Promise<void> {
@@ -949,7 +908,6 @@ class VoiceEngineV2AppMediaExecutionAdapter extends Store {
 	private async publishMicrophoneAudioTrack(ctx: MicrophoneEnableContext, state: MicrophoneEnableState): Promise<void> {
 		assertObjectLike<MicrophoneEnableContext>(ctx, 'publishMicrophoneAudioTrack.ctx');
 		assertObjectLike<MicrophoneEnableState>(state, 'publishMicrophoneAudioTrack.state');
-		await awaitMicrophoneSessionWarmup();
 		const tracks = await ctx.room.localParticipant.createTracks({
 			audio: {
 				...this.getMicrophoneCaptureOptions(ctx.options, ctx.channelId),
@@ -991,10 +949,6 @@ class VoiceEngineV2AppMediaExecutionAdapter extends Store {
 	private attachLocalSpeakingDetectorForPublish(ctx: MicrophoneEnableContext, state: MicrophoneEnableState): void {
 		assertObjectLike<MicrophoneEnableContext>(ctx, 'attachLocalSpeakingDetectorForPublish.ctx');
 		assertObjectLike<MicrophoneEnableState>(state, 'attachLocalSpeakingDetectorForPublish.state');
-		const profile = resolveVoiceProcessingFromStateForDeviceLabel(VoiceSettings, this.resolveActiveInputDeviceLabel());
-		if (state.audioTrack?.mediaStreamTrack) {
-			applyContentHintToTrack(state.audioTrack.mediaStreamTrack, profile.contentHint);
-		}
 		this.startLocalSpeakingDetector(ctx.room);
 	}
 
@@ -1685,19 +1639,10 @@ class VoiceEngineV2AppMediaExecutionAdapter extends Store {
 				open: isPushToTalkActiveFromAppState() ? true : (readVoiceInputProcessor(track)?.readGateOpen() ?? null),
 			}),
 		);
-		const reportRuntime = (): void => {
-			const processor = readVoiceInputProcessor(track);
-			if (processor) processor.reportRuntime();
-			else this.reportRawMicrophoneRuntime(track);
-		};
-		track.on(TrackEvent.TrackProcessorUpdate, reportRuntime);
 		this.localSpeakingMeter = meter;
 		this.speakingDetectorCleanup = () => {
-			track.off(TrackEvent.TrackProcessorUpdate, reportRuntime);
 			meter.dispose();
-			NoiseSuppressionAvailability.clearVoiceInputRuntime(track);
 		};
-		reportRuntime();
 		meter.tick(performance.now());
 		this.transitionMediaState({type: 'speakingDetector.attach'});
 	}

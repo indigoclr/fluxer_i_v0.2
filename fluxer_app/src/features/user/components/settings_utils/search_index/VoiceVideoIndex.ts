@@ -51,26 +51,6 @@ const SHOW_PER_DEVICE_PARTICIPANT_VOLUME_SLIDERS_DESCRIPTOR = msg({
 	message: 'Show per-device participant volume sliders in voice menus',
 	comment: 'Settings search entry description. One-line summary of what the settings search entry controls.',
 });
-const AUTOMATIC_GAIN_CONTROL_DESCRIPTOR = msg({
-	message: 'Automatic gain control',
-	comment: 'Settings search entry label. Names the settings search entry in the settings UI.',
-});
-const GAIN_CONTROL_DESCRIPTOR = msg({
-	message: 'Gain control',
-	comment: 'Settings search synonym. Used to match this term when the user types it in the settings search bar.',
-});
-const MICROPHONE_GAIN_DESCRIPTOR = msg({
-	message: 'Microphone gain',
-	comment: 'Settings search synonym. Used to match this term when the user types it in the settings search bar.',
-});
-const CUSTOM_VOICE_PROCESSING_DESCRIPTOR = msg({
-	message: 'Custom voice processing',
-	comment: 'Settings search synonym. Used to match this term when the user types it in the settings search bar.',
-});
-const CONTROL_BROWSER_MICROPHONE_GAIN_FOR_CUSTOM_VOICE_PROCESSING_DESCRIPTOR = msg({
-	message: 'Browser mic gain for custom processing',
-	comment: 'Settings search entry description. One-line summary of what the settings search entry controls.',
-});
 const SCREEN_SHARE_CODEC_DESCRIPTOR = msg({
 	message: 'Screen share codec',
 	comment: 'Settings search entry label. Names the settings search entry in the settings UI.',
@@ -170,16 +150,6 @@ export const voiceVideoIndex: Array<SearchableSettingDescriptor> = [
 		keywords: [PER_DEVICE_VOLUME_DESCRIPTOR, DEVICE_VOLUME_DESCRIPTOR, VOLUME_SLIDERS_DESCRIPTOR],
 		description: SHOW_PER_DEVICE_PARTICIPANT_VOLUME_SLIDERS_DESCRIPTOR,
 		audience: 'advanced',
-		tags: ['voice'],
-	},
-	{
-		id: 'voice-video-automatic-gain-control',
-		tabType: 'voice_video',
-		sectionId: 'audio',
-		label: AUTOMATIC_GAIN_CONTROL_DESCRIPTOR,
-		keywords: [GAIN_CONTROL_DESCRIPTOR, MICROPHONE_GAIN_DESCRIPTOR, CUSTOM_VOICE_PROCESSING_DESCRIPTOR],
-		description: CONTROL_BROWSER_MICROPHONE_GAIN_FOR_CUSTOM_VOICE_PROCESSING_DESCRIPTOR,
-		audience: 'primary',
 		tags: ['voice'],
 	},
 	{

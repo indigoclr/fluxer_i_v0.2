@@ -24,8 +24,6 @@ export {InviteModal} from '../../features/invite/components/modals/InviteModal';
 export {ForwardModal} from '../../features/messaging/components/modals/ForwardModal';
 export {ImageCropModal} from '../../features/messaging/components/modals/ImageCropModal';
 export {MessageCrosspostConfirmModal} from '../../features/messaging/components/modals/MessageCrosspostConfirmModal';
-export {GiftPlutoniumModal} from '../../features/premium/components/modals/GiftPlutoniumModal';
-export {PremiumCheckoutReturnWatcher} from '../../features/premium/components/PremiumCheckoutReturnWatcher';
 export {AddFriendsToGroupModal} from '../../features/relationship/components/modals/AddFriendsToGroupModal';
 export {ChannelContextMenu} from '../../features/ui/action_menu/ChannelContextMenu';
 export {DMContextMenu} from '../../features/ui/action_menu/DMContextMenu';

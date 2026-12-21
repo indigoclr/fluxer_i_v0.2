@@ -4,7 +4,7 @@ import {Routes} from '@app/app/Routes';
 import {AuthRootComponent} from '@app/app/router/components/AuthRootComponent';
 import {requireAuthentication} from '@app/app/router/policy/AuthRouteRedirectPolicy';
 import {authRouteTree} from '@app/app/router/routes/AuthRoutes';
-import {connectionCallbackRoute, premiumCallbackRoute} from '@app/app/router/routes/CallbackRoutes';
+import {connectionCallbackRoute} from '@app/app/router/routes/CallbackRoutes';
 import {appRoute, homeRoute, notFoundRoute} from '@app/app/router/routes/RootRoutes';
 import {createRootRoute, createRoute} from '@app/features/platform/components/router/RouterBuilder';
 import type {RouteConfig} from '@app/features/platform/components/router/RouterTypes';
@@ -20,7 +20,6 @@ const SIGNED_IN_APP_PATHS = [
 	Routes.YOU,
 	Routes.BOOKMARKS,
 	Routes.MENTIONS,
-	Routes.LEGACY_PLUTONIUM,
 	Routes.USER_PROFILE,
 ];
 const signedInAppRoutes = SIGNED_IN_APP_PATHS.map((path, index) =>
@@ -30,7 +29,6 @@ const authRootRouteTree = authRootRoute.addChildren([
 	homeRoute,
 	appRoute,
 	notFoundRoute,
-	premiumCallbackRoute,
 	connectionCallbackRoute,
 	authRouteTree,
 	...signedInAppRoutes,

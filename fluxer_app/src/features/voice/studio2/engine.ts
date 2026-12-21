@@ -27,7 +27,12 @@ export interface EngineTrackConfig {
 	pan: number; // -50..50
 	muted: boolean;
 	soloed: boolean;
-	inserts: Array<{plugin: string; bypassed: boolean}>;
+	soloSafe?: boolean;
+	off?: boolean;
+	monitor?: boolean;
+	panLeft?: number;
+	panRight?: number;
+	inserts: Array<{plugin: string; bypassed: boolean; inactive?: boolean}>;
 	sendToBusDb: number;
 	sendToMasterDb: number;
 }
@@ -38,10 +43,11 @@ export const dbToGain = (db: number): number => (db <= -60 ? 0 : 10 ** (db / 20)
 
 // ソロ: いずれかがソロなら、ソロでない非Masterは無音。ミュートは常に優先。
 export function effectiveAudible(tracks: Array<EngineTrackConfig>, track: EngineTrackConfig): boolean {
+	if (track.off) return false;
 	if (track.muted) return false;
 	if (track.kind === 'master') return true;
-	const anySolo = tracks.some((t) => t.soloed && t.kind !== 'master');
-	return !anySolo || track.soloed;
+	const anySolo = tracks.some((t) => t.soloed && !t.off && t.kind !== 'master');
+	return !anySolo || track.soloed || track.soloSafe === true || track.monitor === true;
 }
 
 const defaultTrack = (id: string, kind: EngineTrackConfig['kind']): EngineTrackConfig => ({
@@ -53,7 +59,12 @@ const defaultTrack = (id: string, kind: EngineTrackConfig['kind']): EngineTrackC
 	pan: 0,
 	muted: false,
 	soloed: false,
-	inserts: Array.from({length: 4}, () => ({plugin: 'なし', bypassed: false})),
+	soloSafe: false,
+	off: false,
+	monitor: false,
+	panLeft: -50,
+	panRight: 50,
+	inserts: Array.from({length: 10}, () => ({plugin: 'なし', bypassed: false})),
 	sendToBusDb: -60,
 	sendToMasterDb: 0,
 });
@@ -132,7 +143,9 @@ interface TrackNodes {
 	insertOut: GainNode;
 	insertNodes: Array<AudioNode>;
 	fader: GainNode;
-	panner: StereoPannerNode;
+	splitter: ChannelSplitterNode;
+	panLeftNode: StereoPannerNode;
+	panRightNode: StereoPannerNode;
 	outPreamp: GainNode;
 	muteGain: GainNode;
 	analyser: AnalyserNode;
@@ -163,7 +176,9 @@ export class StudioMixerGraph {
 				insertOut: ctx.createGain(),
 				insertNodes: [],
 				fader: ctx.createGain(),
-				panner: ctx.createStereoPanner(),
+				splitter: ctx.createChannelSplitter(2),
+				panLeftNode: ctx.createStereoPanner(),
+				panRightNode: ctx.createStereoPanner(),
 				outPreamp: ctx.createGain(),
 				muteGain: ctx.createGain(),
 				analyser: ctx.createAnalyser(),
@@ -179,7 +194,12 @@ export class StudioMixerGraph {
 			}
 			// 画面の順序そのまま
 			n.input.connect(n.preamp).connect(n.insertIn);
-			n.insertOut.connect(n.fader).connect(n.panner).connect(n.outPreamp).connect(n.muteGain);
+			n.insertOut.connect(n.fader).connect(n.splitter);
+			n.splitter.connect(n.panLeftNode, 0);
+			n.splitter.connect(n.panRightNode, 1);
+			n.panLeftNode.connect(n.outPreamp);
+			n.panRightNode.connect(n.outPreamp);
+			n.outPreamp.connect(n.muteGain);
 			n.muteGain.connect(n.analyser);
 			n.muteGain.connect(n.sendBus);
 			n.muteGain.connect(n.sendMaster);
@@ -219,7 +239,7 @@ export class StudioMixerGraph {
 			n.insertNodes = [];
 			let prev: AudioNode = n.insertIn;
 			for (const slot of cfg.inserts) {
-				if (slot.plugin === 'なし' || slot.bypassed) continue;
+				if (cfg.off || slot.plugin === 'なし' || slot.bypassed || slot.inactive) continue;
 				const built = this.makePlugin(slot.plugin);
 				if (!built) continue; // VST3はデスクトップ側ホストが担う
 				prev.connect(built.input);
@@ -289,7 +309,9 @@ export class StudioMixerGraph {
 			if (!n) continue;
 			n.preamp.gain.value = Math.min(200, Math.max(0, cfg.inputPreampPercent)) / 100;
 			n.fader.gain.value = dbToGain(cfg.faderDb);
-			n.panner.pan.value = Math.min(1, Math.max(-1, cfg.pan / 50));
+			const dual = cfg.kind === 'extra-stereo' || cfg.kind === 'bus';
+			n.panLeftNode.pan.value = Math.min(1, Math.max(-1, (dual ? (cfg.panLeft ?? -50) : cfg.pan) / 50));
+			n.panRightNode.pan.value = Math.min(1, Math.max(-1, (dual ? (cfg.panRight ?? 50) : cfg.pan) / 50));
 			n.outPreamp.gain.value = Math.min(200, Math.max(0, cfg.outputPreampPercent)) / 100;
 			n.muteGain.gain.value = effectiveAudible(configs, cfg) ? 1 : 0;
 			n.sendBus.gain.value = dbToGain(cfg.sendToBusDb);
@@ -316,7 +338,9 @@ export class StudioMixerGraph {
 				n.insertIn,
 				n.insertOut,
 				n.fader,
-				n.panner,
+				n.splitter,
+				n.panLeftNode,
+				n.panRightNode,
 				n.outPreamp,
 				n.muteGain,
 				n.analyser,
@@ -390,7 +414,7 @@ class StudioEngineFacade {
 		graph.masterOut.connect(ctx.destination);
 		try {
 			const mic = await navigator.mediaDevices.getUserMedia({
-				audio: {channelCount: 1, sampleRate: 48000, echoCancellation: false, noiseSuppression: false},
+				audio: {channelCount: 1, sampleRate: 48000, echoCancellation: false, noiseSuppression: false, autoGainControl: false},
 			});
 			this.streams.push(mic);
 			ctx.createMediaStreamSource(mic).connect(graph.inputNode('fixed-mono'));

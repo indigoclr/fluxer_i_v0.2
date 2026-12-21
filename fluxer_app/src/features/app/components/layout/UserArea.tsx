@@ -300,7 +300,7 @@ const UserAreaInner = observer(
 					</div>
 				)}
 				<div
-					style={{display: 'flex', gap: 4, height: 28, minHeight: 28, alignItems: 'center', padding: '0 8px', overflow: 'hidden'}}
+					style={{display: 'flex', gap: 4, height: 36, minHeight: 36, alignItems: 'center', padding: '0 8px', overflow: 'hidden'}}
 					data-flx="app.user-area.studio-entry-row"
 				>
 					{(
@@ -317,12 +317,16 @@ const UserAreaInner = observer(
 							aria-label={entry.label}
 							onClick={() => (entry.tab === 'audio_settings' ? openStudioSettingsModal('audio_settings') : openStudioSettingsModal(entry.tab))}
 							style={{
-								height: 22,
-								padding: '0 7px',
-								borderRadius: 4,
-								border: '1px solid rgba(128,128,128,0.5)',
-								background: 'rgba(128,128,128,0.18)',
-								color: 'inherit',
+								height: 30,
+								flex: 1,
+								minWidth: 0,
+								padding: '0 2px',
+								borderRadius: 8,
+								overflow: 'hidden',
+								textOverflow: 'ellipsis',
+								border: '1px solid var(--background-modifier-accent)',
+								background: 'var(--background-secondary)',
+								color: 'var(--text-primary)',
 								fontSize: 11,
 								fontWeight: 700,
 								cursor: 'pointer',

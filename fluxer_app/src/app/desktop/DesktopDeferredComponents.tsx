@@ -20,11 +20,6 @@ function deferredCommand<Name extends CommandName>(load: () => Promise<DeferredU
 	return createBootDeferredCommand<Args>(async () => (await load()) as (...args: Args) => void);
 }
 
-export const PremiumCheckoutReturnWatcher = deferredComponent(
-	'PremiumCheckoutReturnWatcher',
-	async () =>
-		(await import('../../features/premium/components/PremiumCheckoutReturnWatcher')).PremiumCheckoutReturnWatcher,
-);
 export const EmojiPicker = deferredComponent(
 	'EmojiPicker',
 	async () => (await import('../../features/channel/components/EmojiPicker')).EmojiPicker,
@@ -145,10 +140,6 @@ export const MessageCrosspostConfirmModal = deferredComponent(
 	async () =>
 		(await import('../../features/messaging/components/modals/MessageCrosspostConfirmModal'))
 			.MessageCrosspostConfirmModal,
-);
-export const GiftPlutoniumModal = deferredComponent(
-	'GiftPlutoniumModal',
-	async () => (await import('../../features/premium/components/modals/GiftPlutoniumModal')).GiftPlutoniumModal,
 );
 export const VoiceParticipantBottomSheet = deferredComponent(
 	'VoiceParticipantBottomSheet',

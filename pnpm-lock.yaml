@@ -120,9 +120,6 @@ catalogs:
     '@rspack/dev-server':
       specifier: 2.2.3
       version: 2.2.3
-    '@sapphi-red/web-noise-suppressor':
-      specifier: 0.4.0
-      version: 0.4.0
     '@simplewebauthn/browser':
       specifier: 14.0.0
       version: 14.0.0
@@ -1464,9 +1461,6 @@ importers:
       '@radix-ui/react-switch':
         specifier: 'catalog:'
         version: 1.4.3(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@sapphi-red/web-noise-suppressor':
-        specifier: 'catalog:'
-        version: 0.4.0
       '@simplewebauthn/browser':
         specifier: 'catalog:'
         version: 14.0.0
@@ -6411,9 +6405,6 @@ packages:
     peerDependenciesMeta:
       selfsigned:
         optional: true
-
-  '@sapphi-red/web-noise-suppressor@0.4.0':
-    resolution: {integrity: sha512-vkBEL/VDkbeP3qqSRQFRtPLGa19a38JUzO6J0r5D/MQSumrlERy671DAMaETgY6etXjDCoJcD7JBIaXnuGVtVw==}
 
   '@shikijs/core@4.6.0':
     resolution: {integrity: sha512-bfd4OKgvoyXYiYmMRuleA656P4V7M/Du9lcTl38Ngm6KszMj7bq4J1IGZwSYR4c95Tv5UQALtYNWUwaI9UT3xw==}
@@ -15875,8 +15866,6 @@ snapshots:
     dependencies:
       '@rspack/core': 2.3.6(@swc/helpers@0.5.23)
       '@rspack/dev-middleware': 2.0.6(@rspack/core@2.3.6(@swc/helpers@0.5.23))
-
-  '@sapphi-red/web-noise-suppressor@0.4.0': {}
 
   '@shikijs/core@4.6.0':
     dependencies:

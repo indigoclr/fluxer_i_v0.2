@@ -5,7 +5,6 @@ import {
 	type VoiceTrackPublicationSourceLike,
 	VoiceTrackSource,
 } from '@app/features/voice/engine/VoiceTrackSource';
-import type {VoiceNoiseSuppressionBackend} from '@app/features/voice/utils/noise_suppression/NoiseSuppressionBackends';
 import type {AppMetricsSnapshot, DesktopInfo, GpuInfo} from '@app/types/electron.d';
 import {
 	selectVoiceEngineV2StatsPresentationProjection,
@@ -72,14 +71,7 @@ export interface StatsForNerdsData {
 		reconnectionCount: number;
 	};
 	audio: {
-		echoCancellation: boolean;
-		autoGainControl: boolean;
-		noiseSuppressionBackend: VoiceNoiseSuppressionBackend;
-		requestedNoiseSuppressionBackend: VoiceNoiseSuppressionBackend;
-		browserNoiseSuppression: boolean;
-		voiceInputGraphUnavailable: boolean;
-		deepFilterLevels: {inputRms: number; outputRms: number; contextTime: number} | null;
-		processingMode: string;
+		stereoMicrophone: boolean;
 	};
 	screenShareSettings: {
 		resolution: string;

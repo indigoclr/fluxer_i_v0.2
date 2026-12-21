@@ -43,17 +43,13 @@ import {
 	getVoiceDeafenedByModeratorsStatusLabel,
 	getVoiceVideoSettingsLabel,
 	VOICE_DEAFEN_DESCRIPTOR,
-	VOICE_DIRECT_INPUT_PROFILE_DESCRIPTOR,
-	VOICE_FOCUSED_VOICE_PROFILE_DESCRIPTOR,
 	VOICE_INPUT_DEVICE_DESCRIPTOR,
 	VOICE_INPUT_VOLUME_DESCRIPTOR,
 	VOICE_OUTPUT_DEVICE_DESCRIPTOR,
 	VOICE_OUTPUT_VOLUME_DESCRIPTOR,
 	VOICE_P2P_SWITCH_TO_STANDARD_DESCRIPTOR,
 } from '@app/features/voice/utils/VoiceMessageDescriptors';
-import {getActiveVoiceProcessingMode, type VoiceProcessingMode} from '@app/features/voice/utils/VoiceProcessingProfile';
 import {
-	CUSTOM_DESCRIPTOR_2 as CUSTOM_DESCRIPTOR,
 	DEFAULT_3_DESCRIPTOR,
 	MICROPHONE_DESCRIPTOR as MICROPHONE_2_DESCRIPTOR,
 	MIRROR_CAMERA_DESCRIPTOR,
@@ -81,11 +77,6 @@ import {
 import {observer} from 'mobx-react-lite';
 import type React from 'react';
 import {useCallback, useEffect, useMemo, useState} from 'react';
-
-const INPUT_PROFILE_DESCRIPTOR = msg({
-	message: 'Input profile',
-	comment: 'Voice settings menu label for microphone processing profile.',
-});
 
 const AUTOMATIC_DESCRIPTOR = msg({
 	message: 'Automatic',
@@ -175,37 +166,6 @@ const VoiceAudioDeviceSubmenu: React.FC<VoiceAudioDeviceSubmenuProps> = observer
 				</>
 			)}
 			data-flx="voice.voice-settings-menus.audio-device-submenu"
-		/>
-	);
-});
-
-const VoiceInputProfileSubmenu: React.FC = observer(() => {
-	const {i18n} = useLingui();
-	const processingMode = getActiveVoiceProcessingMode(VoiceSettings);
-	const processingModeLabels: Record<VoiceProcessingMode, string> = {
-		voice: i18n._(VOICE_FOCUSED_VOICE_PROFILE_DESCRIPTOR),
-		studio: i18n._(VOICE_DIRECT_INPUT_PROFILE_DESCRIPTOR),
-		custom: i18n._(CUSTOM_DESCRIPTOR),
-	};
-	return (
-		<MenuItemSubmenu
-			label={i18n._(INPUT_PROFILE_DESCRIPTOR)}
-			hint={processingModeLabels[processingMode]}
-			render={() => (
-				<>
-					{(['voice', 'studio', 'custom'] as const).map((mode) => (
-						<MenuItemRadio
-							key={mode}
-							selected={processingMode === mode}
-							onSelect={() => VoiceSettingsCommands.setActiveInputVoiceProcessingMode(mode)}
-							data-flx="voice.voice-settings-menus.input-profile-submenu.option"
-						>
-							{processingModeLabels[mode]}
-						</MenuItemRadio>
-					))}
-				</>
-			)}
-			data-flx="voice.voice-settings-menus.input-profile-submenu"
 		/>
 	);
 });
@@ -380,7 +340,6 @@ export const VoiceAudioSettingsMenu: React.FC<VoiceAudioSettingsMenuProps> = obs
 						deviceType="input"
 						data-flx="voice.voice-settings-menus.voice-audio-settings-menu.voice-audio-device-submenu"
 					/>
-					<VoiceInputProfileSubmenu data-flx="voice.voice-settings-menus.voice-audio-settings-menu.voice-input-profile-submenu" />
 					<VoiceAudioDeviceSubmenu
 						devices={outputDevices}
 						deviceType="output"
@@ -448,7 +407,6 @@ const VoiceDeviceSettingsMenu: React.FC<VoiceDeviceSettingsMenuProps> = observer
 					data-flx="voice.voice-settings-menus.voice-device-settings-menu.voice-audio-device-submenu"
 				/>
 				{isInput && (
-					<VoiceInputProfileSubmenu data-flx="voice.voice-settings-menus.voice-device-settings-menu.voice-input-profile-submenu" />
 				)}
 			</MenuGroup>
 			<MenuGroup data-flx="voice.voice-settings-menus.voice-device-settings-menu.menu-group--2">

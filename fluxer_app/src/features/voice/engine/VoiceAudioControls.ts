@@ -3,12 +3,10 @@
 import Keybind from '@app/features/input/state/InputKeybind';
 import LocalVoiceState from '@app/features/voice/state/LocalVoiceState';
 import VoiceSettings from '@app/features/voice/state/VoiceSettings';
-import {getActiveVoiceProcessingMode} from '@app/features/voice/utils/VoiceProcessingProfile';
 import type {VoiceEngineV2AudioControls, VoiceEngineV2AudioMode} from '@fluxer/voice_engine_v2/src/protocol/types';
 
 export function isPushToTalkActiveFromAppState(): boolean {
 	if (Keybind.isPushToTalkRequired()) return true;
-	if (getActiveVoiceProcessingMode(VoiceSettings) === 'studio') return false;
 	return Keybind.isPushToTalkEffective();
 }
 

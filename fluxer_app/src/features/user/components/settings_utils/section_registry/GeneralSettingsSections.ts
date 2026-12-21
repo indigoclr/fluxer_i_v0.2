@@ -1,19 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import OperatorPassHoldings from '@app/features/premium/state/OperatorPassHoldings';
-import {
-	showsOperatorPassLabsSettings,
-	showsOperatorPassWallSettings,
-} from '@app/features/premium/utils/BillingTabVisibility';
-import {
-	OPERATOR_PASS_LABS_SECTION_DESCRIPTOR,
-	OPERATOR_PASS_PASSES_SECTION_DESCRIPTOR,
-	OPERATOR_PASS_WALL_SECTION_DESCRIPTOR,
-	PAYMENT_METHODS_SECTION_DESCRIPTOR,
-	RECEIPTS_SECTION_DESCRIPTOR,
-	REFUNDS_SECTION_DESCRIPTOR,
-	SUBSCRIPTION_SECTION_DESCRIPTOR,
-} from '@app/features/premium/utils/PremiumMessageDescriptors';
 import type {SectionDefinition} from '@app/features/user/components/settings_utils/section_registry/SectionRegistryTypes';
 import {
 	APPLICATIONS_DESCRIPTOR as APPLICATIONS_LIST_DESCRIPTOR,
@@ -23,13 +9,10 @@ import {
 	DESKTOP_WINDOW_DESCRIPTOR,
 	DEVELOPER_MODE_DESCRIPTOR,
 	CONNECTIONS_DESCRIPTOR as LINKED_CONNECTIONS_DESCRIPTOR,
-	PURCHASED_GIFTS_DESCRIPTOR,
-	REDEEM_A_GIFT_DESCRIPTOR,
 	REGIONAL_FORMAT_DESCRIPTOR,
 	SPELL_CHECK_DESCRIPTOR as SPELLCHECK_DESCRIPTOR,
 	TIME_FORMAT_DESCRIPTOR,
 } from '@app/features/user/components/settings_utils/section_registry/SharedDescriptors';
-import Users from '@app/features/user/state/Users';
 import {
 	INTERFACE_LANGUAGE_DESCRIPTOR,
 	PROFILE_BADGES_DESCRIPTOR,
@@ -37,18 +20,6 @@ import {
 } from '@app/features/user/utils/UserMessageDescriptors';
 import {msg} from '@lingui/core/macro';
 
-const READY_GIFTS_SECTION_DESCRIPTOR = msg({
-	message: 'Gifts ready to send',
-	comment: 'Settings section label for bought gifts that have not been sent yet.',
-});
-const SENT_GIFTS_SECTION_DESCRIPTOR = msg({
-	message: 'Sent gifts',
-	comment: 'Settings section label for gifts that were sent and not claimed yet.',
-});
-const CLAIMED_GIFTS_SECTION_DESCRIPTOR = msg({
-	message: 'Claimed gifts',
-	comment: 'Settings section label for gifts claimed in the last 7 days.',
-});
 const AUTHORIZED_APPLICATIONS_DESCRIPTOR = msg({
 	message: 'Authorized applications',
 	comment: 'Settings search synonym. Used to match this term when the user types it in the settings search bar.',
@@ -84,67 +55,6 @@ export const generalSettingsSections = [
 		keywords: [],
 		isAdvanced: false,
 	},
-	{
-		id: 'subscription',
-		tabType: 'subscriptions',
-		label: SUBSCRIPTION_SECTION_DESCRIPTOR,
-		keywords: [],
-		isAdvanced: false,
-	},
-	{
-		id: 'operator-pass-passes',
-		tabType: 'operator_pass',
-		label: OPERATOR_PASS_PASSES_SECTION_DESCRIPTOR,
-		keywords: [],
-		isAdvanced: false,
-	},
-	{
-		id: 'operator-pass-wall',
-		tabType: 'operator_pass',
-		label: OPERATOR_PASS_WALL_SECTION_DESCRIPTOR,
-		keywords: [],
-		isAdvanced: false,
-		isVisible: () => showsOperatorPassWallSettings(Users.currentUser, OperatorPassHoldings.passes),
-	},
-	{
-		id: 'operator-pass-labs',
-		tabType: 'operator_pass',
-		label: OPERATOR_PASS_LABS_SECTION_DESCRIPTOR,
-		keywords: [],
-		isAdvanced: false,
-		isVisible: () => showsOperatorPassLabsSettings(Users.currentUser, OperatorPassHoldings.passes),
-	},
-	{id: 'redeem-gift', tabType: 'gift_inventory', label: REDEEM_A_GIFT_DESCRIPTOR, keywords: [], isAdvanced: false},
-	{
-		id: 'ready-gifts',
-		tabType: 'gift_inventory',
-		label: READY_GIFTS_SECTION_DESCRIPTOR,
-		keywords: [PURCHASED_GIFTS_DESCRIPTOR],
-		isAdvanced: false,
-	},
-	{
-		id: 'purchased-gifts',
-		tabType: 'gift_inventory',
-		label: SENT_GIFTS_SECTION_DESCRIPTOR,
-		keywords: [PURCHASED_GIFTS_DESCRIPTOR],
-		isAdvanced: false,
-	},
-	{
-		id: 'claimed-gifts',
-		tabType: 'gift_inventory',
-		label: CLAIMED_GIFTS_SECTION_DESCRIPTOR,
-		keywords: [],
-		isAdvanced: false,
-	},
-	{
-		id: 'payment-methods',
-		tabType: 'payments',
-		label: PAYMENT_METHODS_SECTION_DESCRIPTOR,
-		keywords: [],
-		isAdvanced: false,
-	},
-	{id: 'refunds', tabType: 'payments', label: REFUNDS_SECTION_DESCRIPTOR, keywords: [], isAdvanced: false},
-	{id: 'receipts', tabType: 'payments', label: RECEIPTS_SECTION_DESCRIPTOR, keywords: [], isAdvanced: false},
 	{id: 'blocked-users', tabType: 'blocked_users', label: BLOCKED_USERS_DESCRIPTOR, keywords: [], isAdvanced: false},
 	{
 		id: 'authorized-applications',

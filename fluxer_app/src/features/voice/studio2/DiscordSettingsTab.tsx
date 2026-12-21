@@ -50,17 +50,17 @@ const fieldStyle: React.CSSProperties = {display: 'block', marginBottom: 14, max
 const inputStyle: React.CSSProperties = {
 	display: 'block',
 	width: '100%',
-	height: 34,
+	minHeight: 44,
 	marginTop: 4,
-	padding: '0 10px',
+	padding: '10px 16px',
 	boxSizing: 'border-box',
-	borderRadius: 6,
-	border: '1px solid rgba(128,128,128,0.45)',
-	background: 'transparent',
-	color: 'inherit',
+	borderRadius: 8,
+	border: '1px solid var(--background-modifier-accent)',
+	background: 'var(--background-secondary)',
+	color: 'var(--text-primary)',
 	fontSize: 14,
 };
-const noteStyle: React.CSSProperties = {color: '#9a9aa0', fontSize: 12, marginTop: 4, lineHeight: 1.5};
+const noteStyle: React.CSSProperties = {color: 'var(--text-secondary)', fontSize: 14, marginTop: 4, lineHeight: 1.5};
 
 export const DiscordSettingsTab: React.FC = () => {
 	const [settings, setSettings] = useState<DiscordSettings>(loadSettings);
@@ -173,13 +173,13 @@ export const DiscordSettingsTab: React.FC = () => {
 				</span>
 			</label>
 			<div style={{marginTop: 12}} data-flx="voice.studio2.discord-settings.connect">
-				<button type="button" disabled={!token} onClick={() => void connect()}>Discordへ接続（サーバー・チャンネル取得）</button>
+				<button type="button" disabled={!token} style={{minHeight: 36, padding: '7px 12px', borderRadius: 8, border: '1px solid var(--background-modifier-accent)', background: 'var(--background-secondary)', color: 'var(--text-primary)', fontSize: 13, fontWeight: 600, cursor: 'pointer'}} onClick={() => void connect()}>Discordへ接続（サーバー・チャンネル取得）</button>
 				<span style={{marginLeft: 8}}>{connStatus}</span>
 				{guilds.length > 0 && <div style={noteStyle}>サーバー: {guilds.map((g) => g.name).join(' / ')}</div>}
 				{channels.length > 0 && (
 					<div style={noteStyle}>
 						チャンネル: {channels.map((c) => `${c.type === 2 ? '🔊' : '#'}${c.name}`).join(' / ')}
-						<button type="button" style={{marginLeft: 8}} onClick={() => {
+						<button type="button" style={{marginLeft: 8, minHeight: 36, padding: '7px 12px', borderRadius: 8, border: '1px solid var(--background-modifier-accent)', background: 'var(--background-secondary)', color: 'var(--text-primary)', fontSize: 13, fontWeight: 600, cursor: 'pointer'}} onClick={() => {
 							const text = channels.find((c) => c.type === 0);
 							if (text) void sendMessage(text.id, 'Fluxer Discordモード接続テスト');
 						}}>先頭テキストチャンネルへ送信テスト</button>
@@ -197,7 +197,7 @@ export const DiscordSettingsTab: React.FC = () => {
 				).map(([title, body]) => (
 					<div
 						key={title}
-						style={{minHeight: 52, border: '1px solid rgba(128,128,128,0.35)', borderRadius: 6, padding: 10, marginBottom: 8}}
+						style={{minHeight: 52, border: '1px solid var(--background-modifier-accent)', borderRadius: 8, background: 'var(--background-secondary)', padding: '12px 16px', marginBottom: 8}}
 						data-flx={`voice.studio2.discord-settings.section.${title}`}
 					>
 						<strong>{title}</strong>

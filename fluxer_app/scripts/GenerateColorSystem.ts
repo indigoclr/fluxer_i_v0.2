@@ -381,10 +381,6 @@ hsl(258, calc(10% * var(--saturation-factor)), 2%) 10%
 			{name: '--status-danger', family: 'statusDanger', lightness: 55},
 			{name: '--status-warning', value: 'var(--status-idle)'},
 			{name: '--text-warning', family: 'statusIdle', lightness: 55},
-			{name: '--plutonium', value: 'var(--brand-primary)'},
-			{name: '--plutonium-hover', value: 'var(--brand-secondary)'},
-			{name: '--plutonium-text', value: 'var(--text-on-brand-primary)'},
-			{name: '--plutonium-icon', family: 'brandIcon', lightness: 50},
 			{name: '--invite-verified-icon-color', value: 'var(--text-on-brand-primary)'},
 			{name: '--text-link', family: 'link', lightness: 70},
 			{
@@ -569,10 +565,6 @@ hsl(245, calc(100% * var(--saturation-factor)), 80%) 40%
 			{name: '--status-idle', family: 'statusIdle', saturation: 90, lightness: 45},
 			{name: '--status-dnd', hue: 359, saturation: 70, useSaturationFactor: true, lightness: 50},
 			{name: '--status-offline', family: 'statusOffline', hue: 210, saturation: 10, lightness: 55},
-			{name: '--plutonium', value: 'var(--brand-primary)'},
-			{name: '--plutonium-hover', value: 'var(--brand-secondary)'},
-			{name: '--plutonium-text', value: 'var(--text-on-brand-primary)'},
-			{name: '--plutonium-icon', family: 'brandIcon', lightness: 45},
 			{name: '--invite-verified-icon-color', value: 'var(--brand-primary)'},
 			{
 				name: '--brand-tint',

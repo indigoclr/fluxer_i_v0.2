@@ -3,7 +3,6 @@
 import {useSearchInputAutofocus} from '@app/features/app/hooks/useSearchInputAutofocus';
 import {EmojiPickerCategoryList} from '@app/features/channel/components/emoji_picker/EmojiPickerCategoryList';
 import mobileStyles from '@app/features/channel/components/MobileEmojiPicker.module.css';
-import {PremiumUpsellBanner} from '@app/features/channel/components/PremiumUpsellBanner';
 import {getMobileStickerGridColumns} from '@app/features/channel/components/pickers/shared/MobilePickerGridLayout';
 import {
 	buildRowOffsets,
@@ -20,7 +19,6 @@ import stickerStyles from '@app/features/channel/components/StickersPicker.modul
 import {PickerEmptyState} from '@app/features/channel/components/shared/PickerEmptyState';
 import {useStickerCategories} from '@app/features/channel/components/sticker_picker/hooks/useStickerCategories';
 import {getPickerRowItems, useVirtualRows} from '@app/features/channel/components/sticker_picker/hooks/useVirtualRows';
-import {renderStickerPickerPreviewItem} from '@app/features/channel/components/sticker_picker/PickerPreviewItem';
 import {
 	getStickerRowHeight,
 	type StickerRowKind,
@@ -29,7 +27,6 @@ import {StickerPickerInspector} from '@app/features/channel/components/sticker_p
 import {StickerPickerSearchBar} from '@app/features/channel/components/sticker_picker/StickerPickerSearchBar';
 import {VirtualRowRenderer} from '@app/features/channel/components/sticker_picker/VirtualRow';
 import Channels from '@app/features/channel/state/Channels';
-import {useStickerAnimation} from '@app/features/emoji/hooks/useStickerAnimation';
 import Sticker from '@app/features/emoji/state/EmojiSticker';
 import {
 	ExpressionPickerHeaderPortal,
@@ -38,17 +35,14 @@ import {
 import type {GuildSticker} from '@app/features/expressions/models/GuildSticker';
 import {
 	checkStickerAvailability,
-	shouldShowStickerPremiumUpsell,
 } from '@app/features/expressions/utils/ExpressionPermissionUtils';
 import Permission from '@app/features/permissions/state/Permission';
 import {ComponentBus} from '@app/features/platform/utils/ComponentBus';
-import {usePremiumUpsellData} from '@app/features/premium/hooks/usePremiumUpsellData';
-import {getPremiumProductName, shouldShowPremiumFeatures} from '@app/features/premium/utils/PremiumUtils';
 import {Scroller, type ScrollerHandle} from '@app/features/ui/components/Scroller';
 import {useAppRemScale} from '@app/features/ui/hooks/useAppRemScale';
 
 import {msg} from '@lingui/core/macro';
-import {Plural, Trans, useLingui} from '@lingui/react/macro';
+import {useLingui} from '@lingui/react/macro';
 import {SmileySadIcon, StickerIcon} from '@phosphor-icons/react';
 import {observer} from 'mobx-react-lite';
 import {useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
@@ -77,7 +71,6 @@ export const MobileStickersPicker = observer(
 		channelId?: string;
 		handleSelect: (sticker: GuildSticker, shiftKey?: boolean) => void;
 	}) => {
-		const PREMIUM_PRODUCT_NAME = getPremiumProductName();
 		const {i18n} = useLingui();
 		const headerPortalContext = useExpressionPickerHeaderPortal();
 		const hasPortal = Boolean(headerPortalContext?.headerPortalElement);
@@ -92,15 +85,9 @@ export const MobileStickersPicker = observer(
 		const listMetrics = usePickerListMetrics(scrollerRef, rowListRef);
 		const [stickerDataVersion, setStickerDataVersion] = useState(0);
 		const permissionVersion = useSyncExternalStore(Permission.subscribe.bind(Permission), () => Permission.version);
-		const {shouldAnimate: shouldAnimateStickerPreview} = useStickerAnimation();
 		const getStickerAvailability = useCallback(
 			(sticker: GuildSticker) => checkStickerAvailability(i18n, sticker, channel),
 			[channel, i18n, permissionVersion],
-		);
-		const getStickerGuildId = useCallback((sticker: GuildSticker) => sticker.guildId, []);
-		const renderStickerPreviewItem = useCallback(
-			(sticker: GuildSticker) => renderStickerPickerPreviewItem(sticker, shouldAnimateStickerPreview),
-			[shouldAnimateStickerPreview],
 		);
 		useEffect(() => {
 			const handleStickerDataUpdated = () => {
@@ -113,22 +100,17 @@ export const MobileStickersPicker = observer(
 			() => Sticker.searchWithChannel(channel, searchTerm),
 			[channel, searchTerm, stickerDataVersion],
 		);
-		const searchUpsell = usePremiumUpsellData({
-			items: searchItems,
-			getAvailability: getStickerAvailability,
-			getGuildId: getStickerGuildId,
-		});
-		const renderedStickers = searchUpsell.accessibleItems;
+		const renderedStickers = useMemo(
+			() => searchItems.filter((item) => getStickerAvailability(item).canUse),
+			[searchItems, getStickerAvailability],
+		);
 		const allItems = Sticker.getAllStickers();
-		const allUpsell = usePremiumUpsellData({
-			items: allItems,
-			getAvailability: getStickerAvailability,
-			getGuildId: getStickerGuildId,
-			renderPreviewItem: renderStickerPreviewItem,
-			previewLimit: 4,
-		});
+		const accessibleAllItems = useMemo(
+			() => allItems.filter((item) => getStickerAvailability(item).canUse),
+			[allItems, getStickerAvailability],
+		);
 		const {favoriteStickers, frequentlyUsedStickers, stickersByGuildId} = useStickerCategories(
-			allUpsell.accessibleItems,
+			accessibleAllItems,
 			renderedStickers,
 		);
 		const remScale = useAppRemScale();
@@ -145,31 +127,6 @@ export const MobileStickersPicker = observer(
 			gridColumns,
 		);
 		const hasNoStickersAtAll = allItems.length === 0;
-		const lockedStickerCount = allUpsell.summary.lockedItems.length;
-		const previewContent = allUpsell.previewContent;
-		const stickerCommunityCount = allUpsell.summary.communityCount;
-		const stickerUpsellMessage = (
-			<Trans>
-				Unlock{' '}
-				<Plural
-					value={lockedStickerCount}
-					one="# sticker"
-					other="# stickers"
-					data-flx="channel.mobile-stickers-picker.plural"
-				/>{' '}
-				from{' '}
-				<Plural
-					value={stickerCommunityCount}
-					one="# community"
-					other="# communities"
-					data-flx="channel.mobile-stickers-picker.plural--2"
-				/>{' '}
-				with {PREMIUM_PRODUCT_NAME}.
-			</Trans>
-		);
-		const isSearching = searchTerm.trim().length > 0;
-		const showPremiumUpsell =
-			shouldShowPremiumFeatures() && shouldShowStickerPremiumUpsell(channel) && !isSearching && lockedStickerCount > 0;
 
 		const stickerRowHeight = useMemo(
 			() => getStickerRowHeight(listMetrics.gridWidth, gridColumns, remScale),
@@ -277,15 +234,6 @@ export const MobileStickersPicker = observer(
 								onResize={handleResize}
 								data-flx="channel.mobile-stickers-picker.scroller"
 							>
-								{showPremiumUpsell && (
-									<PremiumUpsellBanner
-										message={stickerUpsellMessage}
-										communityIds={allUpsell.summary.lockedCommunityIds}
-										communityCount={stickerCommunityCount}
-										previewContent={previewContent}
-										data-flx="channel.mobile-stickers-picker.premium-upsell-banner"
-									/>
-								)}
 								<div
 									ref={rowListRef}
 									style={{position: 'relative', flexShrink: 0, height: `${contentHeight}px`}}

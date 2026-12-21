@@ -20,8 +20,6 @@ export function profileBadgeSettingsKey(settings: ProfileBadgePreviewRequest): s
 		(settings.hidden_profile_badges ?? []).filter(isProfileBadgeKey).sort(),
 		settings.premium_badge_timestamp_hidden ?? false,
 		settings.premium_badge_masked ?? false,
-		settings.operator_pass_badge_timestamp_hidden ?? false,
-		settings.operator_pass_badge_count_hidden ?? false,
 	]);
 }
 
@@ -30,8 +28,6 @@ export function savedProfileBadgeSettingsKey(user: User): string {
 		hidden_profile_badges: (user.hiddenProfileBadges ?? []).filter(isProfileBadgeKey),
 		premium_badge_timestamp_hidden: user.premiumBadgeTimestampHidden,
 		premium_badge_masked: user.premiumBadgeMasked,
-		operator_pass_badge_timestamp_hidden: user.operatorPassBadgeTimestampHidden,
-		operator_pass_badge_count_hidden: user.operatorPassBadgeCountHidden,
 	});
 }
 

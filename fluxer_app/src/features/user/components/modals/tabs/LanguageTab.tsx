@@ -60,7 +60,7 @@ const REGIONAL_FORMAT_EXAMPLE_DESCRIPTOR = msg({
 		'Description of the automatic choice in the time format and date format settings. {format} is an example time or date written in the chosen regional format. Preserve {format}.',
 });
 const REGIONAL_FORMAT_HELP_DESCRIPTOR = msg({
-	message: 'Dates, times and numbers follow this format. Prices stay in the currency of your billing country.',
+	message: 'Dates, times and numbers follow this format.',
 	comment: 'Help text under the regional format picker in the language settings.',
 });
 const SAME_AS_LANGUAGE_DESCRIPTOR = msg({

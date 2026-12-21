@@ -5,7 +5,6 @@ import type {SectionDefinition} from '@app/features/user/components/settings_uti
 import {
 	AUDIO_2_DESCRIPTOR,
 	KEYBIND_DESCRIPTOR,
-	PREMIUM_PRODUCT_NAME_KEYWORD,
 	PUSH_TO_TALK_DESCRIPTOR,
 	STREAMING_DESCRIPTOR as SCREEN_SHARING_DESCRIPTOR,
 	SHORTCUT_DESCRIPTOR,
@@ -23,12 +22,8 @@ import {
 	SCREEN_SHARE_QUALITY_DESCRIPTOR,
 } from '@app/features/user/utils/UserMessageDescriptors';
 import {
-	VOICE_DIRECT_INPUT_PROFILE_DESCRIPTOR,
-	VOICE_ECHO_CANCELLATION_DESCRIPTOR,
-	VOICE_FOCUSED_VOICE_PROFILE_DESCRIPTOR,
 	VOICE_INPUT_DEVICE_DESCRIPTOR,
 	VOICE_INPUT_VOLUME_DESCRIPTOR,
-	VOICE_NOISE_SUPPRESSION_DESCRIPTOR,
 	VOICE_OUTPUT_DEVICE_DESCRIPTOR,
 	VOICE_OUTPUT_VOLUME_DESCRIPTOR,
 } from '@app/features/voice/utils/VoiceMessageDescriptors';
@@ -117,34 +112,6 @@ const AUTO_SENSITIVITY_DESCRIPTOR = msg({
 	comment: 'Settings search synonym. Used to match this term when the user types it in the settings search bar.',
 });
 
-const NOISE_DESCRIPTOR = msg({
-	message: 'Noise',
-	comment: 'Settings search synonym. Used to match this term when the user types it in the settings search bar.',
-});
-const SUPPRESSION_DESCRIPTOR = msg({
-	message: 'Suppression',
-	comment: 'Settings search synonym. Used to match this term when the user types it in the settings search bar.',
-});
-const ECHO_DESCRIPTOR = msg({
-	message: 'Echo',
-	comment: 'Settings search synonym. Used to match this term when the user types it in the settings search bar.',
-});
-const BACKGROUND_NOISE_DESCRIPTOR = msg({
-	message: 'Background noise',
-	comment: 'Settings search synonym. Used to match this term when the user types it in the settings search bar.',
-});
-const CANCELLATION_DESCRIPTOR = msg({
-	message: 'Cancellation',
-	comment: 'Settings search synonym. Used to match this term when the user types it in the settings search bar.',
-});
-const INPUT_PROFILE_DESCRIPTOR = msg({
-	message: 'Input profile',
-	comment: 'Settings search synonym. Used to match this term when the user types it in the settings search bar.',
-});
-const CUSTOM_PROFILE_DESCRIPTOR = msg({
-	message: 'Custom profile',
-	comment: 'Settings search synonym. Used to match this term when the user types it in the settings search bar.',
-});
 
 const MICROPHONE_TEST_DESCRIPTOR = msg({
 	message: 'Microphone test',
@@ -302,20 +269,7 @@ export const voiceVideoSections = [
 			AUTO_SENSITIVITY_DESCRIPTOR,
 			KEYBIND_DESCRIPTOR,
 			SHORTCUT_DESCRIPTOR,
-			NOISE_DESCRIPTOR,
-			SUPPRESSION_DESCRIPTOR,
-			VOICE_NOISE_SUPPRESSION_DESCRIPTOR,
-			'DeepFilter',
-			'DeepFilterNet',
-			ECHO_DESCRIPTOR,
-			VOICE_ECHO_CANCELLATION_DESCRIPTOR,
-			BACKGROUND_NOISE_DESCRIPTOR,
-			CANCELLATION_DESCRIPTOR,
-			INPUT_PROFILE_DESCRIPTOR,
-			VOICE_FOCUSED_VOICE_PROFILE_DESCRIPTOR,
-			VOICE_DIRECT_INPUT_PROFILE_DESCRIPTOR,
-			CUSTOM_PROFILE_DESCRIPTOR,
-			MIC_TEST_DESCRIPTOR,
+																									MIC_TEST_DESCRIPTOR,
 			MICROPHONE_TEST_DESCRIPTOR,
 			ENTRANCE_SOUND_DESCRIPTOR,
 			VOICE_ENTRANCE_SOUND_DESCRIPTOR,
@@ -352,7 +306,6 @@ export const voiceVideoSections = [
 			MESSAGE_1080P_DESCRIPTOR,
 			MESSAGE_1440P_DESCRIPTOR,
 			SOURCE_QUALITY_DESCRIPTOR,
-			PREMIUM_PRODUCT_NAME_KEYWORD,
 		],
 		isAdvanced: false,
 	},

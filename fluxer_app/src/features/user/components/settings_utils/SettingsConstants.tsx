@@ -1,16 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import {OPERATOR_PASS_NAME} from '@app/features/app/config/I18nDisplayConstants';
 import {FAVORITES_DESCRIPTOR} from '@app/features/i18n/utils/CommonMessageDescriptors';
-import OperatorPassHoldings from '@app/features/premium/state/OperatorPassHoldings';
-import PremiumState from '@app/features/premium/state/PremiumState';
-import {
-	hasPaymentHistory,
-	hasSubscriptionToManage,
-	holdsOperatorPass,
-} from '@app/features/premium/utils/BillingTabVisibility';
-import {isOperatorPassAvailable} from '@app/features/premium/utils/OperatorPassUtils';
-import {getPremiumProductFullName, shouldShowPremiumFeatures} from '@app/features/premium/utils/PremiumUtils';
 import {guessPlatform, isDesktop} from '@app/features/ui/utils/NativeUtils';
 import {
 	ADVANCED_SETTINGS_TAG_LABELS,
@@ -43,9 +33,7 @@ import {
 	DEVICES_DESCRIPTOR as LINKED_DEVICES_DESCRIPTOR,
 	PRIVACY_DESCRIPTOR as PRIVACY_SAFETY_DESCRIPTOR,
 } from '@app/features/user/components/settings_utils/section_registry/SharedDescriptors';
-import Users from '@app/features/user/state/Users';
 import {
-	GIFTS_DESCRIPTOR as GIFTS_AND_CODES_DESCRIPTOR,
 	LOOK_AND_FEEL_DESCRIPTOR,
 	MESSAGES_AND_MEDIA_DESCRIPTOR,
 } from '@app/features/user/utils/UserMessageDescriptors';
@@ -53,8 +41,6 @@ import type {I18n, MessageDescriptor} from '@lingui/core';
 import {msg} from '@lingui/core/macro';
 import {Trans} from '@lingui/react/macro';
 import {
-	ArrowsClockwiseIcon,
-	AtomIcon,
 	BellIcon,
 	ChatCircleIcon,
 	CodeIcon,
@@ -63,7 +49,6 @@ import {
 	EyeSlashIcon,
 	GameControllerIcon,
 	GearIcon,
-	GiftIcon,
 	type Icon,
 	type IconWeight,
 	KeyboardIcon,
@@ -72,13 +57,11 @@ import {
 	PaletteIcon,
 	PersonSimpleCircleIcon,
 	ProhibitIcon,
-	ReceiptIcon,
 	RobotIcon,
 	ShieldIcon,
 	SpeakerHighIcon,
 	StarIcon,
 	SwatchesIcon,
-	TicketIcon,
 	TranslateIcon,
 	UserIcon,
 	UserListIcon,
@@ -101,17 +84,6 @@ const MACOS_SETTINGS_DESCRIPTOR = msg({
 const PROFILE_DESCRIPTOR = msg({
 	message: 'Profile',
 	comment: 'User settings tab for editing the current user profile.',
-});
-
-const SUBSCRIPTIONS_DESCRIPTOR = msg({
-	message: 'Subscriptions',
-	comment:
-		'User settings tab under Billing where the user manages a Plutonium subscription, its renewal and cancellation.',
-});
-const PAYMENTS_DESCRIPTOR = msg({
-	message: 'Payments',
-	comment:
-		'User settings tab under Billing that holds the payment methods on file, refunds and the receipts for past payments.',
 });
 
 const CONNECTIONS_DESCRIPTOR = msg({
@@ -142,7 +114,7 @@ const DESIGN_SYSTEM_DESCRIPTOR = msg({
 	comment: 'Developer settings tab showing UI component examples.',
 });
 export type UserSettingsSubtabType = SettingsSectionId;
-type UserSettingsTabCategories = 'user_settings' | 'billing' | 'app_settings' | 'developer';
+type UserSettingsTabCategories = 'user_settings' | 'app_settings' | 'developer';
 
 export interface SettingsTab {
 	type: UserSettingsTabType;
@@ -167,8 +139,6 @@ export function getCategoryLabel(category: UserSettingsTabCategories): React.Rea
 	switch (category) {
 		case 'user_settings':
 			return <Trans>Your account</Trans>;
-		case 'billing':
-			return <Trans>Billing</Trans>;
 		case 'app_settings':
 			return <Trans>App settings</Trans>;
 		case 'developer':
@@ -220,41 +190,6 @@ const ALL_TABS_DESCRIPTORS: Array<SettingsTabDescriptor> = [
 		category: 'user_settings',
 		label: LINKED_DEVICES_DESCRIPTOR,
 		icon: DevicesIcon,
-	},
-	{
-		type: 'plutonium',
-		category: 'billing',
-		label: getPremiumProductFullName,
-		icon: AtomIcon,
-		isVisible: shouldShowPremiumFeatures,
-	},
-	{
-		type: 'subscriptions',
-		category: 'billing',
-		label: SUBSCRIPTIONS_DESCRIPTOR,
-		icon: ArrowsClockwiseIcon,
-		isVisible: () => shouldShowPremiumFeatures() && hasSubscriptionToManage(PremiumState, Users.currentUser),
-	},
-	{
-		type: 'operator_pass',
-		category: 'billing',
-		label: OPERATOR_PASS_NAME,
-		icon: TicketIcon,
-		isVisible: () => isOperatorPassAvailable() && holdsOperatorPass(Users.currentUser, OperatorPassHoldings.passes),
-	},
-	{
-		type: 'gift_inventory',
-		category: 'billing',
-		label: GIFTS_AND_CODES_DESCRIPTOR,
-		icon: GiftIcon,
-		isVisible: shouldShowPremiumFeatures,
-	},
-	{
-		type: 'payments',
-		category: 'billing',
-		label: PAYMENTS_DESCRIPTOR,
-		icon: ReceiptIcon,
-		isVisible: () => shouldShowPremiumFeatures() && hasPaymentHistory(PremiumState, Users.currentUser),
 	},
 	{
 		type: 'appearance',

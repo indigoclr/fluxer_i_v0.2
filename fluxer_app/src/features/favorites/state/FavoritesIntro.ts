@@ -3,21 +3,37 @@
 import {ResettableStates} from '@app/features/app/state/ResettableStates';
 import FavoriteItems from '@app/features/favorites/state/FavoriteItems';
 import {openFavoritesPicker} from '@app/features/favorites/utils/OpenFavoritesPicker';
-import DismissedUpsell from '@app/features/premium/state/DismissedUpsell';
+import {initializeStore} from '@app/features/platform/utils/StoreInitialization';
 import ModalState from '@app/features/ui/state/Modal';
+import {makeSyncedField} from '@app/features/user/state/SyncedField';
+import {DismissedUpsellsSchema} from '@fluxer/schema/src/gen/fluxer/user/preferences/v1/preferences_pb';
 import {type IReactionDisposer, makeAutoObservable, when} from 'mobx';
 
 class FavoritesIntroState {
 	pendingItemId: string | null = null;
 	shownItemId: string | null = null;
+	favoritesIntroSeen = false;
 	private waitForModal: IReactionDisposer | null = null;
 
 	constructor() {
 		makeAutoObservable<this, 'waitForModal'>(this, {waitForModal: false}, {autoBind: true});
+		initializeStore(this, () => this.initPersistence());
+	}
+
+	private async initPersistence(): Promise<void> {
+		await makeSyncedField(this, {
+			field: 'dismissedUpsells',
+			schema: DismissedUpsellsSchema,
+			persist: ['favoritesIntroSeen'],
+			toMessage: (s) => ({favoritesIntro: s.favoritesIntroSeen}),
+			applyMessage: (s, m) => {
+				s.favoritesIntroSeen = m.favoritesIntro;
+			},
+		});
 	}
 
 	get seen(): boolean {
-		return DismissedUpsell.favoritesIntroSeen;
+		return this.favoritesIntroSeen;
 	}
 
 	noteConfirmedAdd(itemId: string): void {
@@ -56,7 +72,7 @@ class FavoritesIntroState {
 		this.pendingItemId = null;
 		this.stopWaiting();
 		this.shownItemId = itemId;
-		DismissedUpsell.markFavoritesIntroSeen();
+		this.favoritesIntroSeen = true;
 		return itemId;
 	}
 

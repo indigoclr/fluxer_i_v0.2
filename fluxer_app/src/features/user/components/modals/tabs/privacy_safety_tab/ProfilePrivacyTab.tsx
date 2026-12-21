@@ -46,16 +46,16 @@ const FRIENDS_ONLY_DESCRIPTION_DESCRIPTOR = msg({
 });
 const LABS_ROLE_NOTE_DESCRIPTOR = msg({
 	message:
-		'With any choice other than "Friends and all communities", {labsName} shows you without the Operator and Visionary roles, and you keep #operators.',
+		'With any choice other than "Friends and all communities", {labsName} shows you without the Visionary role, and you keep #operators.',
 	comment:
-		'Privacy > Profile privacy: note under the section title, shown to people with an Operator Pass or Visionary. "Friends and all communities" is the label of the first option, translate it the same way. {labsName} is the name of the official community, such as Fluxer Labs. Operator and Visionary are role names and #operators is a channel name, keep them as is.',
+		'Privacy > Profile privacy: note under the section title, shown to people with Visionary. "Friends and all communities" is the label of the first option, translate it the same way. {labsName} is the name of the official community, such as Fluxer Labs. Visionary is a role name and #operators is a channel name, keep them as is.',
 });
 
-function hasLabsRole(user: Pick<User, 'operatorPassSince' | 'premiumType'> | null): boolean {
+function hasLabsRole(user: Pick<User, 'premiumType'> | null): boolean {
 	return (
 		!RuntimeConfig.isSelfHosted() &&
 		user !== null &&
-		(user.operatorPassSince != null || user.premiumType === UserPremiumTypes.LIFETIME)
+		user.premiumType === UserPremiumTypes.LIFETIME
 	);
 }
 

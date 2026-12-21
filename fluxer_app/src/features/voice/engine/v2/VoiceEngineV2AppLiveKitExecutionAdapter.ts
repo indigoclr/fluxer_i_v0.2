@@ -3,7 +3,6 @@
 import {Logger} from '@app/features/platform/utils/AppLogger';
 import {buildVoiceEngineV2AppCameraPermissionDeniedError} from '@app/features/voice/engine/v2/VoiceEngineV2AppCameraPermissionDeniedError';
 import type {VoiceEngineV2AppCameraTransitionOutcome} from '@app/features/voice/engine/v2/VoiceEngineV2AppCameraTransition';
-import {beginMicrophoneSession} from '@app/features/voice/utils/noise_suppression/DeepFilter';
 import {
 	assertVoiceEngineV2BridgeAudioOptionsInvariants,
 	assertVoiceEngineV2BridgeVideoOptionsInvariants,
@@ -193,7 +192,6 @@ export class VoiceEngineV2AppLiveKitExecutionAdapter implements LiveKitMediaPort
 			throw buildOperatingError('connect', 'options.token is missing');
 		}
 		this.logger.debug('connect requested', {url: options.url});
-		beginMicrophoneSession();
 		const voiceServerDelegate = this.connection.connectToVoiceServer;
 		if (typeof voiceServerDelegate === 'function') {
 			try {

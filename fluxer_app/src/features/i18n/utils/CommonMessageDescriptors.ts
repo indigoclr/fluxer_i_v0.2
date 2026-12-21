@@ -841,10 +841,6 @@ export const ENABLE_NOTIFICATIONS_DESCRIPTOR = msg({
 	message: 'Enable notifications',
 	comment: 'Generic action label / toggle that turns on push or desktop notifications.',
 });
-export const GET_PREMIUM_DESCRIPTOR = msg({
-	message: 'Get {premiumProductName}',
-	comment: 'Generic upsell CTA button to start the Plutonium purchase flow. Preserve {premiumProductName}.',
-});
 export const MENTION_COUNT_ARIA_DESCRIPTOR = msg({
 	message: '{mentionCount, plural, one {# mention} other {# mentions}}',
 	comment: 'Generic aria-label for an unread-mentions badge. Preserve {mentionCount}.',
@@ -867,7 +863,7 @@ export const BACKUP_CODE_DESCRIPTOR = msg({
 });
 export const BACK_DESCRIPTOR = msg({
 	message: 'Back',
-	comment: 'Accessible label of the back button on the Plutonium page in the mobile layout.',
+	comment: 'Accessible label of the back button in the mobile layout.',
 });
 export const DONE_DESCRIPTOR = msg({
 	message: 'Done',
@@ -950,11 +946,6 @@ export const RETRY_SEARCH_DESCRIPTOR = msg({
 	comment: 'Button that retries a failed thread search.',
 });
 
-export const SAVE_PERCENT_DESCRIPTOR = msg({
-	message: 'Save {percent}%',
-	comment:
-		'Short caption next to a yearly price in the gift purchase dialog, saying how much the yearly plan saves over paying monthly. Shown as written, never uppercased, so use normal sentence case. percent is a whole number such as 17.',
-});
 export const INSTANCE_WITHOUT_HTTPS_DESCRIPTOR = msg({
 	message: "This instance doesn't use HTTPS",
 	comment:

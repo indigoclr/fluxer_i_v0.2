@@ -44,13 +44,6 @@
 	padding: 0;
 }
 
-.premiumIcon {
-	flex-shrink: 0;
-	width: 0.75rem;
-	height: 0.75rem;
-	color: var(--plutonium-icon);
-}
-
 .switches {
 	display: flex;
 	flex-direction: column;

@@ -25,7 +25,6 @@ import type {ComboboxOption} from '@app/features/ui/components/form/FormCombobox
 import {Switch} from '@app/features/ui/components/form/FormSwitch';
 import {RESET_SLIDER_TO_DEFAULT_VALUE_DESCRIPTOR, Slider} from '@app/features/ui/components/Slider';
 import {canResetSliderValue, SliderResetIconButton} from '@app/features/ui/components/slider/SliderResetIconButton';
-import {RadioGroup, type RadioOption} from '@app/features/ui/radio_group/RadioGroup';
 import {openExternalUrl} from '@app/features/ui/utils/NativeUtils';
 import {formatRoundedPercentage} from '@app/features/ui/utils/PercentageFormatting';
 import {WarningAlert} from '@app/features/ui/warning_alert/WarningAlert';
@@ -50,35 +49,14 @@ import {
 	type ExternalAudioProcessorMatch,
 	findExternalProcessorForDevice,
 } from '@app/features/voice/utils/ExternalAudioProcessor';
-import {prefetchDeepFilterAssets} from '@app/features/voice/utils/noise_suppression/DeepFilter';
-import type {VoiceNoiseSuppressionBackend} from '@app/features/voice/utils/noise_suppression/NoiseSuppressionBackends';
-import {
-	getNoiseSuppressionChoiceValues,
-	getSelectedNoiseSuppressionChoice,
-	isStereoMicrophoneChoiceAvailable,
-	isStereoMicrophoneEnabled,
-	setNoiseSuppressionChoice,
-} from '@app/features/voice/utils/noise_suppression/NoiseSuppressionChoices';
-import {
-	getNoiseSuppressionChoiceLabel,
-	getNoiseSuppressionFallbackMessage,
-	STEREO_MICROPHONE_DESCRIPTION_DESCRIPTOR,
-	STEREO_MICROPHONE_DESCRIPTOR,
-} from '@app/features/voice/utils/noise_suppression/NoiseSuppressionLabels';
 import {buildSettingsDeviceOptions} from '@app/features/voice/utils/SettingsDeviceOptions';
 import {hasDeviceLabels, resolveEffectiveDeviceId} from '@app/features/voice/utils/VoiceDeviceManager';
 import {
-	VOICE_AUTOMATIC_GAIN_CONTROL_DESCRIPTOR,
-	VOICE_DIRECT_INPUT_PROFILE_DESCRIPTOR,
-	VOICE_ECHO_CANCELLATION_DESCRIPTOR,
-	VOICE_FOCUSED_VOICE_PROFILE_DESCRIPTOR,
 	VOICE_INPUT_DEVICE_DESCRIPTOR,
 	VOICE_INPUT_VOLUME_DESCRIPTOR,
-	VOICE_NOISE_SUPPRESSION_DESCRIPTOR,
 	VOICE_OUTPUT_DEVICE_DESCRIPTOR,
 	VOICE_OUTPUT_VOLUME_DESCRIPTOR,
 } from '@app/features/voice/utils/VoiceMessageDescriptors';
-import type {VoiceProcessingMode} from '@app/features/voice/utils/VoiceProcessingProfile';
 import {VOICE_VOLUME_MAX_PERCENT} from '@app/features/voice/utils/VoiceVolumeUtils';
 import {msg, ph} from '@lingui/core/macro';
 import {Trans, useLingui} from '@lingui/react/macro';
@@ -89,23 +67,6 @@ import {useCallback, useEffect, useMemo} from 'react';
 const RELEASE_DELAY_DESCRIPTION_DESCRIPTOR = msg({
 	message: 'Keep transmitting briefly after release.',
 	comment: 'Description for push-to-talk release delay.',
-});
-const FOCUSED_VOICE_DESCRIPTION_DESCRIPTOR = msg({
-	message: 'Recommended. Cleans up your mic for clear speech.',
-	comment: 'Description for the focused voice profile option in the voice tab.',
-});
-const DIRECT_INPUT_DESCRIPTION_DESCRIPTOR = msg({
-	message: "Sends your audio untouched. Best if you're using external audio software.",
-	comment: 'Description for the direct input profile option in the voice tab.',
-});
-const CUSTOM_DESCRIPTOR = msg({
-	message: 'Custom',
-	context: 'voice-processing-profile',
-	comment: 'Voice input processing profile where the user configures processing manually.',
-});
-const CUSTOM_PROFILE_DESCRIPTION_DESCRIPTOR = msg({
-	message: 'Adjust noise suppression, echo cancellation, and gain yourself.',
-	comment: 'Description for the custom profile option in the voice tab.',
 });
 const PUSH_TO_TALK_LIMITED_DESCRIPTOR = msg({
 	message: 'Push-to-talk (limited)',
@@ -126,10 +87,6 @@ const PUSH_TO_TALK_DESCRIPTOR = msg({
 const AUTO_SET_ACTIVITY_THRESHOLD_DESCRIPTOR = msg({
 	message: 'Auto-set activity threshold',
 	comment: 'Short label in the voice tab. Keep it concise.',
-});
-const SELECT_VOICE_PROCESSING_DESCRIPTOR = msg({
-	message: 'Select voice processing mode',
-	comment: 'Aria label for the voice processing radio group in the voice settings tab. Keep it concise.',
 });
 const ENABLE_PLATFORM_PERMISSION_DESCRIPTOR = msg({
 	message: 'Enable {permissionName} permission',
@@ -177,13 +134,17 @@ const resolvePushToTalkReleaseDelayInput = (
 		Math.abs(option.value - valueInMs) < Math.abs(nearest.value - valueInMs) ? option : nearest,
 	).value;
 };
-const AUTO_GAIN_DESCRIPTION_DESCRIPTOR = msg({
-	message: 'Evens out your mic volume so you are not too quiet.',
-	comment: 'Description for the automatic gain control toggle in the voice processing settings.',
-});
 const INPUT_AND_OUTPUT_DESCRIPTOR = msg({
 	message: 'Input and output',
 	comment: 'Subsection title in the voice tab. Keep it concise.',
+});
+const STEREO_MICROPHONE_DESCRIPTOR = msg({
+	message: 'Stereo microphone',
+	comment: 'Switch label in the voice settings that sends both channels of a stereo microphone. Keep it concise.',
+});
+const STEREO_MICROPHONE_DESCRIPTION_DESCRIPTOR = msg({
+	message: 'Sends both channels of a stereo microphone. Needs a channel at 64 kbps or higher.',
+	comment: 'Description for the stereo microphone switch in the voice settings.',
 });
 
 interface VoiceTabProps {
@@ -201,8 +162,6 @@ export const VoiceTab: React.FC<VoiceTabProps> = observer(({voiceSettings}) => {
 		outputDeviceId,
 		inputVolume,
 		outputVolume,
-		echoCancellation,
-		autoGainControl,
 		vadThreshold,
 		vadAutoSensitivity,
 	} = voiceSettings;
@@ -235,24 +194,15 @@ export const VoiceTab: React.FC<VoiceTabProps> = observer(({voiceSettings}) => {
 	const effectiveOutputDeviceId = canSelectOutputDevice
 		? (resolveEffectiveDeviceId(outputDeviceId, outputDevices) ?? 'default')
 		: 'default';
-	const activeInputDevice = inputDevices.find((d) => d.deviceId === effectiveInputDeviceId) ?? null;
-	const activeInputLabel = activeInputDevice?.label || null;
-	const voiceProcessingMode = voiceSettings.getVoiceProcessingModeForDeviceLabel(activeInputLabel);
 	const externalProcessor: ExternalAudioProcessorMatch | null = inputHasLabels
 		? findExternalProcessorForDevice(effectiveInputDeviceId, inputDevices)
 		: null;
-	const showExternalProcessorHint = externalProcessor !== null && voiceProcessingMode !== 'studio';
+	const showExternalProcessorHint = externalProcessor !== null;
 	useEffect(() => {
 		if (pttReleaseDelay !== selectedPttReleaseDelay) Keybind.setPushToTalkReleaseDelay(selectedPttReleaseDelay);
 	}, [pttReleaseDelay, selectedPttReleaseDelay]);
-	useEffect(() => {
-		prefetchDeepFilterAssets();
-	}, [voiceProcessingMode]);
 	const handleInputDeviceChange = (value: string) => {
 		VoiceSettingsCommands.update({inputDeviceId: value});
-	};
-	const handleVoiceProcessingModeChange = (mode: VoiceProcessingMode) => {
-		VoiceSettingsCommands.setActiveInputVoiceProcessingMode(mode);
 	};
 	const inputDeviceOptions = useMemo(
 		() => buildSettingsDeviceOptions(deviceState, 'audioinput', i18n),
@@ -268,31 +218,6 @@ export const VoiceTab: React.FC<VoiceTabProps> = observer(({voiceSettings}) => {
 		[canSelectOutputDevice, deviceState, i18n.locale],
 	);
 	const resetSliderLabel = i18n._(RESET_SLIDER_TO_DEFAULT_VALUE_DESCRIPTOR);
-	const profileOptions: Array<RadioOption<VoiceProcessingMode>> = [
-		{
-			value: 'voice',
-			name: i18n._(VOICE_FOCUSED_VOICE_PROFILE_DESCRIPTOR),
-			desc: i18n._(FOCUSED_VOICE_DESCRIPTION_DESCRIPTOR),
-		},
-		{
-			value: 'studio',
-			name: i18n._(VOICE_DIRECT_INPUT_PROFILE_DESCRIPTOR),
-			desc: i18n._(DIRECT_INPUT_DESCRIPTION_DESCRIPTOR),
-		},
-		{
-			value: 'custom',
-			name: i18n._(CUSTOM_DESCRIPTOR),
-			desc: i18n._(CUSTOM_PROFILE_DESCRIPTION_DESCRIPTOR),
-		},
-	];
-	const noiseSuppressionChoice = getSelectedNoiseSuppressionChoice();
-	const noiseSuppressionFallbackMessage = getNoiseSuppressionFallbackMessage(i18n);
-	const noiseSuppressionOptions: Array<ComboboxOption<VoiceNoiseSuppressionBackend>> =
-		getNoiseSuppressionChoiceValues().map((backend) => ({
-			value: backend,
-			label: getNoiseSuppressionChoiceLabel(i18n, backend),
-		}));
-	const stereoMicrophoneAvailable = isStereoMicrophoneChoiceAvailable(activeInputLabel);
 	const setPushToTalkEnabled = (enabled: boolean) => {
 		const mode = enabled ? 'voice_push_to_talk' : 'voice_activity';
 		if (enabled && !isNativeDesktop) {
@@ -333,8 +258,7 @@ export const VoiceTab: React.FC<VoiceTabProps> = observer(({voiceSettings}) => {
 	const handleOpenInputMonitoringModal = () => {
 		openMacPermissionsModal('input-monitoring');
 	};
-	const pttAvailable = voiceProcessingMode !== 'studio';
-	const showPttDetails = pttAvailable && isPushToTalk;
+	const showPttDetails = isPushToTalk;
 	const renderPttControls = () => (
 		<>
 			<Switch
@@ -435,22 +359,11 @@ export const VoiceTab: React.FC<VoiceTabProps> = observer(({voiceSettings}) => {
 			)}
 		</>
 	);
-	const renderAutoGainControlSwitch = () => (
-		<Switch
-			label={i18n._(VOICE_AUTOMATIC_GAIN_CONTROL_DESCRIPTOR)}
-			description={i18n._(AUTO_GAIN_DESCRIPTION_DESCRIPTOR)}
-			value={autoGainControl}
-			onChange={(value) => VoiceSettingsCommands.update({autoGainControl: value})}
-			ariaLabel={i18n._(VOICE_AUTOMATIC_GAIN_CONTROL_DESCRIPTOR)}
-			data-flx="user.voice-tab.render-auto-gain-control-switch.switch.update-auto-gain-control"
-		/>
-	);
-	const renderStereoMicrophoneSwitch = (dataFlx: string) =>
-		stereoMicrophoneAvailable && (
+	const renderStereoMicrophoneSwitch = (dataFlx: string) => (
 			<Switch
 				label={i18n._(STEREO_MICROPHONE_DESCRIPTOR)}
 				description={i18n._(STEREO_MICROPHONE_DESCRIPTION_DESCRIPTOR)}
-				value={isStereoMicrophoneEnabled()}
+				value={voiceSettings.getStereoMicrophone() === true}
 				onChange={(value) => VoiceSettingsCommands.update({stereoMicrophone: value})}
 				ariaLabel={i18n._(STEREO_MICROPHONE_DESCRIPTOR)}
 				data-flx={dataFlx}
@@ -497,26 +410,7 @@ export const VoiceTab: React.FC<VoiceTabProps> = observer(({voiceSettings}) => {
 					/>
 				</div>
 			)}
-			<CompactComboboxRow<VoiceNoiseSuppressionBackend>
-				label={i18n._(VOICE_NOISE_SUPPRESSION_DESCRIPTOR)}
-				description={noiseSuppressionFallbackMessage}
-				value={noiseSuppressionChoice}
-				options={noiseSuppressionOptions}
-				onChange={setNoiseSuppressionChoice}
-				isSearchable={false}
-				controlWidth="medium"
-				dataFlx="user.voice-tab.render-custom-profile.select.set-noise-suppression-method"
-				data-flx="user.user-voice-tab.render-custom-profile.compact-combobox-row.set-noise-suppression-method"
-			/>
 			{renderStereoMicrophoneSwitch('user.voice-tab.render-custom-profile.switch.set-stereo-microphone')}
-			<Switch
-				label={i18n._(VOICE_ECHO_CANCELLATION_DESCRIPTOR)}
-				value={echoCancellation}
-				onChange={(value) => VoiceSettingsCommands.update({echoCancellation: value})}
-				ariaLabel={i18n._(VOICE_ECHO_CANCELLATION_DESCRIPTOR)}
-				data-flx="user.voice-tab.render-custom-profile.switch.update--2"
-			/>
-			{renderAutoGainControlSwitch()}
 		</div>
 	);
 	const devicesSectionTitle = i18n._(INPUT_AND_OUTPUT_DESCRIPTOR);
@@ -668,53 +562,15 @@ export const VoiceTab: React.FC<VoiceTabProps> = observer(({voiceSettings}) => {
 			<SettingsTabSection title={<Trans>Voice processing</Trans>} data-flx="user.voice-tab.voice-processing-section">
 				<div className={styles.audioProcessing} data-flx="user.voice-tab.audio-processing">
 					{showExternalProcessorHint && externalProcessor != null && (
-						<WarningAlert
-							link={{
-								label: <Trans>Switch to direct input</Trans>,
-								onClick: () => handleVoiceProcessingModeChange('studio'),
-							}}
-							data-flx="user.voice-tab.warning-alert"
-						>
+						<WarningAlert data-flx="user.voice-tab.warning-alert">
 							<Trans>
-								Looks like you're using {externalProcessor.name}. Stacking{' '}
-								{ph({PRODUCT_NAME: RuntimeConfig.productName})}'s processing on top can cause pumping or distortion.
-								Direct input passes your audio through untouched.
+								Looks like you're using {externalProcessor.name}. Your audio is sent through the custom chain
+								exactly as shown.
 							</Trans>
 						</WarningAlert>
 					)}
 					<div className={styles.audioProcessingCard} data-flx="user.voice-tab.audio-processing-card">
-						<RadioGroup
-							options={profileOptions}
-							value={voiceProcessingMode}
-							onChange={handleVoiceProcessingModeChange}
-							aria-label={i18n._(SELECT_VOICE_PROCESSING_DESCRIPTOR)}
-							data-flx="user.voice-tab.radio-group.voice-processing-mode-change"
-						/>
-						{voiceProcessingMode === 'voice' && noiseSuppressionFallbackMessage && (
-							<p
-								className={styles.pttSettingDescription}
-								data-flx="user.user-voice-tab.voice-tab.ptt-setting-description"
-							>
-								{noiseSuppressionFallbackMessage}
-							</p>
-						)}
-						{voiceProcessingMode === 'voice' && (
-							<div className={styles.profileSubSection} data-flx="user.voice-tab.profile-sub-section">
-								{renderPttControls()}
-								{renderAutoGainControlSwitch()}
-							</div>
-						)}
-						{voiceProcessingMode === 'studio' && stereoMicrophoneAvailable && (
-							<div className={styles.profileSubSection} data-flx="user.voice-tab.studio-profile-sub-section">
-								{renderStereoMicrophoneSwitch('user.voice-tab.studio-profile.switch.set-stereo-microphone')}
-							</div>
-						)}
-						{voiceProcessingMode === 'studio' && isPushToTalk && Keybind.hasPushToTalkKeybind() && (
-							<WarningAlert data-flx="user.voice-tab.warning-alert--2">
-								<Trans>Push-to-talk is ignored in direct input. Switch to focused voice or custom to use it.</Trans>
-							</WarningAlert>
-						)}
-						{voiceProcessingMode === 'custom' && renderCustomProfile()}
+						{renderCustomProfile()}
 					</div>
 				</div>
 			</SettingsTabSection>
@@ -725,10 +581,7 @@ export const VoiceTab: React.FC<VoiceTabProps> = observer(({voiceSettings}) => {
 						outputDeviceId: effectiveOutputDeviceId,
 						inputVolume,
 						outputVolume,
-						echoCancellation,
-						autoGainControl,
-						voiceProcessingMode,
-						stereoMicrophone: isStereoMicrophoneEnabled(),
+														stereoMicrophone: voiceSettings.getStereoMicrophone() === true,
 					}}
 					data-flx="user.voice-tab.mic-test-section"
 				/>

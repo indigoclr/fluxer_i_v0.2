@@ -2,7 +2,6 @@
 
 import {Logger} from '@app/features/platform/utils/AppLogger';
 import {createVoiceAudioContext} from '@app/features/voice/engine/VoiceSharedAudioContext';
-import NoiseSuppressionAvailability from '@app/features/voice/utils/noise_suppression/NoiseSuppressionAvailability';
 
 const logger = new Logger('VoiceInputAudioContext');
 const VOICE_INPUT_SAMPLE_RATE = 48000;
@@ -146,7 +145,6 @@ function leaseEntry(entry: VoiceInputContextEntry, holdsSource: boolean): VoiceI
 	}
 	entry.holders++;
 	if (holdsSource) entry.sourceHolders++;
-	if (entries.has(entry)) NoiseSuppressionAvailability.setInputContextRate(entry.context.sampleRate);
 	if (entry.holders === 1) syncEntryResume(entry);
 	let released = false;
 	return {

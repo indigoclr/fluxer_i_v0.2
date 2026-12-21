@@ -3,7 +3,6 @@
 import RuntimeConfig from '@app/features/app/state/RuntimeConfig';
 import {LimitResolver} from '@app/features/app/utils/LimitResolverAdapter';
 import DeveloperOptions from '@app/features/devtools/state/DeveloperOptions';
-import {getPremiumGraceEndDate} from '@app/features/premium/utils/PremiumGrace';
 import {formatUserTag} from '@app/features/user/utils/UserTagUtils';
 import {
 	type AccountTier,
@@ -21,9 +20,11 @@ import {
 	PublicUserFlags,
 	readMentionReplyFlags,
 	UserAuthenticatorTypes,
+	PREMIUM_GRACE_PERIOD_DAYS,
 	UserPremiumTypes,
 } from '@fluxer/constants/src/UserConstants';
 import {UserTraits} from '@fluxer/constants/src/UserTraitConstants';
+import {MS_PER_DAY} from '@fluxer/date_utils/src/DateConstants';
 import {DEFAULT_STOCK_LIMITS} from '@fluxer/limits/src/LimitDefaults';
 import type {UserPartial, UserPrivate, User as WireUser} from '@fluxer/schema/src/domains/user/UserResponseSchemas';
 import * as SnowflakeUtils from '@fluxer/snowflake/src/SnowflakeUtils';
@@ -173,9 +174,6 @@ export class User {
 	readonly hiddenProfileBadges: ReadonlyArray<string> | undefined;
 	readonly premiumBadgeMasked: boolean | undefined;
 	readonly premiumBadgeTimestampHidden: boolean | undefined;
-	readonly operatorPassBadgeTimestampHidden: boolean | undefined;
-	readonly operatorPassBadgeCountHidden: boolean | undefined;
-	readonly operatorPassSince: Date | null | undefined;
 	readonly premiumEnabledOverride: boolean | undefined;
 	readonly premiumPerksDisabled: boolean | undefined;
 	readonly passwordLastChangedAt: Date | null | undefined;
@@ -249,15 +247,6 @@ export class User {
 		this.premiumBadgeTimestampHidden = hasKey(user, 'premium_badge_timestamp_hidden')
 			? user.premium_badge_timestamp_hidden
 			: undefined;
-		this.operatorPassBadgeTimestampHidden = hasKey(user, 'operator_pass_badge_timestamp_hidden')
-			? user.operator_pass_badge_timestamp_hidden
-			: undefined;
-		this.operatorPassBadgeCountHidden = hasKey(user, 'operator_pass_badge_count_hidden')
-			? user.operator_pass_badge_count_hidden
-			: undefined;
-		this.operatorPassSince = hasKey(user, 'operator_pass_since')
-			? parseDateOrNull(user.operator_pass_since)
-			: undefined;
 		this.premiumEnabledOverride = hasKey(user, 'premium_enabled_override') ? user.premium_enabled_override : undefined;
 		this.premiumPerksDisabled = hasKey(user, 'premium_perks_disabled') ? user.premium_perks_disabled : undefined;
 		this.passwordLastChangedAt = hasKey(user, 'password_last_changed_at')
@@ -314,8 +303,7 @@ export class User {
 	}
 
 	get premiumType(): number | null {
-		const override = DeveloperOptions.premiumTypeOverride;
-		const raw = override != null ? override : (this._premiumType ?? null);
+		const raw = this._premiumType ?? null;
 		if (raw != null && raw > 0 && raw !== UserPremiumTypes.LIFETIME && this.isPremiumExpiredLocally()) {
 			return UserPremiumTypes.NONE;
 		}
@@ -323,23 +311,19 @@ export class User {
 	}
 
 	get premiumSince(): Date | null | undefined {
-		const override = DeveloperOptions.premiumSinceOverride;
-		return override != null ? override : this._premiumSince;
+		return this._premiumSince;
 	}
 
 	get premiumUntil(): Date | null | undefined {
-		const override = DeveloperOptions.premiumUntilOverride;
-		return override != null ? override : this._premiumUntil;
+		return this._premiumUntil;
 	}
 
 	get premiumBillingCycle(): string | null | undefined {
-		const override = DeveloperOptions.premiumBillingCycleOverride;
-		return override != null ? override : this._premiumBillingCycle;
+		return this._premiumBillingCycle;
 	}
 
 	get premiumLifetimeSequence(): number | null | undefined {
-		const override = DeveloperOptions.premiumLifetimeSequenceOverride;
-		return override != null ? override : this._premiumLifetimeSequence;
+		return this._premiumLifetimeSequence;
 	}
 
 	get premiumGraceEndsAt(): Date | null | undefined {
@@ -347,8 +331,7 @@ export class User {
 	}
 
 	get premiumWillCancel(): boolean | undefined {
-		const override = DeveloperOptions.premiumWillCancelOverride;
-		return override != null ? override : this._premiumWillCancel;
+		return this._premiumWillCancel;
 	}
 
 	get premiumDiscriminator(): boolean {
@@ -356,18 +339,15 @@ export class User {
 	}
 
 	get hasEverPurchased(): boolean | undefined {
-		const override = DeveloperOptions.hasEverPurchasedOverride;
-		return override != null ? override : this._hasEverPurchased;
+		return this._hasEverPurchased;
 	}
 
 	get hasUnreadGiftInventory(): boolean | undefined {
-		const override = DeveloperOptions.hasUnreadGiftInventoryOverride;
-		return override != null ? override : this._hasUnreadGiftInventory;
+		return this._hasUnreadGiftInventory;
 	}
 
 	get unreadGiftInventoryCount(): number | undefined {
-		const override = DeveloperOptions.unreadGiftInventoryCountOverride;
-		return override != null ? override : this._unreadGiftInventoryCount;
+		return this._unreadGiftInventoryCount;
 	}
 
 	get matureContentAllowed(): boolean | undefined {
@@ -486,26 +466,6 @@ export class User {
 			opts,
 		);
 		if (premiumBadgeTimestampHidden !== undefined) result.premium_badge_timestamp_hidden = premiumBadgeTimestampHidden;
-		const operatorPassBadgeTimestampHidden = pickField(
-			this.operatorPassBadgeTimestampHidden,
-			u,
-			'operator_pass_badge_timestamp_hidden',
-			opts,
-		);
-		if (operatorPassBadgeTimestampHidden !== undefined) {
-			result.operator_pass_badge_timestamp_hidden = operatorPassBadgeTimestampHidden;
-		}
-		const operatorPassBadgeCountHidden = pickField(
-			this.operatorPassBadgeCountHidden,
-			u,
-			'operator_pass_badge_count_hidden',
-			opts,
-		);
-		if (operatorPassBadgeCountHidden !== undefined) {
-			result.operator_pass_badge_count_hidden = operatorPassBadgeCountHidden;
-		}
-		const operatorPassSince = pickDateField(this.operatorPassSince, u, 'operator_pass_since', opts);
-		if (operatorPassSince !== undefined) result.operator_pass_since = dateToIsoOrNull(operatorPassSince);
 		const premiumEnabledOverride = pickField(this.premiumEnabledOverride, u, 'premium_enabled_override', opts);
 		if (premiumEnabledOverride !== undefined) result.premium_enabled_override = premiumEnabledOverride;
 		const premiumPerksDisabled = pickField(this.premiumPerksDisabled, u, 'premium_perks_disabled', opts);
@@ -587,7 +547,9 @@ export class User {
 		const premiumUntil = this._premiumUntil;
 		if (!premiumUntil) return false;
 		if (Number.isNaN(premiumUntil.getTime())) return false;
-		return Date.now() > getPremiumGraceEndDate(premiumUntil, this._premiumGraceEndsAt).getTime();
+		const graceEnd =
+			this._premiumGraceEndsAt ?? new Date(premiumUntil.getTime() + PREMIUM_GRACE_PERIOD_DAYS * MS_PER_DAY);
+		return Date.now() > Math.max(graceEnd.getTime(), premiumUntil.getTime());
 	}
 
 	get maxGuilds(): number {
@@ -750,9 +712,6 @@ export class User {
 			arraysShallowEqual(this.hiddenProfileBadges, other.hiddenProfileBadges) &&
 			this.premiumBadgeMasked === other.premiumBadgeMasked &&
 			this.premiumBadgeTimestampHidden === other.premiumBadgeTimestampHidden &&
-			this.operatorPassBadgeTimestampHidden === other.operatorPassBadgeTimestampHidden &&
-			this.operatorPassBadgeCountHidden === other.operatorPassBadgeCountHidden &&
-			datesEqual(this.operatorPassSince, other.operatorPassSince) &&
 			this.premiumEnabledOverride === other.premiumEnabledOverride &&
 			this.premiumPerksDisabled === other.premiumPerksDisabled &&
 			datesEqual(this.passwordLastChangedAt, other.passwordLastChangedAt) &&
@@ -824,12 +783,6 @@ export class User {
 		setOptional('hidden_profile_badges', this.hiddenProfileBadges);
 		setOptional('premium_badge_masked', this.premiumBadgeMasked);
 		setOptional('premium_badge_timestamp_hidden', this.premiumBadgeTimestampHidden);
-		setOptional('operator_pass_badge_timestamp_hidden', this.operatorPassBadgeTimestampHidden);
-		setOptional('operator_pass_badge_count_hidden', this.operatorPassBadgeCountHidden);
-		setOptional(
-			'operator_pass_since',
-			this.operatorPassSince === undefined ? undefined : dateToIsoOrNull(this.operatorPassSince),
-		);
 		setOptional('premium_enabled_override', this.premiumEnabledOverride);
 		setOptional('premium_perks_disabled', this.premiumPerksDisabled);
 		setOptional(

@@ -98,7 +98,7 @@ export const AuthBackground: React.FC<AuthBackgroundProps> = ({
 	}
 	if (splashUrl == null && backdropUrl != null) {
 		return (
-			<div className={clsx(className, styles.operatorBackdrop)} data-flx="auth.flow.auth-background.operator-backdrop">
+			<div className={clsx(className, styles.backdropContainer)} data-flx="auth.flow.auth-background.backdrop-container">
 				<AuthBackdrop
 					key={backdropUrl}
 					url={backdropUrl}

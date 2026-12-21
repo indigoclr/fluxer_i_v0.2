@@ -38,7 +38,6 @@ const ONE_SHOT_ROUTE_PREFIXES: ReadonlyArray<string> = [
 	'/wasntme',
 	'/oauth2/authorize',
 	'/auth/sso/callback',
-	'/premium-callback',
 	'/connection-callback',
 ];
 

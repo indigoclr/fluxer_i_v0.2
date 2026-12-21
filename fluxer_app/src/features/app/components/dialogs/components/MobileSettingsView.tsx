@@ -15,7 +15,6 @@ import {SETTINGS_FADE_VARIANTS} from '@app/features/app/components/dialogs/share
 import {LongPressable} from '@app/features/app/components/LongPressable';
 import {usePressable} from '@app/features/app/hooks/usePressable';
 import {
-	DONATE_DESCRIPTOR,
 	OPENS_IN_BROWSER_DESCRIPTOR,
 	SETTINGS_DESCRIPTOR,
 	SIGN_OUT_DESCRIPTOR,
@@ -28,7 +27,6 @@ import {Logger} from '@app/features/platform/utils/AppLogger';
 import * as ModalCommands from '@app/features/ui/commands/ModalCommands';
 import {modal} from '@app/features/ui/commands/ModalCommands';
 import * as TextCopyCommands from '@app/features/ui/commands/TextCopyCommands';
-import {MentionBadgeAnimated} from '@app/features/ui/components/MentionBadge';
 import {NotificationDot} from '@app/features/ui/components/NotificationDot';
 import {Scroller, type ScrollerHandle} from '@app/features/ui/components/Scroller';
 import {Spinner} from '@app/features/ui/components/Spinner';
@@ -65,7 +63,6 @@ import {
 	ArrowClockwiseIcon,
 	ArrowSquareOutIcon,
 	ChatCircleDotsIcon,
-	HandHeartIcon,
 	type IconWeight,
 	SignOutIcon,
 	SparkleIcon,
@@ -423,8 +420,7 @@ const MobileSettingsList = observer(
 		}, []);
 		const patchNotesUrl = Routes.patchNotes();
 		const feedbackUrl = Routes.feedback();
-		const donateUrl = Routes.donate();
-		const categories = Object.entries(mobileVisibleTabs);
+			const categories = Object.entries(mobileVisibleTabs);
 		const lastCategoryIndex = categories.length - 1;
 		return (
 			<Scroller
@@ -459,14 +455,7 @@ const MobileSettingsList = observer(
 								const isLastTab = index === tabs.length - 1;
 								const isLastCategory = categoryIndex === lastCategoryIndex;
 								let badge: React.ReactNode;
-								if (tab.type === 'gift_inventory' && currentUser?.hasUnreadGiftInventory) {
-									badge = (
-										<MentionBadgeAnimated
-											mentionCount={currentUser.unreadGiftInventoryCount ?? 1}
-											data-flx="app.mobile-settings-view.mobile-settings-list.mention-badge-animated"
-										/>
-									);
-								} else if (tab.type === 'advanced_settings' && advancedSettingsHasNew) {
+								if (tab.type === 'advanced_settings' && advancedSettingsHasNew) {
 									badge = (
 										<SettingsStatusBadge
 											kind="new"
@@ -520,19 +509,6 @@ const MobileSettingsList = observer(
 										data-flx="app.mobile-settings-view.mobile-settings-list.mobile-settings-action-item.submit-feedback"
 									/>
 									<div className={styles.divider} data-flx="app.mobile-settings-view.mobile-settings-list.divider--3" />
-								</>
-							)}
-							{categoryIndex === lastCategoryIndex && donateUrl && (
-								<>
-									<MobileSettingsActionItem
-										icon={HandHeartIcon}
-										iconWeight="fill"
-										label={i18n._(DONATE_DESCRIPTOR)}
-										onClick={() => void openExternalUrl(donateUrl)}
-										external={true}
-										data-flx="app.mobile-settings-view.mobile-settings-list.mobile-settings-action-item.donate"
-									/>
-									<div className={styles.divider} data-flx="app.mobile-settings-view.mobile-settings-list.divider--4" />
 								</>
 							)}
 							{categoryIndex === lastCategoryIndex && (

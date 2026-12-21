@@ -194,7 +194,6 @@ import {
 	resolveVoiceStateSelfMute,
 	shouldPrepareMicrophoneForVoiceConnect,
 } from '@app/features/voice/utils/VoicePermissionUtils';
-import {getActiveVoiceProcessingMode} from '@app/features/voice/utils/VoiceProcessingProfile';
 import type {NativeAudioStartOptions} from '@app/types/electron.d';
 import {AccountTiers, type TierGatedAction, TierGatedActions} from '@fluxer/constants/src/AccountTierConstants';
 import {resolveVerificationNeed} from '@fluxer/constants/src/AccountTierRules';
@@ -1556,7 +1555,6 @@ class MediaEngineFacade extends Store {
 
 	private isPushToTalkActive(): boolean {
 		if (Keybind.isPushToTalkRequired()) return true;
-		if (getActiveVoiceProcessingMode(VoiceSettings) === 'studio') return false;
 		return Keybind.isPushToTalkEffective();
 	}
 

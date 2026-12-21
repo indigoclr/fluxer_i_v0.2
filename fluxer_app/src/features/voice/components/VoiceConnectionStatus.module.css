@@ -605,20 +605,6 @@
 	color: var(--status-online);
 }
 
-.nsModalContent {
-	display: flex;
-	flex-direction: column;
-	gap: var(--spacing-4);
-}
-
-.nsOptions {
-	display: flex;
-	flex-direction: column;
-	gap: var(--spacing-4);
-	padding-top: var(--spacing-3);
-	border-top: 0.0625rem solid var(--background-modifier-hover);
-}
-
 .controlSlot {
 	display: contents;
 }

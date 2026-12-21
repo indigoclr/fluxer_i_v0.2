@@ -46,9 +46,9 @@ const LOADING_SELECTOR =
 	'[data-flx="auth.flow.auth-loading-state.loading-container"],[data-flx^="auth.flow.auth-shell-loading-state."]';
 const NARROW_BRAND_META_SELECTOR = 'meta[name="fluxer-auth-card"][content="narrow"]';
 const LOGIN_PATHS = new Set(['/', '/app', '/login', '/bookmarks', '/mentions', '/notifications', '/you']);
-const LINK_PAGE_PATTERN = /^\/(invite|gift|theme)\/[^/]+(\/login)?\/?$/u;
+const LINK_PAGE_PATTERN = /^\/(invite|theme)\/[^/]+(\/login)?\/?$/u;
 const ACCOUNT_PAGE_PATTERN = /^\/(forgot|reset|verify|authorize-ip|wasntme)(\/|$)/u;
-const HANDOFF_PAGE_PATTERN = /^\/channels\/@(start|checkout)(\/|$)/u;
+const HANDOFF_PAGE_PATTERN = /^\/channels\/@start(\/|$)/u;
 const capturedCategories = new Set<string>();
 
 export function resolveAuthShellCategory(pathname: string): string | null {

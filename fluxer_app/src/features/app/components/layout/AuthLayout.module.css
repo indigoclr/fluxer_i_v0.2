@@ -127,7 +127,7 @@
 	inset: 0;
 }
 
-.operatorBackdrop {
+.backdropContainer {
 	z-index: 1;
 }
 

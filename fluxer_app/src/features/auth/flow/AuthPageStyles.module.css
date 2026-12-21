@@ -303,22 +303,6 @@ img.entityIcon {
 	color: var(--text-primary);
 }
 
-.giftIconContainer {
-	display: flex;
-	height: 5rem;
-	width: 5rem;
-	align-items: center;
-	justify-content: center;
-	border-radius: 624.9375rem;
-	background: linear-gradient(to bottom right, rgb(168, 85, 247), rgb(236, 72, 153));
-}
-
-.giftIcon {
-	height: 2.5rem;
-	width: 2.5rem;
-	color: white;
-}
-
 .entitySubtext {
 	font-size: 0.75rem;
 	color: var(--text-tertiary);

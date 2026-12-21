@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import {formatFileSize} from '@app/features/messaging/utils/FileUtils';
-import {getPremiumProductName} from '@app/features/premium/utils/PremiumUtils';
 import {getFormattingLocale} from '@app/features/user/utils/LocaleUtils';
 import {ASSET_FORMAT_POLICY, type AssetKind} from '@fluxer/constants/src/AssetFormatPolicy';
 import type {I18n} from '@lingui/core';
@@ -23,12 +22,7 @@ const IMAGE_DIMENSIONS_MUST_BE_BETWEEN_X_AND_X_DESCRIPTOR = msg({
 	message: 'Image dimensions must be between {min}x{min2} and {max}x{max2} pixels.',
 	comment: 'Form validation error describing valid asset image dimensions.',
 });
-const ANIMATED_UPLOADS_REQUIRE_A_PREMIUM_SUBSCRIPTION_DESCRIPTOR = msg({
-	message: 'Animated uploads require a {premiumProductName} subscription.',
-	comment:
-		'Validation error shown when uploading an animated asset without the required subscription. Preserve {premiumProductName}; it is inserted by code.',
-});
-type AssetCopyErrorReason = 'unsupported_mime' | 'too_large' | 'bad_dimensions' | 'animated_requires_premium';
+type AssetCopyErrorReason = 'unsupported_mime' | 'too_large' | 'bad_dimensions';
 
 export function getAssetFormatErrorMessage(i18n: I18n, kind: AssetKind, reason: AssetCopyErrorReason): string {
 	const policy = ASSET_FORMAT_POLICY[kind];
@@ -47,11 +41,6 @@ export function getAssetFormatErrorMessage(i18n: I18n, kind: AssetKind, reason: 
 			const min = policy.dims.min;
 			const max = policy.dims.max;
 			return i18n._(IMAGE_DIMENSIONS_MUST_BE_BETWEEN_X_AND_X_DESCRIPTOR, {min, min2: min, max, max2: max});
-		}
-		case 'animated_requires_premium': {
-			return i18n._(ANIMATED_UPLOADS_REQUIRE_A_PREMIUM_SUBSCRIPTION_DESCRIPTOR, {
-				premiumProductName: getPremiumProductName(),
-			});
 		}
 	}
 }
