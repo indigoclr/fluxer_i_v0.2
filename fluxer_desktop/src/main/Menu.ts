@@ -294,3 +294,40 @@ function buildTemplate(): Array<MenuItemConstructorOptions> {
 				},
 			},
 			{type: 'separator'},
+			{
+				label: t('desktop.appMenu.troubleshooting'),
+				submenu: buildTroubleshootingMenuItems(),
+			},
+		],
+	});
+	return template;
+}
+
+function usesOfficialInstance(): boolean {
+	const lookup = getTabsViewLookup();
+	if (lookup !== null) {
+		const contents = lookup.activeContents();
+		const instanceKey = contents === null ? null : (tabsBindingFor(contents)?.instanceKey ?? null);
+		return instanceKey !== null && isOfficialInstanceHost(instanceKey);
+	}
+	return registeredDesktopInstanceOrigins().some(isOfficialInstanceHost);
+}
+
+let subscribed = false;
+let builtForOfficialInstance = false;
+
+function applyApplicationMenu(): void {
+	builtForOfficialInstance = usesOfficialInstance();
+	Menu.setApplicationMenu(Menu.buildFromTemplate(buildTemplate()));
+}
+
+export function createApplicationMenu(): void {
+	applyApplicationMenu();
+	if (!subscribed) {
+		subscribed = true;
+		onLocaleChange(applyApplicationMenu);
+		app.on('browser-window-focus', () => {
+			if (usesOfficialInstance() !== builtForOfficialInstance) applyApplicationMenu();
+		});
+	}
+}
