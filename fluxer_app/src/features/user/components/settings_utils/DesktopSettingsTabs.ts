@@ -22,7 +22,8 @@ import PaymentsTab from '@app/features/user/components/modals/tabs/PaymentsTab';
 import PlutoniumTab from '@app/features/user/components/modals/tabs/PlutoniumTab';
 import PrivacySafetyTab from '@app/features/user/components/modals/tabs/PrivacySafetyTab';
 import SubscriptionsTab from '@app/features/user/components/modals/tabs/SubscriptionsTab';
-import VoiceVideoTab from '@app/features/user/components/modals/tabs/VoiceVideoTab';
+import VoiceVideoTab, {AudioSettingsInlineContent, VideoSettingsInlineContent} from '@app/features/user/components/modals/tabs/VoiceVideoTab';
+import DiscordSettingsTab from '@app/features/voice/studio2/DiscordSettingsTab';
 import type {UserSettingsTabType} from '@app/features/user/components/settings_utils/SettingsSectionRegistry';
 import type React from 'react';
 
@@ -45,6 +46,9 @@ const DESKTOP_TAB_COMPONENTS: Partial<Record<UserSettingsTabType, React.Componen
 	chat_settings: ChatSettingsTab,
 	favorites: FavoritesSettingsTab,
 	voice_video: VoiceVideoTab,
+	audio_settings: AudioSettingsInlineContent,
+	video_settings: VideoSettingsInlineContent,
+	discord_settings: DiscordSettingsTab,
 	keybinds: KeybindsTab,
 	notifications: NotificationsTab,
 	language: LanguageTab,

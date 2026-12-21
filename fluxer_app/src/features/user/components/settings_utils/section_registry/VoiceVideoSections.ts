@@ -249,6 +249,22 @@ const IN_CALL_BEHAVIOR_DESCRIPTOR = msg({
 	context: 'voice-video-settings-section',
 	comment: 'Audio/video settings section for in-call behavior.',
 });
+const STUDIO_MIXER_DESCRIPTOR = msg({
+	message: 'オーディオ設定（ミキサー）',
+	comment: 'Audio settings tab section for the studio mixer, inserts, sends, I/O, pan, faders and meters.',
+});
+const STUDIO_VIDEO_DESCRIPTOR = msg({
+	message: 'ビデオ設定',
+	comment: 'Video settings tab section for camera and screen sharing.',
+});
+const DISCORD_SETTINGS_DESCRIPTOR = msg({
+	message: 'Discord設定',
+	comment: 'Discord mode settings tab section. Display names only, Master OUT only.',
+});
+const DEBUG_LOG_DESCRIPTOR = msg({
+	message: '開発用デバッグログ',
+	comment: 'Single entry point for the development debug log with copy-all and secret masking.',
+});
 export const voiceVideoSections = [
 	{
 		id: 'audio',
@@ -346,6 +362,34 @@ export const voiceVideoSections = [
 		label: IN_CALL_BEHAVIOR_DESCRIPTOR,
 		description: CHOOSE_WHETHER_JOINING_A_PEER_TO_PEER_CALL_DESCRIPTOR,
 		keywords: [],
+		isAdvanced: false,
+	},
+	{
+		id: 'studio-mixer',
+		tabType: 'audio_settings',
+		label: STUDIO_MIXER_DESCRIPTOR,
+		keywords: ['ミキサー', 'オーディオ設定', 'インサート', 'センド', 'フェーダー', 'メーター', 'プリアンプ', 'PTT', '右Ctrl', 'Master'],
+		isAdvanced: false,
+	},
+	{
+		id: 'debug-log',
+		tabType: 'audio_settings',
+		label: DEBUG_LOG_DESCRIPTOR,
+		keywords: ['デバッグログ', '開発用デバッグログ', 'ログ', 'コピー'],
+		isAdvanced: false,
+	},
+	{
+		id: 'studio-video',
+		tabType: 'video_settings',
+		label: STUDIO_VIDEO_DESCRIPTOR,
+		keywords: ['ビデオ設定', 'カメラ', '画面共有', VIDEO_2_DESCRIPTOR, CAMERA_DESCRIPTOR],
+		isAdvanced: false,
+	},
+	{
+		id: 'discord-mode',
+		tabType: 'discord_settings',
+		label: DISCORD_SETTINGS_DESCRIPTOR,
+		keywords: ['Discord設定', 'Discord', '表示名', 'DM', 'Master OUT'],
 		isAdvanced: false,
 	},
 ] as const satisfies ReadonlyArray<SectionDefinition>;

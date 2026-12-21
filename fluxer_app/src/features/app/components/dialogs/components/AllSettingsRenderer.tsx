@@ -26,7 +26,11 @@ import MyProfileTab from '@app/features/user/components/modals/tabs/MyProfileTab
 import {NotificationsInlineContent} from '@app/features/user/components/modals/tabs/NotificationsTab';
 import {PlutoniumInlineTab} from '@app/features/user/components/modals/tabs/PlutoniumTab';
 import {PrivacyDashboardContent} from '@app/features/user/components/modals/tabs/privacy_safety_tab/PrivacySafetyTabInline';
-import {VoiceVideoInlineContent} from '@app/features/user/components/modals/tabs/VoiceVideoTab';
+import {
+	AudioSettingsInlineContent,
+	VideoSettingsInlineContent,
+	VoiceVideoInlineContent,
+} from '@app/features/user/components/modals/tabs/VoiceVideoTab';
 import {getSettingsTabComponent} from '@app/features/user/components/settings_utils/DesktopSettingsTabs';
 import type {SettingsTab} from '@app/features/user/components/settings_utils/SettingsConstants';
 import {
@@ -41,6 +45,7 @@ import type {
 } from '@app/features/user/components/settings_utils/SettingsSectionRegistry';
 import {SettingsItemStatusBadges} from '@app/features/user/components/settings_utils/SettingsStatusBadge';
 import Users from '@app/features/user/state/Users';
+import {DiscordSettingsTab} from '@app/features/voice/studio2/DiscordSettingsTab';
 import {Plural, Trans} from '@lingui/react/macro';
 import {clsx} from 'clsx';
 import {observer} from 'mobx-react-lite';
@@ -77,6 +82,9 @@ const INLINE_TAB_COMPONENTS: Partial<Record<UserSettingsTabType, React.Component
 	chat_settings: ChatSettingsInlineContent,
 	favorites: FavoritesSettingsInlineContent,
 	voice_video: VoiceVideoInlineContent,
+	audio_settings: AudioSettingsInlineContent,
+	video_settings: VideoSettingsInlineContent,
+	discord_settings: DiscordSettingsTab,
 	notifications: NotificationsInlineContent,
 	language: LanguageTab,
 	desktop_settings: DesktopSettingsTab,

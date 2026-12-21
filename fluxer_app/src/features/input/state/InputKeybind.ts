@@ -434,6 +434,27 @@ function withBrowserReservedDefaultsCleared(configs: ReadonlyArray<KeybindConfig
 	});
 }
 
+// Studio defaults: no pre-existing shortcut assignments are kept. Every
+// built-in action starts unassigned and can be bound from scratch; the only
+// initial assignment is push-to-talk on the right Ctrl key (ControlRight,
+// modifier-only, matching the shape KeybindRecorder produces for it).
+// User-saved custom keybinds are separate and are not touched here.
+const STUDIO_PUSH_TO_TALK_COMBO: KeyCombo = {
+	key: 'Control',
+	code: 'ControlRight',
+	ctrl: true,
+	modifierOnly: true,
+	enabled: true,
+	global: true,
+};
+
+function withStudioKeybindDefaults(config: KeybindConfig): KeybindConfig {
+	if (config.action === 'voice_push_to_talk') {
+		return {...config, combo: {...STUDIO_PUSH_TO_TALK_COMBO}};
+	}
+	return {...config, combo: {key: ''}};
+}
+
 const getDefaultKeybinds = (
 	i18n: KeybindLabelI18n,
 	keyboardShortcutsOverlayCombo: KeyCombo = DEFAULT_KEYBOARD_SHORTCUTS_OVERLAY_COMBO,
@@ -1121,7 +1142,9 @@ const getDefaultKeybinds = (
 		},
 		...getAccountKeybindConfigs(i18n),
 		...getDesktopTabsKeybindConfigs(i18n),
-	]).map(withDesktopTabsDefaults);
+	])
+		.map(withDesktopTabsDefaults)
+		.map(withStudioKeybindDefaults);
 
 class Keybind {
 	customKeybinds: Array<CustomKeybindEntry> = [];

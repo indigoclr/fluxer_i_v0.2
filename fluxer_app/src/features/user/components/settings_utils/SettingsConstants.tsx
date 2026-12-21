@@ -61,6 +61,7 @@ import {
 	DesktopIcon,
 	DevicesIcon,
 	EyeSlashIcon,
+	GameControllerIcon,
 	GearIcon,
 	GiftIcon,
 	type Icon,
@@ -74,12 +75,14 @@ import {
 	ReceiptIcon,
 	RobotIcon,
 	ShieldIcon,
+	SpeakerHighIcon,
 	StarIcon,
 	SwatchesIcon,
 	TicketIcon,
 	TranslateIcon,
 	UserIcon,
 	UserListIcon,
+	VideoCameraIcon,
 } from '@phosphor-icons/react';
 import type React from 'react';
 
@@ -120,6 +123,18 @@ const CONNECTIONS_DESCRIPTOR = msg({
 const AUDIO_AND_VIDEO_DESCRIPTOR = msg({
 	message: 'Voice & video',
 	comment: 'User settings tab for microphone, speaker, camera, and call stats.',
+});
+const AUDIO_SETTINGS_DESCRIPTOR = msg({
+	message: 'オーディオ設定',
+	comment: 'Audio settings tab: studio mixer, inserts, sends, I/O, pan, faders, meters, preamps, PTT, debug log.',
+});
+const VIDEO_SETTINGS_DESCRIPTOR = msg({
+	message: 'ビデオ設定',
+	comment: 'Video settings tab: camera and screen sharing.',
+});
+const DISCORD_SETTINGS_DESCRIPTOR = msg({
+	message: 'Discord設定',
+	comment: 'Discord mode settings tab: display names, same-server DM, Master OUT only.',
 });
 const NOTIFICATIONS_DESCRIPTOR = msg({
 	message: 'Notifications',
@@ -288,6 +303,26 @@ const ALL_TABS_DESCRIPTORS: Array<SettingsTabDescriptor> = [
 		category: 'app_settings',
 		label: AUDIO_AND_VIDEO_DESCRIPTOR,
 		icon: MicrophoneIcon,
+	},
+	// registry are wired here; the desktop/mobile normal view resolves tab
+	// components through DesktopSettingsTabs.ts, which is outside this
+	{
+		type: 'audio_settings',
+		category: 'app_settings',
+		label: AUDIO_SETTINGS_DESCRIPTOR,
+		icon: SpeakerHighIcon,
+	},
+	{
+		type: 'video_settings',
+		category: 'app_settings',
+		label: VIDEO_SETTINGS_DESCRIPTOR,
+		icon: VideoCameraIcon,
+	},
+	{
+		type: 'discord_settings',
+		category: 'app_settings',
+		label: DISCORD_SETTINGS_DESCRIPTOR,
+		icon: GameControllerIcon,
 	},
 	{
 		type: 'accessibility',
