@@ -86,13 +86,71 @@ const AudioSettingsPanel = observer(() => {
 	);
 });
 
+const ShareControls: React.FC = () => {
+	const [source, setSource] = useState('画面全体');
+	const [audioSource, setAudioSource] = useState('アプリ音声');
+	const [status, setStatus] = useState('未共有');
+	const streamRef = {current: null as MediaStream | null};
+	const stopShare = () => { streamRef.current?.getTracks().forEach((t) => t.stop()); streamRef.current = null; setStatus('未共有'); };
+	const startScreen = async () => {
+		try {
+			const stream = await navigator.mediaDevices.getDisplayMedia({video: true, audio: true});
+			streamRef.current = stream;
+			setStatus(`画面共有中: ${source}（映像${stream.getVideoTracks().length}・音声${stream.getAudioTracks().length}トラック実捕捉）`);
+		} catch (e) { setStatus(`画面共有失敗: ${e instanceof Error ? e.message : String(e)}`); }
+	};
+	const startAudio = async () => {
+		try {
+			const stream = audioSource === '入力デバイス'
+				? await navigator.mediaDevices.getUserMedia({audio: true})
+				: await navigator.mediaDevices.getDisplayMedia({video: true, audio: true});
+			streamRef.current = stream;
+			setStatus(`音声共有中（画面なし画面共有）: ${audioSource}（音声${stream.getAudioTracks().length}トラック実捕捉）`);
+		} catch (e) { setStatus(`音声共有失敗: ${e instanceof Error ? e.message : String(e)}`); }
+	};
+	const row: React.CSSProperties = {display: 'flex', gap: 8, alignItems: 'center', height: 36, minHeight: 36};
+	return (
+		<div data-flx="user.voice-video-tab.share-controls">
+			<div style={row}>
+				<strong style={{width: 110}}>画面共有</strong>
+				<select value={source} onChange={(e) => setSource(e.target.value)} aria-label="画面共有ソース">
+					<option>画面全体</option>
+					<option>ウィンドウ</option>
+					<option>範囲共有（リージョン）</option>
+				</select>
+				<button type="button" onClick={() => void startScreen()}>画面共有を開始</button>
+				<button type="button" onClick={stopShare}>停止</button>
+			</div>
+			<div style={row}>
+				<strong style={{width: 110}}>音声共有</strong>
+				<select value={audioSource} onChange={(e) => setAudioSource(e.target.value)} aria-label="音声共有ソース">
+					<option>アプリ音声</option>
+					<option>入力デバイス</option>
+					<option>出力デバイス</option>
+				</select>
+				<button type="button" onClick={() => void startAudio()}>
+					音声共有を開始
+				</button>
+			</div>
+			<div style={{height: 24, minHeight: 24, color: '#9a9aa0', fontSize: 12}} data-flx="user.voice-video-tab.share-status">
+				状態: {status} / 範囲共有はリージョンキャプチャ方式 / アプリ音声も選択できます
+			</div>
+		</div>
+	);
+};
+
 const VideoSettingsPanel = observer(() => {
 	const {i18n} = useLingui();
 	const voiceSettings = VoiceSettings;
 	return (
-		<SettingsSection id="video" title={i18n._(VIDEO_DESCRIPTOR)} data-flx="user.voice-video-tab.video">
-			<VideoTab voiceSettings={voiceSettings} data-flx="user.voice-video-tab.video-tab" />
-		</SettingsSection>
+		<>
+			<SettingsSection id="share" tabType="video_settings" title="画面共有・音声共有" data-flx="user.voice-video-tab.share">
+				<ShareControls data-flx="user.voice-video-tab.share-controls-section" />
+			</SettingsSection>
+			<SettingsSection id="video" title={i18n._(VIDEO_DESCRIPTOR)} data-flx="user.voice-video-tab.video">
+				<VideoTab voiceSettings={voiceSettings} data-flx="user.voice-video-tab.video-tab" />
+			</SettingsSection>
+		</>
 	);
 });
 

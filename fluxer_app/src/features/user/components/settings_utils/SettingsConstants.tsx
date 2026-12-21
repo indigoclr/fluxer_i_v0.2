@@ -124,18 +124,6 @@ const AUDIO_AND_VIDEO_DESCRIPTOR = msg({
 	message: 'Voice & video',
 	comment: 'User settings tab for microphone, speaker, camera, and call stats.',
 });
-const AUDIO_SETTINGS_DESCRIPTOR = msg({
-	message: 'オーディオ設定',
-	comment: 'Audio settings tab: studio mixer, inserts, sends, I/O, pan, faders, meters, preamps, PTT, debug log.',
-});
-const VIDEO_SETTINGS_DESCRIPTOR = msg({
-	message: 'ビデオ設定',
-	comment: 'Video settings tab: camera and screen sharing.',
-});
-const DISCORD_SETTINGS_DESCRIPTOR = msg({
-	message: 'Discord設定',
-	comment: 'Discord mode settings tab: display names, same-server DM, Master OUT only.',
-});
 const NOTIFICATIONS_DESCRIPTOR = msg({
 	message: 'Notifications',
 	context: 'user-settings-tab',
@@ -309,19 +297,19 @@ const ALL_TABS_DESCRIPTORS: Array<SettingsTabDescriptor> = [
 	{
 		type: 'audio_settings',
 		category: 'app_settings',
-		label: AUDIO_SETTINGS_DESCRIPTOR,
+		label: 'オーディオ設定',
 		icon: SpeakerHighIcon,
 	},
 	{
 		type: 'video_settings',
 		category: 'app_settings',
-		label: VIDEO_SETTINGS_DESCRIPTOR,
+		label: 'ビデオ設定',
 		icon: VideoCameraIcon,
 	},
 	{
 		type: 'discord_settings',
 		category: 'app_settings',
-		label: DISCORD_SETTINGS_DESCRIPTOR,
+		label: 'Discord設定',
 		icon: GameControllerIcon,
 	},
 	{

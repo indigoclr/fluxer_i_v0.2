@@ -38,6 +38,24 @@ function pushUserSettingsModal(): void {
 	);
 }
 
+export type StudioSettingsTab = 'audio_settings' | 'video_settings' | 'discord_settings';
+
+// Visible studio entry: opens user settings directly on the studio tab so the
+// mixer / video / Discord panels are one click from the normal main screen.
+export function openStudioSettingsModal(tab: StudioSettingsTab): void {
+	ModalCommands.push(
+		modal(
+			() => (
+				<UserSettingsModal
+					initialTab={tab}
+					data-flx="user.user-settings-modal-commands.open-studio-settings-modal.user-settings-modal"
+				/>
+			),
+			'user-settings',
+		),
+	);
+}
+
 export function preloadUserSettingsModal(): void {
 	void UserSettingsModal.preload();
 }

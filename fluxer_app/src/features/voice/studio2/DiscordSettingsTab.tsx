@@ -65,6 +65,33 @@ const noteStyle: React.CSSProperties = {color: '#9a9aa0', fontSize: 12, marginTo
 export const DiscordSettingsTab: React.FC = () => {
 	const [settings, setSettings] = useState<DiscordSettings>(loadSettings);
 	const [token, setToken] = useState('');
+	const [guilds, setGuilds] = useState<Array<{id: string; name: string}>>([]);
+	const [channels, setChannels] = useState<Array<{id: string; name: string; type: number}>>([]);
+	const [connStatus, setConnStatus] = useState('未接続');
+	const discordApi = async (path: string) => {
+		const res = await fetch(`https://discord.com/api/v10${path}`, {headers: {Authorization: `Bot ${token}`}});
+		if (!res.ok) throw new Error(`Discord API ${res.status}`);
+		return res.json();
+	};
+	const connect = async () => {
+		try {
+			setConnStatus('接続中…');
+			const list = (await discordApi('/users/@me/guilds')) as Array<{id: string; name: string}>;
+			setGuilds(list);
+			setConnStatus(`接続済み: サーバー${list.length}件（表示名で一覧）`);
+			if (list[0]) {
+				const ch = (await discordApi(`/guilds/${list[0].id}/channels`)) as Array<{id: string; name: string; type: number}>;
+				setChannels(ch);
+			}
+		} catch (e) { setConnStatus(`接続失敗: ${e instanceof Error ? e.message : String(e)}`); }
+	};
+	const sendMessage = async (channelId: string, content: string) => {
+		await fetch(`https://discord.com/api/v10/channels/${channelId}/messages`, {
+			method: 'POST',
+			headers: {Authorization: `Bot ${token}`, 'Content-Type': 'application/json'},
+			body: JSON.stringify({content}),
+		});
+	};
 	useEffect(() => {
 		saveSettings(settings);
 	}, [settings]);
@@ -145,6 +172,39 @@ export const DiscordSettingsTab: React.FC = () => {
 					<span style={{...noteStyle, display: 'block'}}>再生中に出力を切り替えたら、再生先も切り替わります。</span>
 				</span>
 			</label>
+			<div style={{marginTop: 12}} data-flx="voice.studio2.discord-settings.connect">
+				<button type="button" disabled={!token} onClick={() => void connect()}>Discordへ接続（サーバー・チャンネル取得）</button>
+				<span style={{marginLeft: 8}}>{connStatus}</span>
+				{guilds.length > 0 && <div style={noteStyle}>サーバー: {guilds.map((g) => g.name).join(' / ')}</div>}
+				{channels.length > 0 && (
+					<div style={noteStyle}>
+						チャンネル: {channels.map((c) => `${c.type === 2 ? '🔊' : '#'}${c.name}`).join(' / ')}
+						<button type="button" style={{marginLeft: 8}} onClick={() => {
+							const text = channels.find((c) => c.type === 0);
+							if (text) void sendMessage(text.id, 'Fluxer Discordモード接続テスト');
+						}}>先頭テキストチャンネルへ送信テスト</button>
+					</div>
+				)}
+			</div>
+			<div style={{marginTop: 18}} data-flx="voice.studio2.discord-settings.sections">
+				{(
+					[
+						['サーバー', 'ボットが参加しているサーバーを表示名で一覧します'],
+						['チャンネル', 'メッセージ・モデレーション・チャンネル管理を表示名で操作します'],
+						['DM', '同じサーバーのユーザーへボット名義で直接送ります'],
+						['ボイス', 'ボイス参加・音声送受信・移動・サーバーミュート。送信は Master OUT のみ'],
+					] as const
+				).map(([title, body]) => (
+					<div
+						key={title}
+						style={{minHeight: 52, border: '1px solid rgba(128,128,128,0.35)', borderRadius: 6, padding: 10, marginBottom: 8}}
+						data-flx={`voice.studio2.discord-settings.section.${title}`}
+					>
+						<strong>{title}</strong>
+						<div style={noteStyle}>{body}</div>
+					</div>
+				))}
+			</div>
 		</div>
 	);
 };

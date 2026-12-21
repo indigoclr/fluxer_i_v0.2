@@ -27,7 +27,7 @@ import {TooltipWithKeybind} from '@app/features/ui/keybind_hint/KeybindHint';
 import {Popout} from '@app/features/ui/popover/PopoverPopout';
 import MobileLayout from '@app/features/ui/state/MobileLayout';
 import {Tooltip} from '@app/features/ui/tooltip/Tooltip';
-import {openUserSettingsModal} from '@app/features/user/commands/UserSettingsModalCommands';
+import {openStudioSettingsModal, openUserSettingsModal} from '@app/features/user/commands/UserSettingsModalCommands';
 import {
 	USER_SETTINGS_LABEL_DESCRIPTOR,
 	USER_SETTINGS_PRIVACY_REVIEW_NEEDED_DESCRIPTOR,
@@ -299,6 +299,41 @@ const UserAreaInner = observer(
 						)}
 					</div>
 				)}
+				<div
+					style={{display: 'flex', gap: 4, height: 28, minHeight: 28, alignItems: 'center', padding: '0 8px', overflow: 'hidden'}}
+					data-flx="app.user-area.studio-entry-row"
+				>
+					{(
+						[
+							{label: 'ミキサー', tab: 'audio_settings'},
+							{label: 'ビデオ設定', tab: 'video_settings'},
+							{label: 'Discord設定', tab: 'discord_settings'},
+							{label: '開発用デバッグログ', tab: 'audio_settings'},
+						] as const
+					).map((entry) => (
+						<button
+							key={entry.label}
+							type="button"
+							aria-label={entry.label}
+							onClick={() => (entry.tab === 'audio_settings' ? openStudioSettingsModal('audio_settings') : openStudioSettingsModal(entry.tab))}
+							style={{
+								height: 22,
+								padding: '0 7px',
+								borderRadius: 4,
+								border: '1px solid rgba(128,128,128,0.5)',
+								background: 'rgba(128,128,128,0.18)',
+								color: 'inherit',
+								fontSize: 11,
+								fontWeight: 700,
+								cursor: 'pointer',
+								whiteSpace: 'nowrap',
+							}}
+							data-flx={`app.user-area.studio-entry.${entry.tab}`}
+						>
+							{entry.label}
+						</button>
+					))}
+				</div>
 				<div className={styles.userAreaContainer} data-flx="app.user-area.user-area-inner.user-area-container">
 					<Popout
 						data-flx="app.user-area.user-area-inner.popout"

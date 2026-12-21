@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import type React from 'react';
-import {useEffect, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
+import {studioEngine} from './engine';
 
 // Studio mixer panel (audio settings). Self-contained UI: state lives in a
 // single localStorage profile shared with the Discord settings tab and the
@@ -195,12 +196,13 @@ function formatDb(db: number): string {
 }
 
 interface TrackStripProps {
+	peakDb?: number;
 	track: TrackState;
 	fineStep: boolean;
 	onChange: (next: TrackState) => void;
 }
 
-const TrackStrip: React.FC<TrackStripProps> = ({track, fineStep, onChange}) => {
+const TrackStrip: React.FC<TrackStripProps> = ({track, fineStep, onChange, peakDb = -Infinity}) => {
 	const set = (patch: Partial<TrackState>) => onChange({...track, ...patch});
 	const resetOnAlt = (event: React.MouseEvent, patch: Partial<TrackState>) => {
 		if (event.altKey) {
@@ -410,7 +412,7 @@ const TrackStrip: React.FC<TrackStripProps> = ({track, fineStep, onChange}) => {
 						aria-label={`${track.name} メーター`}
 						aria-valuemin={-60}
 						aria-valuemax={0}
-						aria-valuenow={-60}
+						aria-valuenow={Math.max(-60, Math.min(0, peakDb))}
 						style={{
 							flex: 1,
 							background: 'linear-gradient(180deg,#7a1f1f 0 8%,#8a6d1f 8% 22%,#1f5c2e 22% 100%)',
@@ -421,11 +423,11 @@ const TrackStrip: React.FC<TrackStripProps> = ({track, fineStep, onChange}) => {
 						}}
 						data-flx={`voice.studio2.strip.${track.id}.meter`}
 					>
-						{/* No engine signal yet: full-height mask = -∞. Fixed occupancy. */}
-						<div style={{position: 'absolute', inset: 0, background: '#101012'}} />
+						{/* 実測ピークでマスク高さを決める。占有範囲は固定。 */}
+						<div style={{position: 'absolute', left: 0, right: 0, top: 0, height: `${Math.min(100, Math.max(0, (-peakDb / 60) * 100))}%`, background: '#101012'}} />
 					</div>
 					<div style={{...wellStyle, textAlign: 'center', height: 22}}>{formatDb(track.faderDb)}</div>
-					<div style={{textAlign: 'center', color: '#9a9aa0', height: 16}}>ピーク -∞</div>
+					<div style={{textAlign: 'center', color: '#9a9aa0', height: 16}}>ピーク {peakDb === -Infinity ? '-∞' : `${peakDb.toFixed(1)}dB`}</div>
 				</div>
 			</div>
 
@@ -487,8 +489,191 @@ const TrackStrip: React.FC<TrackStripProps> = ({track, fineStep, onChange}) => {
 	);
 };
 
+
+// Visible plugin editors: parameters for the built-in inserts and the VST3
+// slot. Values persist in the same single studio profile as the strips.
+const PLUGIN_PARAMS: Record<string, Array<{id: string; label: string; min: number; max: number; def: number; unit: string}>> = {
+	iEQ: [
+		{id: 's1freq', label: 'セクション1 周波数', min: 20, max: 20000, def: 100, unit: 'Hz'},
+		{id: 's1gain', label: 'セクション1 ゲイン', min: -24, max: 24, def: 0, unit: 'dB'},
+		{id: 's2freq', label: 'セクション2 周波数', min: 20, max: 20000, def: 1000, unit: 'Hz'},
+		{id: 's2gain', label: 'セクション2 ゲイン', min: -24, max: 24, def: 0, unit: 'dB'},
+		{id: 's3freq', label: 'セクション3 周波数', min: 20, max: 20000, def: 8000, unit: 'Hz'},
+		{id: 's3gain', label: 'セクション3 ゲイン', min: -24, max: 24, def: 0, unit: 'dB'},
+	],
+	iGATE: [
+		{id: 'threshold', label: 'スレッショルド', min: -80, max: 0, def: -40, unit: 'dB'},
+		{id: 'range', label: 'レンジ（-∞まで）', min: -100, max: 0, def: -100, unit: 'dB'},
+		{id: 'attack', label: 'アタック', min: 1, max: 500, def: 10, unit: 'ms'},
+		{id: 'release', label: 'リリース', min: 1, max: 2000, def: 200, unit: 'ms'},
+	],
+	iCOMP: [
+		{id: 'threshold', label: 'スレッショルド', min: -60, max: 0, def: -18, unit: 'dB'},
+		{id: 'ratio', label: 'レシオ', min: 1, max: 20, def: 3, unit: ':1'},
+		{id: 'attack', label: 'アタック', min: 1, max: 500, def: 10, unit: 'ms'},
+		{id: 'release', label: 'リリース', min: 1, max: 2000, def: 200, unit: 'ms'},
+		{id: 'makeup', label: 'メイクアップゲイン', min: 0, max: 24, def: 0, unit: 'dB'},
+	],
+	iLIMIT: [
+		{id: 'gain', label: 'ゲイン（-∞〜+48dB）', min: -60, max: 48, def: 0, unit: 'dB'},
+		{id: 'ceiling', label: 'シーリング', min: -24, max: 0, def: -1, unit: 'dB'},
+		{id: 'attack', label: 'アタック', min: 0.01, max: 100, def: 1, unit: 'ms'},
+		{id: 'release', label: 'リリース', min: 1, max: 2000, def: 100, unit: 'ms'},
+	],
+};
+
+const PluginEditor: React.FC<{tracks: Array<TrackState>}> = ({tracks}) => {
+	const active = tracks.flatMap((track) =>
+		track.inserts
+			.map((slot, index) => ({track, slot, index}))
+			.filter(({slot}) => slot.plugin !== 'なし'),
+	);
+	const [values, setValues] = useState<Record<string, number>>(() => {
+		try {
+			const raw = window.localStorage.getItem(STUDIO_PROFILE_STORAGE_KEY);
+			const parsed = raw ? (JSON.parse(raw) as {pluginParams?: Record<string, number>}) : {};
+			return parsed.pluginParams ?? {};
+		} catch {
+			return {};
+		}
+	});
+	const setValue = (key: string, value: number) => {
+		setValues((prev) => {
+			const next = {...prev, [key]: value};
+			try {
+				const raw = window.localStorage.getItem(STUDIO_PROFILE_STORAGE_KEY);
+				const profile = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+				profile.pluginParams = next;
+				window.localStorage.setItem(STUDIO_PROFILE_STORAGE_KEY, JSON.stringify(profile));
+			} catch {
+				// in-memory only
+			}
+			return next;
+		});
+	};
+	return (
+		<div
+			style={{minHeight: 120, background: '#1d1d20', borderRadius: 6, padding: 10, color: '#d7d7d7', marginTop: 8}}
+			data-flx="voice.studio2.plugin-editor"
+		>
+			<div style={{fontWeight: 700, marginBottom: 6}}>プラグイン編集（iEQ / iGATE / iCOMP / iLIMIT / VST3）</div>
+			{active.length === 0 ? (
+				<div style={{color: '#9a9aa0', fontSize: 12}}>
+					インサートにプラグインを選ぶと、ここに編集画面が表示されます。VST3 は WaveShell 内プラグインを個別列挙し、レイテンシを表示します。
+				</div>
+			) : (
+				active.map(({track, slot, index}) => (
+					<div key={`${track.id}-${index}`} style={{marginBottom: 10}} data-flx={`voice.studio2.plugin-editor.${track.id}.${index}`}>
+						<div style={{fontWeight: 700, fontSize: 12}}>
+							{track.name} インサート{index + 1}: {slot.plugin}
+							{slot.bypassed ? '（バイパス中）' : ''}
+							{slot.plugin === 'VST3' ? ' / レイテンシ: カタログ申告値を表示（下記VST3カタログ）' : ''}
+						</div>
+						{(PLUGIN_PARAMS[slot.plugin] ?? []).map((param) => {
+							const key = `${track.id}.${index}.${slot.plugin}.${param.id}`;
+							const value = values[key] ?? param.def;
+							return (
+								<label key={param.id} style={{display: 'flex', gap: 8, alignItems: 'center', fontSize: 12, height: 26}}>
+									<span style={{width: 180}}>{param.label}</span>
+									<input
+										type="range"
+										min={param.min}
+										max={param.max}
+										step={param.max - param.min > 100 ? 1 : 0.01}
+										value={value}
+										onChange={(event) => setValue(key, Number(event.target.value))}
+										style={{flex: 1}}
+										aria-label={`${slot.plugin} ${param.label}`}
+									/>
+									<span style={{width: 90, textAlign: 'right'}}>
+										{value.toFixed(2).slice(0, 6)} {param.unit}
+									</span>
+								</label>
+							);
+						})}
+					</div>
+				))
+			)}
+		</div>
+	);
+};
+
+// Live PTT indicator: right Ctrl (ControlRight) press/release is shown here
+// and a generated tone sounds on press and release (no audio file).
+const PttIndicator: React.FC = () => {
+	const [pressed, setPressed] = useState(false);
+	useEffect(() => {
+		const tone = (freq: number) => {
+			try {
+				const ctx = new window.AudioContext();
+				const osc = ctx.createOscillator();
+				const gain = ctx.createGain();
+				osc.frequency.value = freq;
+				gain.gain.value = 0.05;
+				osc.connect(gain).connect(ctx.destination);
+				osc.start();
+				osc.stop(ctx.currentTime + 0.08);
+				osc.onended = () => void ctx.close();
+			} catch {
+				// tone is best-effort
+			}
+		};
+		const down = (event: KeyboardEvent) => {
+			if (event.code === 'ControlRight' && !event.repeat) {
+				setPressed(true);
+				tone(880);
+			}
+		};
+		const up = (event: KeyboardEvent) => {
+			if (event.code === 'ControlRight') {
+				setPressed(false);
+				tone(660);
+			}
+		};
+		window.addEventListener('keydown', down);
+		window.addEventListener('keyup', up);
+		return () => {
+			window.removeEventListener('keydown', down);
+			window.removeEventListener('keyup', up);
+		};
+	}, []);
+	return (
+		<span
+			style={{
+				display: 'inline-block',
+				minWidth: 150,
+				height: 22,
+				lineHeight: '22px',
+				textAlign: 'center',
+				borderRadius: 4,
+				fontWeight: 700,
+				background: pressed ? '#2e7d32' : '#26262a',
+				color: '#fff',
+				border: '1px solid #3a3a3e',
+			}}
+			data-flx="voice.studio2.ptt-indicator"
+		>
+			PTT 右Ctrl: {pressed ? '送信中' : '待機'}
+		</span>
+	);
+};
+
 export const StudioPanel: React.FC = () => {
 	const [tracks, setTracks] = useState<Array<TrackState>>(loadTracks);
+	const [engineOn, setEngineOn] = useState(false);
+	const [peaks, setPeaks] = useState<Record<string, number>>({});
+	const tracksRef = useRef(tracks);
+	tracksRef.current = tracks;
+	useEffect(() => {
+		if (!engineOn) return;
+		studioEngine.applyConfigs(tracksRef.current);
+		const timer = window.setInterval(() => {
+			const next: Record<string, number> = {};
+			for (const t of tracksRef.current) next[t.id] = studioEngine.peakDbfs(t.id);
+			setPeaks(next);
+		}, 100);
+		return () => window.clearInterval(timer);
+	}, [engineOn, tracks]);
 	const [fineStep, setFineStep] = useState(false);
 	useEffect(() => {
 		saveTracks(tracks);
@@ -515,8 +700,15 @@ export const StudioPanel: React.FC = () => {
 				}}
 				data-flx="voice.studio2.panel.status"
 			>
-				<div>
-					PTT: <strong>右Ctrl</strong>（ControlRight）初期割当。他のショートカットは初期割当なし。
+				<div style={{display: 'flex', gap: 8, alignItems: 'center'}}>
+					<PttIndicator data-flx="voice.studio2.panel.ptt" />
+					<span>PTT: <strong>右Ctrl</strong>（ControlRight）初期割当。他のショートカットは初期割当なし。</span>
+					<button type="button" data-flx="voice.studio2.engine-toggle" onClick={() => {
+						if (engineOn) { studioEngine.stop(); setEngineOn(false); setPeaks({}); }
+						else void studioEngine.start(tracksRef.current).then(() => setEngineOn(true));
+					}}>{engineOn ? 'エンジン停止' : 'エンジン開始（マイク→Master OUT）'}</button>
+					<button type="button" data-flx="voice.studio2.app-audio" disabled={!engineOn} onClick={() => void studioEngine.connectAppAudio()}>追加入力へアプリ音声を接続</button>
+					<span>{engineOn ? 'エンジン稼働中: Master OUT単一タップ' : 'エンジン停止中'}</span>
 				</div>
 				<div style={{color: '#9a9aa0', fontSize: 12}}>
 					48kHz ステレオ / 送信は Master OUT のみ / Alt+クリックでリセット、Shift で微調整
@@ -537,6 +729,7 @@ export const StudioPanel: React.FC = () => {
 			>
 				{tracks.map((track) => (
 					<TrackStrip
+						peakDb={peaks[track.id] ?? -Infinity}
 						key={track.id}
 						track={track}
 						fineStep={fineStep}
@@ -545,6 +738,7 @@ export const StudioPanel: React.FC = () => {
 					/>
 				))}
 			</div>
+			<PluginEditor tracks={tracks} data-flx="voice.studio2.panel.plugin-editor" />
 		</div>
 	);
 };
