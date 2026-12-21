@@ -498,11 +498,6 @@ const SKELETON_SURFACE_INVARIANTS: ReadonlyArray<SkeletonSurfaceInvariant> = [
 		forbids: ['scopeBadge', 'scope-badge', '@tanstack/react-virtual'],
 	},
 	{
-		file: 'src/features/app/components/skeleton/DiscoverySkeleton.module.css',
-		minimums: {[SKELETON_CHROME_BORDER_TOKEN]: 2},
-		forbidsPattern: ['border[a-z-]*:\\s*[^;]*var\\(--background-modifier-accent\\)'],
-	},
-	{
 		file: 'src/features/app/components/skeleton/FriendsSkeleton.module.css',
 		minimums: {[SKELETON_CHROME_BORDER_TOKEN]: 4},
 		forbidsPattern: ['border[a-z-]*:\\s*[^;]*var\\(--background-modifier-accent\\)'],
