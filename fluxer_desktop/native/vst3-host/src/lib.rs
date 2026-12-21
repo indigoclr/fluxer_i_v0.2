@@ -52,7 +52,7 @@ mod loader {
             let code = unsafe { GetLastError() };
             let os = std::io::Error::from_raw_os_error(code as i32);
             Err(format!(
-                "stage=load win32Error={code} ({os}) path={} guidance=Waves Central / iLok License Managerで認可と依存DLLを確認してください",
+                "stage=load win32Error={code} ({os}) path={} guidance=依存DLL・配置を確認してください（認可とは判定していません）",
                 path.display()
             ))
         } else {
@@ -201,10 +201,27 @@ fn open_factory(module_path: &str) -> std::result::Result<Factory, String> {
     // WaveShell: the host context must be set BEFORE enumerating or
     // resolving classes; edit-controller classes appear afterwards and
     // indices shift, so classes are only ever resolved by class ID.
+    // setHostContext is an IPluginFactory3 slot: read it from the
+    // Factory3 interface pointer's own vtable (never past the end of
+    // the IPluginFactory vtable), check the result, and release the
+    // queried reference so the factory can actually be destroyed
+    // before ExitDll/FreeLibrary. Leaking that reference kept the
+    // shell factory alive across unload/reload, after which rescans
+    // could enumerate zero classes and licensed plugins were reported
+    // as unauthorized.
     let factory3 = unsafe { factory.query(&IID_PLUGIN_FACTORY3) };
     if !factory3.is_null() {
-        let vtable = unsafe { *(factory3.0 as *const *const PluginFactoryVtable) };
-        unsafe { ((*vtable).set_host_context)(factory3.0, host as *mut c_void) };
+        let vtable = unsafe { *(factory3.0 as *const *const PluginFactory3Vtable) };
+        let result = unsafe { ((*vtable).set_host_context)(factory3.0, host as *mut c_void) };
+        drop(factory3);
+        if result != K_RESULT_OK {
+            drop(factory);
+            loader::unload(handle);
+            unsafe { release(host as *mut c_void) };
+            return Err(format!(
+                "stage=hostContext setHostContext結果 {result}（ホストコンテキストを設定できません）"
+            ));
+        }
     }
     Ok(Factory {
         module: LoadedModule { handle },
@@ -226,12 +243,23 @@ pub struct Vst3ClassInfo {
 }
 
 fn enumerate(factory: &Factory) -> Vec<Vst3ClassInfo> {
-    let vtable = unsafe { *(factory.factory.0 as *const *const PluginFactoryVtable) };
-    let count = unsafe { ((*vtable).count_classes)(factory.factory.0) };
+    // getClassInfo2 is an IPluginFactory2 slot: call it through the
+    // Factory2 pointer's own vtable with that pointer as `this`, and
+    // release the queried reference when done (see open_factory).
     let factory2 = unsafe { factory.factory.query(&IID_PLUGIN_FACTORY2) };
+    let (count, vtable2) = if !factory2.is_null() {
+        let vtable2 = unsafe { *(factory2.0 as *const *const PluginFactory2Vtable) };
+        let count = unsafe { ((*vtable2).base.count_classes)(factory2.0) };
+        (count, Some(vtable2))
+    } else {
+        let vtable = unsafe { *(factory.factory.0 as *const *const PluginFactoryVtable) };
+        let count = unsafe { ((*vtable).count_classes)(factory.factory.0) };
+        (count, None)
+    };
+    let vtable = unsafe { *(factory.factory.0 as *const *const PluginFactoryVtable) };
     let mut classes = Vec::new();
     for index in 0..count {
-        if !factory2.is_null() {
+        if let Some(vtable2) = vtable2 {
             let mut info = PClassInfo2 {
                 cid: [0; 16],
                 cardinality: 0,
@@ -244,7 +272,7 @@ fn enumerate(factory: &Factory) -> Vec<Vst3ClassInfo> {
                 sdk_version: [0; 64],
             };
             let result =
-                unsafe { ((*vtable).get_class_info2)(factory2.0, index, &mut info) };
+                unsafe { ((*vtable2).get_class_info2)(factory2.0, index, &mut info) };
             if result != K_RESULT_OK {
                 continue;
             }
@@ -285,6 +313,7 @@ fn enumerate(factory: &Factory) -> Vec<Vst3ClassInfo> {
             });
         }
     }
+    drop(factory2);
     classes
 }
 
@@ -447,14 +476,19 @@ pub fn instantiate(args: InstantiateArgs) -> Result<Vst3InstanceInfo> {
     // Resolve by class ID against a fresh enumeration (never a cached
     // index): WaveShell indices shift after setHostContext.
     let classes = enumerate(&factory);
+    let enumerated = classes.len();
     let class = classes
         .iter()
         .find(|c| c.class_id.eq_ignore_ascii_case(&args.class_id))
         .ok_or_else(|| {
-            Error::from_reason(
-                "クラスIDに一致するプラグインがありません（未認可のシェルは0クラスを返すことがあります）"
-                    .to_string(),
-            )
+            // Neutral staging, never an authorization verdict: zero /
+            // mismatched classes also happen when the shell was scanned
+            // under a different bundle version or the saved class ID is
+            // stale. The renderer phrases licence checks as a possibility.
+            Error::from_reason(format!(
+                "stage=classNotFound クラスIDに一致するプラグインがありません（列挙 {enumerated} クラス、要求 {}）",
+                args.class_id.to_uppercase()
+            ))
         })?;
     let name = class.name.clone();
     let factory_vtable = unsafe { *(factory.factory.0 as *const *const PluginFactoryVtable) };
@@ -469,7 +503,7 @@ pub fn instantiate(args: InstantiateArgs) -> Result<Vst3InstanceInfo> {
     };
     if result != K_RESULT_OK || component_ptr.is_null() {
         return Err(Error::from_reason(format!(
-            "プラグインを起動できません（createInstance結果 {result}）"
+            "stage=createInstance プラグインを起動できません（結果 {result}）"
         )));
     }
     let component = ComPtr(component_ptr);
@@ -477,14 +511,14 @@ pub fn instantiate(args: InstantiateArgs) -> Result<Vst3InstanceInfo> {
     let result = unsafe { ((*comp_vt).initialize)(component.0, factory.host as *mut c_void) };
     if result != K_RESULT_OK {
         return Err(Error::from_reason(format!(
-            "プラグイン初期化に失敗しました（initialize結果 {result}）"
+            "stage=initialize プラグイン初期化に失敗しました（結果 {result}）"
         )));
     }
     let processor = unsafe { component.query(&IID_AUDIO_PROCESSOR) };
     if processor.is_null() {
         unsafe { ((*comp_vt).terminate)(component.0) };
         return Err(Error::from_reason(
-            "IAudioProcessorを取得できません".to_string(),
+            "stage=processor IAudioProcessorを取得できません".to_string(),
         ));
     }
     // Edit controller: combined (same object) or separated (own class).
@@ -508,7 +542,15 @@ pub fn instantiate(args: InstantiateArgs) -> Result<Vst3InstanceInfo> {
                 controller = ComPtr(controller_ptr);
                 controller_separate = true;
                 let ctrl_vt = unsafe { controller_vtable(&controller) };
-                unsafe { ((*ctrl_vt).initialize)(controller.0, factory.host as *mut c_void) };
+                let initialized =
+                    unsafe { ((*ctrl_vt).initialize)(controller.0, factory.host as *mut c_void) };
+                if initialized != K_RESULT_OK {
+                    // A controller that failed to initialize must not be
+                    // presented as a working editor (hasEditor) or receive
+                    // state; audio processing continues without it.
+                    controller = ComPtr::null();
+                    controller_separate = false;
+                }
             }
         }
     }
@@ -655,7 +697,7 @@ pub fn instantiate(args: InstantiateArgs) -> Result<Vst3InstanceInfo> {
     if result != K_RESULT_OK {
         unsafe { ((*comp_vt).terminate)(component.0) };
         return Err(Error::from_reason(format!(
-            "setupProcessingに失敗しました（結果 {result}）"
+            "stage=setupProcessing setupProcessingに失敗しました（結果 {result}）"
         )));
     }
     let latency_samples = unsafe { ((*proc_vt).get_latency_samples)(processor.0) };

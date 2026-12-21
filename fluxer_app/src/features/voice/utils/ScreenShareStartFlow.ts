@@ -950,6 +950,7 @@ export async function startConfiguredSoundOnlyShare(soundOnly: {
 	audioDeviceId?: string;
 	outputDeviceId?: string;
 	appName?: string;
+	appSourceId?: string;
 }): Promise<boolean> {
 	return scheduleConfiguredScreenShareMutation(async () => {
 		const {publishOptions} = await getConfiguredScreenShareOptions({

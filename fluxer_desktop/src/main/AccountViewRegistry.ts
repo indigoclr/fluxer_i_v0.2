@@ -1675,7 +1675,11 @@ export class AccountViewRegistry implements TabsViewLookup {
 		registerDisplayMediaRequestHandler(
 			ses,
 			contents,
-			() => entry === this.active && this.lease.holderViewId() === entry.viewId,
+			// Active view may capture when it holds the call lease, and also
+			// when no lease is held at all (mixer app-audio selection outside
+			// a call). A background/other-account view, or a view that does
+			// not hold an active call, stays blocked.
+			() => entry === this.active && (this.lease.holderViewId() === null || this.lease.holderViewId() === entry.viewId),
 		);
 		attachAppContentsHandlers(contents);
 		let firstDocument = true;

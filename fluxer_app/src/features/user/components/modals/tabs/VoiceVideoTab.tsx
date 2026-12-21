@@ -18,7 +18,8 @@ import VoiceSettings from '@app/features/voice/state/VoiceSettings';
 import {DebugLogSection} from '@app/features/voice/studio2/DebugLogSection';
 import {DiscordSettingsTab} from '@app/features/voice/studio2/DiscordSettingsTab';
 import {StudioPanel} from '@app/features/voice/studio2/StudioPanel';
-import MediaEngine from '@app/features/voice/engine/MediaEngineFacade';
+import MediaEngine, {useMediaEngineVersion} from '@app/features/voice/engine/MediaEngineFacade';
+import LocalVoiceState from '@app/features/voice/state/LocalVoiceState';
 import {MediaDeviceRefreshType, refreshMediaDeviceLists} from '@app/features/voice/utils/MediaDeviceRefresh';
 import {startConfiguredDisplayScreenShare, startConfiguredSoundOnlyShare} from '@app/features/voice/utils/ScreenShareStartFlow';
 import {
@@ -90,9 +91,22 @@ const AudioSettingsPanel = observer(() => {
 	);
 });
 
-const ShareControls: React.FC = () => {
+const ShareControls: React.FC = observer(() => {
+	useMediaEngineVersion();
 	const [audioSource, setAudioSource] = useState<'input' | 'output' | 'app'>('app');
-	const [status, setStatus] = useState('未共有（通話中に開始すると相手へ届きます）');
+	const [lastAction, setStatus] = useState('');
+	// Live publish state is the confirmation source of truth: a local
+	// useState reset on remount and disagreed with shares started or
+	// stopped from the call screen (real-device NG: 共有を確認できない).
+	const localParticipantSnapshot = Object.values(MediaEngine.participants).find((participant) => participant?.isLocal);
+	const isSharing = Boolean(
+		MediaEngine.connected && (localParticipantSnapshot?.isScreenShareEnabled || LocalVoiceState.getSelfStream()),
+	);
+	const status = isSharing
+		? '● 画面・音声共有中（通話へpublish済み。プレビューは通話画面で確認できます）'
+		: MediaEngine.connected
+			? '未共有（通話中。開始すると相手へ届きます）'
+			: '未共有（通話に参加してから開始できます）';
 	const startScreen = async () => {
 		try {
 			const didStart = await startConfiguredDisplayScreenShare(null);
@@ -117,7 +131,7 @@ const ShareControls: React.FC = () => {
 			<div style={row}>
 				<strong style={{width: 110}}>画面共有</strong>
 				<button type="button" style={buttonStyle} onClick={() => void startScreen()}>画面共有を開始（ソース選択）</button>
-				<button type="button" style={buttonStyle} onClick={() => void stopShare()}>停止</button>
+				<button type="button" style={buttonStyle} disabled={!isSharing} onClick={() => void stopShare()}>停止</button>
 			</div>
 			<div style={row}>
 				<strong style={{width: 110}}>音声共有</strong>
@@ -131,11 +145,11 @@ const ShareControls: React.FC = () => {
 				</button>
 			</div>
 			<div style={{minHeight: 24, color: 'var(--text-secondary)', fontSize: 14}} data-flx="user.voice-video-tab.share-status">
-				状態: {status} / 音声共有は別枠で共有入力・共有出力・アプリ音声を選べ、相手側は黒画面にSound Onlyと表示されます。範囲共有はリージョンキャプチャ方式で、通話中の画面共有ピッカー「音声共有」タブでも選択できます。
+				状態: {status}{lastAction ? ` / ${lastAction}` : ''} / 音声共有は別枠で共有入力・共有出力・アプリ音声を選べ、相手側は黒画面にSound Onlyと表示されます。範囲共有はリージョンキャプチャ方式で、通話中の画面共有ピッカー「音声共有」タブでも選択できます。
 			</div>
 		</div>
 	);
-};
+});
 
 const VideoSettingsPanel = observer(() => {
 	const {i18n} = useLingui();

@@ -113,19 +113,30 @@ static tresult comp_qi(struct Plugin* p, const TUID iid, void** out) {
     *out = 0; return -2147467262;
 }
 
-// Factory
-struct Factory { void* vt; int refs; };
+// Factory: IPluginFactory / 2 / 3 are SEPARATE interface pointers with
+// separate vtables (7 / 8 / 10 slots) and offset `this` pointers, like a
+// real shell (WaveShell). A host that reads getClassInfo2/setHostContext
+// past the end of the IPluginFactory vtable, or passes the wrong `this`,
+// must fail here instead of being masked by one shared vtable.
+struct Factory { void* vt; void* vt2; void* vt3; int refs; };
+static struct Factory* fact_from2(void* p) { return (struct Factory*)((char*)p - sizeof(void*)); }
+static struct Factory* fact_from3(void* p) { return (struct Factory*)((char*)p - 2 * sizeof(void*)); }
 static tresult fact_qi(struct Factory* f, const TUID iid, void** out) {
-    const TUID extra[] = {{0}};
-    (void)extra;
-    if (memcmp(iid, IID_FUNKNOWN, 16) == 0 || memcmp(iid, IID_FACTORY, 16) == 0 ||
-        memcmp(iid, IID_FACTORY2, 16) == 0 || memcmp(iid, IID_FACTORY3, 16) == 0) {
+    if (memcmp(iid, IID_FUNKNOWN, 16) == 0 || memcmp(iid, IID_FACTORY, 16) == 0) {
         f->refs++; *out = f; return 0;
     }
+    if (memcmp(iid, IID_FACTORY2, 16) == 0) { f->refs++; *out = &f->vt2; return 0; }
+    if (memcmp(iid, IID_FACTORY3, 16) == 0) { f->refs++; *out = &f->vt3; return 0; }
     *out = 0; return -2147467262;
 }
+static tresult fact_qi2(void* p, const TUID iid, void** out) { return fact_qi(fact_from2(p), iid, out); }
+static tresult fact_qi3(void* p, const TUID iid, void** out) { return fact_qi(fact_from3(p), iid, out); }
 static uint32_t fact_add(struct Factory* f) { return ++f->refs; }
 static uint32_t fact_rel(struct Factory* f) { return --f->refs; }
+static uint32_t fact_add2(void* p) { return fact_add(fact_from2(p)); }
+static uint32_t fact_rel2(void* p) { return fact_rel(fact_from2(p)); }
+static uint32_t fact_add3(void* p) { return fact_add(fact_from3(p)); }
+static uint32_t fact_rel3(void* p) { return fact_rel(fact_from3(p)); }
 static tresult fact_info(void* a, void* info) { (void)a; memset(info, 0, 452); strcpy(info, "FakeVendor"); return 0; }
 static int32_t fact_count(void* a) { (void)a; return host_context_set ? 1 : 0; }
 struct PClassInfo { TUID cid; int32_t cardinality; char category[32]; char name[64]; };
@@ -158,9 +169,18 @@ static tresult fact_host(void* a, void* ctx) { (void)a; (void)ctx; host_context_
 static void* fact_vtable[] = {
     (void*)fact_qi, (void*)fact_add, (void*)fact_rel,
     (void*)fact_info, (void*)fact_count, (void*)fact_class, (void*)fact_create,
+};
+static void* fact2_vtable[] = {
+    (void*)fact_qi2, (void*)fact_add2, (void*)fact_rel2,
+    (void*)fact_info, (void*)fact_count, (void*)fact_class, (void*)fact_create,
+    (void*)fact_class2,
+};
+static void* fact3_vtable[] = {
+    (void*)fact_qi3, (void*)fact_add3, (void*)fact_rel3,
+    (void*)fact_info, (void*)fact_count, (void*)fact_class, (void*)fact_create,
     (void*)fact_class2, (void*)fact_unicode, (void*)fact_host,
 };
-static struct Factory factory = { fact_vtable, 1 };
+static struct Factory factory = { fact_vtable, fact2_vtable, fact3_vtable, 1 };
 void* GetPluginFactory(void) { factory.refs++; return &factory; }
 int ModuleEntry(void* p) { (void)p; return 1; }
 int ModuleExit(void) { return 1; }

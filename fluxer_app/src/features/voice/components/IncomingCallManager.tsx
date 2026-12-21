@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import {Routes} from '@app/app/Routes';
 import Accessibility from '@app/features/accessibility/state/Accessibility';
+import * as RouterUtils from '@app/features/navigation/utils/RouterUtils';
 import Authentication from '@app/features/auth/state/Authentication';
 import type {Channel} from '@app/features/channel/models/Channel';
 import Channels from '@app/features/channel/state/Channels';
@@ -176,6 +178,9 @@ export const IncomingCallManager: React.FC = observer(function IncomingCallManag
 			return;
 		}
 		CallCommands.joinCall(channelId);
+		// Show the call screen: accepting from anywhere must land on the
+		// DM call view, not join invisibly behind the current channel.
+		RouterUtils.transitionTo(Routes.dmChannel(channelId));
 	}, []);
 	const handleDecline = useCallback((channelId: string) => {
 		if (MockIncomingCall.isMockCall(channelId)) {

@@ -109,7 +109,11 @@ export const FluxerButton = observer(() => {
 	}, [displayedIncomingFriendRequestCount, displayedUnreadDmCount, homeDescriptor, i18n.locale]);
 	const homeRoute = () => {
 		if (MobileLayout.isMobileLayout()) return Routes.ME;
-		if (selectedChannel && !RuntimeConfig.directMessagesDisabled) return Routes.dmChannel(selectedChannel);
+		// A stale selected DM (closed/deleted, or restored from an older
+		// session) must not strand the home button on a not-found
+		// conversation; fall back to the DM list / personal notes home.
+		const selected = selectedChannel ? Channels.getChannel(selectedChannel) : undefined;
+		if (selected?.isPrivate() && !RuntimeConfig.directMessagesDisabled) return Routes.dmChannel(selected.id);
 		return Routes.ME;
 	};
 	const handleSelect = () => {

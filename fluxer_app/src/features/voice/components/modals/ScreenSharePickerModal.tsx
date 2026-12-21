@@ -1280,7 +1280,7 @@ const ScreenSharePickerModalLoadedContent = observer(
 		const [soundSourceKind, setSoundSourceKind] = useState<'input' | 'output' | 'app'>('output');
 		const [soundInputId, setSoundInputId] = useState('');
 		const [soundOutputId, setSoundOutputId] = useState('');
-		const [soundAppName, setSoundAppName] = useState('');
+		const [soundAppSourceId, setSoundAppSourceId] = useState('');
 		const [soundPending, setSoundPending] = useState(false);
 		const handleSoundOnlyStart = useCallback(async () => {
 			if (soundPending) return;
@@ -1290,13 +1290,13 @@ const ScreenSharePickerModalLoadedContent = observer(
 					sourceKind: soundSourceKind,
 					audioDeviceId: soundSourceKind === 'input' ? soundInputId || undefined : undefined,
 					outputDeviceId: soundSourceKind === 'output' ? soundOutputId || undefined : undefined,
-					appName: soundSourceKind === 'app' ? soundAppName || undefined : undefined,
+					appSourceId: soundSourceKind === 'app' ? soundAppSourceId || undefined : undefined,
 				});
 				if (didStart) ModalCommands.pop();
 			} finally {
 				setSoundPending(false);
 			}
-		}, [soundAppName, soundInputId, soundOutputId, soundPending, soundSourceKind]);
+		}, [soundAppSourceId, soundInputId, soundOutputId, soundPending, soundSourceKind]);
 		const handleSettingsClick = useCallback(
 			(event: ReactMouseEvent<HTMLButtonElement>) => {
 				ContextMenuCommands.openAboveElementBottomRight(event, () => (
@@ -1472,9 +1472,9 @@ const ScreenSharePickerModalLoadedContent = observer(
 					</label>
 					<label style={{display: 'flex', flexDirection: 'column', gap: 6}}>
 						アプリ音声
-						<select aria-label="アプリ音声" value={soundAppName} onChange={(e) => {setSoundAppName(e.target.value); setSoundSourceKind('app');}} data-flx="voice.screen-share-picker-modal.audio-only.app">
-							<option value="">開始時にアプリ／ウィンドウを選択</option>
-							{desktopSources.filter((src) => src.name).map((src) => (<option key={src.id} value={src.name}>{src.name}</option>))}
+						<select aria-label="アプリ音声" value={soundAppSourceId} onChange={(e) => {setSoundAppSourceId(e.target.value); setSoundSourceKind('app');}} data-flx="voice.screen-share-picker-modal.audio-only.app">
+							<option value="">アプリ／ウィンドウを選択</option>
+							{desktopSources.filter((src) => src.name && !src.isOwnWindow).map((src) => (<option key={src.id} value={src.id}>{src.name}</option>))}
 						</select>
 					</label>
 					<div style={{display: 'flex', gap: 8}}>

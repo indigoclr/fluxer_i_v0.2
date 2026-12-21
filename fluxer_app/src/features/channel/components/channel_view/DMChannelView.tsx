@@ -37,7 +37,9 @@ import Channels from '@app/features/channel/state/Channels';
 import * as ChannelUtils from '@app/features/channel/utils/ChannelUtils';
 import {INCOMING_CALL_DESCRIPTOR} from '@app/features/i18n/utils/CommonMessageDescriptors';
 import {useMemberListVisible} from '@app/features/member/hooks/useMemberListVisible';
+import {Routes} from '@app/app/Routes';
 import LocationSplit from '@app/features/navigation/state/LocationSplit';
+import * as RouterUtils from '@app/features/navigation/utils/RouterUtils';
 import {ComponentBus} from '@app/features/platform/utils/ComponentBus';
 import ReadStates from '@app/features/read_state/state/ReadStates';
 import Relationships from '@app/features/relationship/state/Relationships';
@@ -189,6 +191,16 @@ export const DMChannelView = observer(({channelId}: DMChannelViewProps) => {
 			return true;
 		});
 	}, [currentChannelId, handleToggleCompactCallExpanded, isCallPoppedOut, showCompactVoiceView]);
+	// Expand the call surface once on the join transition so starting /
+	// joining a DM call shows the call screen (and share preview)
+	// instead of a collapsed banner. Later manual collapse is kept.
+	const wasCompactVoiceViewShownRef = useRef(false);
+	useEffect(() => {
+		if (showCompactVoiceView && !wasCompactVoiceViewShownRef.current) {
+			setCompactCallExpanded(true);
+		}
+		wasCompactVoiceViewShownRef.current = showCompactVoiceView;
+	}, [showCompactVoiceView, setCompactCallExpanded]);
 	const {
 		voiceCallChromeRef,
 		isVoiceCallChromePinned,
@@ -303,6 +315,13 @@ export const DMChannelView = observer(({channelId}: DMChannelViewProps) => {
 				<p className={dmStyles.emptyStateDescription} data-flx="channel.channel-view.dm-channel-view.p">
 					<Trans>This conversation is no longer available.</Trans>
 				</p>
+				<Button
+					variant="primary"
+					onClick={() => RouterUtils.transitionTo(Routes.ME)}
+					data-flx="channel.channel-view.dm-channel-view.not-found-recovery"
+				>
+					<Trans>Back to direct messages</Trans>
+				</Button>
 			</div>
 		);
 	}

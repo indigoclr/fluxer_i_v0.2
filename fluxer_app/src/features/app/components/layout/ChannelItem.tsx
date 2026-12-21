@@ -435,6 +435,19 @@ export const ChannelItem = observer(
 			if (!channelIsVoice) return;
 			CompactVoiceCallHeight.setExpandedForKey(getGuildVoiceCallExpansionKey(channel.id), false);
 		}, [channelIsVoice, channel.id]);
+		// Joining must also show the call screen: the call surface only
+		// exists in this channel's view, so connecting without navigating
+		// (and without expanding a previously collapsed call surface)
+		// left the user in a call with no visible call screen or share
+		// preview (real-device NG 2026-12-21).
+		const joinVoiceAndShowCall = useCallback(
+			(options?: {skipConfirm?: boolean}) => {
+				CompactVoiceCallHeight.setExpandedForKey(getGuildVoiceCallExpansionKey(channel.id), true);
+				startVoiceConnection(options);
+				navigateToChannel();
+			},
+			[channel.id, navigateToChannel, startVoiceConnection],
+		);
 		const handleSelect = useCallback(() => {
 			markDirectSelection(DirectSelectionSurface.CHANNEL_LIST);
 			if (channel.type === ChannelTypes.GUILD_CATEGORY) {
@@ -445,16 +458,16 @@ export const ChannelItem = observer(
 				return;
 			}
 			if (singleClickConnectsToVoice && Permission.can(Permissions.CONNECT, channel)) {
-				startVoiceConnection();
+				joinVoiceAndShowCall();
 				return;
 			}
 			navigateToChannel();
-		}, [channel, onToggle, singleClickConnectsToVoice, startVoiceConnection, navigateToChannel]);
+		}, [channel, onToggle, singleClickConnectsToVoice, joinVoiceAndShowCall, navigateToChannel]);
 		const handleDoubleClick = useCallback(() => {
 			if (!channelIsVoice || isVoiceSelected) return;
 			if (!Permission.can(Permissions.CONNECT, channel)) return;
-			startVoiceConnection({skipConfirm: true});
-		}, [channelIsVoice, isVoiceSelected, channel, startVoiceConnection]);
+			joinVoiceAndShowCall({skipConfirm: true});
+		}, [channelIsVoice, isVoiceSelected, channel, joinVoiceAndShowCall]);
 		const handleContextMenu = useCallback(
 			(event: React.MouseEvent) => {
 				event.preventDefault();

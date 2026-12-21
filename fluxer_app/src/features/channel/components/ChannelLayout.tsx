@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import {Routes} from '@app/app/Routes';
 import styles from '@app/features/channel/components/ChannelLayout.module.css';
 import Channels from '@app/features/channel/state/Channels';
+import * as RouterUtils from '@app/features/navigation/utils/RouterUtils';
 import Guilds from '@app/features/guild/state/Guilds';
 import {useParams} from '@app/features/platform/components/router/RouterReact';
 import {useThreadFetchOnMiss} from '@app/features/threads/hooks/useThreadFetchOnMiss';
@@ -55,6 +57,13 @@ export const ChannelLayout = observer(({children}: ChannelLayoutProps) => {
 					>
 						<Trans>The channel you're looking for may have been deleted or you may not have access to it.</Trans>
 					</p>
+					<button
+						type="button"
+						onClick={() => RouterUtils.transitionTo(guild ? Routes.guildChannel(guild.id) : Routes.ME)}
+						data-flx="channel.channel-layout.channel-not-found-recovery"
+					>
+						<Trans>Back to channels</Trans>
+					</button>
 				</div>
 			</main>
 		);

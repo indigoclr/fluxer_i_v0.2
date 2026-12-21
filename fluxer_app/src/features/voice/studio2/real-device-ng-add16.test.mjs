@@ -105,8 +105,10 @@ test('external VST: authorization recovery, rescan/retry, bridge order + sample 
 	const panel = hereRead('StudioPanel.tsx');
 	assert.match(panel, /再スキャン/);
 	assert.match(panel, /再試行/);
-	assert.match(panel, /Waves Central|iLok/);
-	assert.doesNotMatch(panel, /disabled=\{!vst\.classId\}/);
+	// Licence guidance lives in pluginUiCore (possibility only, add19).
+	assert.match(hereRead('pluginUiCore.mjs'), /Waves Central|iLok/);
+	// classId-less rows are scan failures, not assignable plugins (add19).
+	assert.match(panel, /disabled=\{!vst\.classId\}/);
 	const engine = hereRead('engine.ts');
 	assert.match(engine, /sampleRate: this\.ctx\.sampleRate/);
 	assert.match(engine, /vstClassId === runtime\.classId|classId.*state/i);

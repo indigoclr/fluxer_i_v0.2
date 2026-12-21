@@ -291,6 +291,17 @@ export const GuildChannelView = observer(({channelId, guildId}: GuildChannelView
 		}
 		handleOpenVoiceCallFromTextChat();
 	}, [handleOpenVoiceCallFromTextChat, handleOpenVoiceTextChat, isVoiceTextCallExpanded]);
+	// On the connect transition (any join entry point: sidebar, join
+	// button, connection-status link), expand the call surface once so
+	// the call screen and share preview are actually shown. Collapsing
+	// to chat afterwards is left alone until the next join.
+	const wasConnectedToThisChannelRef = useRef(false);
+	useEffect(() => {
+		if (isConnectedToThisChannel && !wasConnectedToThisChannelRef.current) {
+			setVoiceTextCallExpandedForLayout(true);
+		}
+		wasConnectedToThisChannelRef.current = isConnectedToThisChannel;
+	}, [isConnectedToThisChannel, setVoiceTextCallExpandedForLayout]);
 	useEffect(() => {
 		if (!isVoiceChannel) return;
 		return ComponentBus.subscribe('COMPACT_VOICE_CALL_EXPANSION_TOGGLE', (payload?: unknown) => {

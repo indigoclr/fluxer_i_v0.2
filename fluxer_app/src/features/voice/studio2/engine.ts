@@ -20,6 +20,7 @@ import {
 } from '@app/features/voice/engine/VoiceInputAudioContext';
 import {getElectronAPI} from '@app/features/ui/utils/NativeUtils';
 import VoiceSettings from '@app/features/voice/state/VoiceSettings';
+import {captureAppAudioStream, captureSystemAudioStream} from '@app/features/voice/utils/AppAudioCapture';
 
 export interface EngineTrackConfig {
 	id: string;
@@ -1050,7 +1051,7 @@ class StudioEngineFacade {
 	private previewGraph: StudioMixerGraph | null = null;
 	private previewUnregister: (() => void) | null = null;
 	private streams: Array<MediaStream> = [];
-	private inputStreams = new Map<string, {stream: MediaStream; source: MediaStreamAudioSourceNode}>();
+	private inputStreams = new Map<string, {stream: MediaStream; source: MediaStreamAudioSourceNode; attachedGraph: StudioMixerGraph}>();
 	private desiredInputSources = new Map<string, string>();
 	lastError: string | null = null;
 
@@ -1068,6 +1069,7 @@ class StudioEngineFacade {
 		if (live) {
 			// 通話中: Master OUTは既にpublish経路内。別捕捉・別contextは作らない。
 			live.graph.applyConfigs(configs);
+			this.syncInputStreamsToLiveGraph();
 			return;
 		}
 		const lease = acquireVoiceInputContext();
@@ -1096,6 +1098,7 @@ class StudioEngineFacade {
 				});
 			}
 		}
+		this.syncInputStreamsToLiveGraph();
 		await ctx.resume();
 	}
 
@@ -1113,21 +1116,45 @@ class StudioEngineFacade {
 		if (!live) { for (const t of stream.getTracks()) t.stop(); return; }
 		// Switching devices replaces the old capture instead of stacking it.
 		this.stopInputStream(trackId);
-		stream.getVideoTracks().forEach((t) => t.stop());
+		// Never stop the video track of an app/system capture here: the
+		// native-audio bridge cleanup is patched onto its stop/ended and
+		// would kill the substituted audio track. It stays alive disabled
+		// (AppAudioCapture) until stopInputStream ends the whole capture.
 		const source = live.graph.context.createMediaStreamSource(stream);
 		source.connect(live.graph.inputNode(trackId));
-		this.inputStreams.set(trackId, {stream, source});
+		this.inputStreams.set(trackId, {stream, source, attachedGraph: live.graph});
 	}
 
-	async connectAppAudio(): Promise<void> {
+	// A stream connected to the preview graph must follow the mixer when
+	// the publish graph replaces it (joining a call), otherwise the
+	// extra-stereo track silently feeds a disposed graph. Same input
+	// AudioContext lease, so the source node can be re-pointed.
+	private syncInputStreamsToLiveGraph(): void {
+		const live = getLiveStudioMixer();
+		if (!live) return;
+		for (const [trackId, entry] of this.inputStreams) {
+			if (entry.attachedGraph === live.graph) continue;
+			try { entry.source.disconnect(); } catch { /* old graph disposed */ }
+			const source =
+				entry.source.context === live.graph.context
+					? entry.source
+					: live.graph.context.createMediaStreamSource(entry.stream);
+			source.connect(live.graph.inputNode(trackId));
+			entry.source = source;
+			entry.attachedGraph = live.graph;
+		}
+	}
+
+	// sourceId: desktopCapturer window/screen id chosen on the app-audio
+	// selection screen. Capture goes through AppAudioCapture (native arm
+	// + source intent); bare getDisplayMedia returns video only and the
+	// picker hook cancels intent-less requests, which was the real-device
+	// "no selection screen / extra track silent" NG.
+	async connectAppAudio(sourceId?: string | null): Promise<void> {
 		const live = getLiveStudioMixer();
 		if (!live) throw new Error('ミキサープレビュー/通話グラフがありません');
 		try {
-			const stream = await navigator.mediaDevices.getDisplayMedia({video: true, audio: true});
-			if (stream.getAudioTracks().length === 0) {
-				for (const t of stream.getTracks()) t.stop();
-				throw new Error('共有音声トラックがありません（音声共有を有効にして選択してください）');
-			}
+			const stream = await captureAppAudioStream(sourceId);
 			this.attachInputStream('extra-stereo', stream);
 			this.lastError = null;
 		} catch (e) {
@@ -1163,17 +1190,18 @@ class StudioEngineFacade {
 				},
 			});
 		} else {
-			stream = await navigator.mediaDevices.getDisplayMedia({video: true, audio: true});
-			if (stream.getAudioTracks().length === 0) {
-				for (const t of stream.getTracks()) t.stop();
-				throw new Error('出力ループバック音声トラックがありません');
-			}
+			// Separate-output loopback: armed system capture via
+			// AppAudioCapture. The enumerateDevices audiooutput id is not a
+			// WASAPI endpoint id, so it cannot narrow the loopback; the
+			// armed capture follows the system output routing.
+			stream = await captureSystemAudioStream();
 		}
 		this.attachInputStream(trackId, stream);
 	}
 
 	applyConfigs(configs: Array<EngineTrackConfig>): void {
 		getLiveStudioMixer()?.graph.applyConfigs(configs);
+		this.syncInputStreamsToLiveGraph();
 	}
 
 	refreshPluginParams(): void {

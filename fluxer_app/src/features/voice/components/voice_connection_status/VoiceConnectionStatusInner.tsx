@@ -29,6 +29,8 @@ import {
 import {LocalParticipantControls} from '@app/features/voice/components/voice_connection_status/LocalParticipantControls';
 import {VoiceDetailsPopout} from '@app/features/voice/components/voice_connection_status/VoiceDetailsPopout';
 import MediaEngine, {useMediaEngineVersion} from '@app/features/voice/engine/MediaEngineFacade';
+import CompactVoiceCallHeight, {getGuildVoiceCallExpansionKey} from '@app/features/voice/state/CompactVoiceCallHeight';
+import LocalVoiceState from '@app/features/voice/state/LocalVoiceState';
 import StageOptimisticRoles from '@app/features/voice/state/StageOptimisticRoles';
 import VoiceSettings from '@app/features/voice/state/VoiceSettings';
 import {IN_STAGE_STATUS_DESCRIPTOR} from '@app/features/voice/utils/StageMessageDescriptors';
@@ -194,6 +196,18 @@ const ResolvedVoiceConnectionStatusInner = observer(function ResolvedVoiceConnec
 		: channel.name?.trim() || ChannelUtils.getName(channel);
 	const guildDisplayName = guild?.name ?? '';
 	const channelSourceLabel = isPrivateChannel ? channelDisplayName : `${channelDisplayName} / ${guildDisplayName}`;
+	// Share confirmation must reflect the real publish state, not a
+	// local toggle: derive it from the local participant snapshot /
+	// self-stream state so it is correct whichever entry started it.
+	const localParticipantSnapshot = Object.values(MediaEngine.participants).find((participant) => participant?.isLocal);
+	const isSharingScreen = Boolean(
+		isConnected && (localParticipantSnapshot?.isScreenShareEnabled || LocalVoiceState.getSelfStream()),
+	);
+	const expandCallSurface = () => {
+		if (!isPrivateChannel) {
+			CompactVoiceCallHeight.setExpandedForKey(getGuildVoiceCallExpansionKey(channel.id), true);
+		}
+	};
 	return (
 		<div
 			className={clsx(styles.voiceConnectionContainer, isStage && styles.voiceConnectionContainerStage)}
@@ -361,6 +375,7 @@ const ResolvedVoiceConnectionStatusInner = observer(function ResolvedVoiceConnec
 				>
 					<Link
 						to={channelRoute}
+						onClick={expandCallSurface}
 						aria-label={`通話 ${channelSourceLabel} へ移動`}
 						style={{flex: 1, textAlign: 'center', padding: '5px 8px', borderRadius: 6, background: 'var(--background-secondary)', color: 'var(--text-primary)', textDecoration: 'none', fontSize: 12, fontWeight: 700, cursor: 'pointer', pointerEvents: 'auto'}}
 						data-flx="voice.voice-connection-status.call-link"
@@ -376,6 +391,17 @@ const ResolvedVoiceConnectionStatusInner = observer(function ResolvedVoiceConnec
 						チャット
 					</Link>
 				</div>
+				{isConnected && (
+					<Link
+						to={channelRoute}
+						onClick={expandCallSurface}
+						aria-label={isSharingScreen ? '画面・音声共有中。通話画面でプレビューを確認' : '未共有。通話画面を開く'}
+						style={{display: 'block', textAlign: 'center', padding: '5px 8px', borderRadius: 6, background: isSharingScreen ? 'var(--status-danger, #da373c)' : 'var(--background-secondary)', color: isSharingScreen ? '#fff' : 'var(--text-secondary)', textDecoration: 'none', fontSize: 12, fontWeight: 700, cursor: 'pointer', pointerEvents: 'auto'}}
+						data-flx="voice.voice-connection-status.share-status-link"
+					>
+						{isSharingScreen ? '● 画面・音声共有中（タップでプレビュー確認）' : '未共有'}
+					</Link>
+				)}
 				{showVoiceConnectionId && connectionId && !isStage && (
 					<div
 						className={styles.connectionIdRow}

@@ -160,6 +160,14 @@ pub struct PClassInfo2 {
     pub sdk_version: [c_char; 64],
 }
 
+// IPluginFactory / 2 / 3 are separate COM interfaces. Each interface
+// pointer's vtable is only guaranteed to hold that interface's slots, so
+// getClassInfo2 must be read from an IPluginFactory2 pointer and
+// setHostContext from an IPluginFactory3 pointer. Reading them past the
+// end of the IPluginFactory vtable (the old single-struct layout) is
+// undefined for shells such as WaveShell that vend distinct interface
+// pointers: the host context then never reaches the shell, it enumerates
+// zero / wrong classes, and a licensed plugin looks unauthorized.
 #[repr(C)]
 pub struct PluginFactoryVtable {
     pub base: FUnknownVtable,
@@ -168,9 +176,17 @@ pub struct PluginFactoryVtable {
     pub get_class_info: unsafe extern "system" fn(*mut c_void, i32, *mut PClassInfo) -> Tresult,
     pub create_instance:
         unsafe extern "system" fn(*mut c_void, *const Tuid, *const Tuid, *mut *mut c_void) -> Tresult,
-    // IPluginFactory2
+}
+
+#[repr(C)]
+pub struct PluginFactory2Vtable {
+    pub base: PluginFactoryVtable,
     pub get_class_info2: unsafe extern "system" fn(*mut c_void, i32, *mut PClassInfo2) -> Tresult,
-    // IPluginFactory3
+}
+
+#[repr(C)]
+pub struct PluginFactory3Vtable {
+    pub base: PluginFactory2Vtable,
     pub get_class_info_unicode: unsafe extern "system" fn(*mut c_void, i32, *mut c_void) -> Tresult,
     pub set_host_context: unsafe extern "system" fn(*mut c_void, *mut c_void) -> Tresult,
 }

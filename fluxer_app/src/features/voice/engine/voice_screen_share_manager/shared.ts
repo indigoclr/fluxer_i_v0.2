@@ -58,6 +58,8 @@ export interface SoundOnlyShareOptions {
 	audioDeviceId?: string;
 	outputDeviceId?: string;
 	appName?: string;
+	/** desktopCapturer window id chosen on the audio tab (app audio). */
+	appSourceId?: string;
 }
 
 export interface DeviceScreenShareCaptureOptions {

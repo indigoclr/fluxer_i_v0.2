@@ -11,8 +11,10 @@ import {ipcMain} from 'electron';
 // so shell inner plugins appear as individual Audio Module Classes with
 // their class IDs. Instances are created strictly by class ID and audio
 // blocks run through the real plugin process(). A shell exposing zero
-// classes is reported as an authorization hint, never as a broken entry
-// that silently passes audio.
+// classes is reported with its stage (stage=enumerate, 0クラス) and no
+// authorization verdict: zero classes also occur for stale bundles or
+// host-context failures, and licensed plugins must not be labelled
+// unauthorized. Such entries carry no classId and are not assignable.
 export interface Vst3PluginInfo {
 	name: string;
 	path: string;
@@ -139,7 +141,7 @@ export async function scanVst3Plugins(): Promise<Array<Vst3PluginInfo>> {
 					name: shellName,
 					path: bundle,
 					classId: '',
-					error: 'プラグインが列挙されませんでした。未認可（ライセンス未有効）の可能性があります',
+					error: 'stage=enumerate 0クラス（列挙されませんでした。認可が原因の可能性もありますが断定はできません）',
 				});
 				continue;
 			}
@@ -162,7 +164,18 @@ export async function scanVst3Plugins(): Promise<Array<Vst3PluginInfo>> {
 			});
 		}
 	}
-	return out.sort((a, b) => a.name.localeCompare(b.name));
+	// The same bundle can be found under two standard folders and a shell
+	// can repeat a class; one catalog row per path+classId keeps menu keys
+	// and rescan matching unambiguous.
+	const seen = new Set<string>();
+	const deduped = out.filter((entry) => {
+		if (!entry.classId) return true;
+		const key = `${entry.path.toLowerCase()}|${entry.classId.toUpperCase()}`;
+		if (seen.has(key)) return false;
+		seen.add(key);
+		return true;
+	});
+	return deduped.sort((a, b) => a.name.localeCompare(b.name));
 }
 
 function assertInstanceId(value: unknown): number {

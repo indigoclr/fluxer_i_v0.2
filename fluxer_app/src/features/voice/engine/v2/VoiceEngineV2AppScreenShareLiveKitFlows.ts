@@ -45,6 +45,7 @@ import {
 } from '@app/features/voice/engine/voice_screen_share_manager/shared';
 import ActiveScreenShareSource from '@app/features/voice/state/ActiveScreenShareSource';
 import SoftwareEncoderWarning from '@app/features/voice/state/SoftwareEncoderWarning';
+import {captureAppAudioStream, captureSystemAudioStream} from '@app/features/voice/utils/AppAudioCapture';
 import {
 	prepareHighFidelityScreenShareAudioTrack,
 	SCREEN_SHARE_AUDIO_PUBLISH_OPTIONS,
@@ -441,13 +442,14 @@ export class VoiceEngineV2AppScreenShareLiveKitFlows {
 				sampleRate: 48000,
 			});
 		} else {
-			// 共有出力 / アプリ音声: system loopback capture; the picker the
-			// OS shows selects the display/app whose audio is shared.
-			const displayStream = await navigator.mediaDevices.getDisplayMedia({
-				video: true,
-				audio: {echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2},
-			});
-			displayStream.getVideoTracks().forEach((track) => track.stop());
+			// 共有出力 / アプリ音声: armed native capture via AppAudioCapture
+			// (source intent + native arm). Bare getDisplayMedia here got
+			// cancelled by the picker hook / returned video only, and
+			// stopping its video track would kill the native audio bridge.
+			const displayStream =
+				soundOnly.sourceKind === 'app'
+					? await captureAppAudioStream(soundOnly.appSourceId)
+					: await captureSystemAudioStream();
 			const loopbackTrack = displayStream.getAudioTracks()[0];
 			if (!loopbackTrack) {
 				throw new Error('共有出力/アプリ音声を取得できませんでした（音声共有を有効にして選択してください）');
