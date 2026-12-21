@@ -2,36 +2,160 @@
 // Discord mode UI pure logic (Fluxer準拠): Discord/Fluxer message notation
 // parsing, member grouping by hoisted role, DM-able user aggregation and
 // avatar URLs. No React, no network: DiscordMode.tsx renders these and
-// real-device-ng-add20.test.mjs executes exactly this module.
+// real-device-ng-add20/add30.test.mjs execute exactly this module.
 //
-// Notation covered: **bold** *italic* _italic_ __underline__ ~~strike~~
-// `code` ```block``` > quote # heading - list ||spoiler|| [label](url)
-// bare URLs, <@user> <@!user> <#channel> <@&role> mentions (resolved to
-// display names, unknown IDs never leak), <:name:id> / <a:name:id> emoji,
-// and line breaks (each source line is its own block).
+// Notation covered: **bold** ***bold-italic*** *italic* _italic_
+// __underline__ ___underline-italic___ ~~strike~~ `code` ``code``
+// ```block``` > quote >>> multi-line quote # heading - list 1. ordered
+// list (nested by indent) -# subtext ||spoiler|| [label](url "title")
+// <url> suppressed links, bare URLs (trailing punctuation excluded),
+// \escapes, <@user> <@!user> <#channel> <@&role> </command:id>
+// @everyone/@here mentions (resolved to display names, unknown IDs
+// never leak), <:name:id> / <a:name:id> emoji, <t:unix:style>
+// timestamps, and line breaks (each source line is its own block).
+// Intraword underscores (snake_case) stay literal, as in Discord.
+
+/**
+ * Normalize a pasted bot token. The real-device 401 ("connected once,
+ * 401 from the second time") came from values that only ever got
+ * trim()ed: a pasted "Bot <token>" was sent as `Bot Bot <token>`,
+ * surrounding quotes and internal whitespace/newlines (wrapped paste)
+ * survived save/load and were sent verbatim. Strip all of those here;
+ * every save/load/API path goes through this one function.
+ */
+export function normalizeDiscordToken(raw) {
+	let value = String(raw ?? '');
+	for (let i = 0; i < 4; i++) {
+		const before = value;
+		value = value.trim();
+		if (
+			value.length >= 2 &&
+			((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")))
+		) {
+			value = value.slice(1, -1);
+		}
+		value = value.replace(/^(?:bot|bearer)\s+/i, '');
+		value = value.replace(/\s+/g, '');
+		if (value === before) break;
+	}
+	return value;
+}
+
+/** Discord bot tokens are three dot-separated base64url segments. */
+export function isDiscordTokenShapeValid(token) {
+	return /^[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{10,}$/.test(String(token ?? ''));
+}
+
+/**
+ * Diagnostics for the debug log: length and contamination flags only.
+ * The token value itself is never returned or logged.
+ */
+export function discordTokenDiagnostics(raw) {
+	const value = String(raw ?? '');
+	const normalized = normalizeDiscordToken(value);
+	return {
+		length: normalized.length,
+		hadPrefix: /^\s*["']?\s*(?:bot|bearer)\s+/i.test(value),
+		hadQuotes: /^\s*["']/.test(value) || /["']\s*$/.test(value),
+		hadWhitespace: /\s/.test(value.trim()),
+		shapeValid: isDiscordTokenShapeValid(normalized),
+	};
+}
+
+export const DISCORD_SIDEBAR_MIN_WIDTH = 160;
+export const DISCORD_SIDEBAR_MAX_WIDTH = 480;
+export const DISCORD_SIDEBAR_DEFAULT_WIDTH = 320; // --layout-sidebar-width: 20rem
+
+/** Left column (friends/channel list) drag width, clamped to sane bounds. */
+export function clampDiscordSidebarWidth(width) {
+	const value = Number(width);
+	if (!Number.isFinite(value)) return DISCORD_SIDEBAR_DEFAULT_WIDTH;
+	return Math.min(DISCORD_SIDEBAR_MAX_WIDTH, Math.max(DISCORD_SIDEBAR_MIN_WIDTH, Math.round(value)));
+}
+
+/**
+ * Discord <t:unix:style> rendering (ja-JP). Styles: t short time,
+ * T long time, d short date, D long date, f short date/time (default),
+ * F long date/time, R relative. nowMs is injectable for tests.
+ */
+export function formatDiscordTimestamp(unixSeconds, style, nowMs = Date.now()) {
+	const date = new Date(Number(unixSeconds) * 1000);
+	if (Number.isNaN(date.getTime())) return '';
+	if (style === 'R') {
+		const diffSeconds = Math.round((date.getTime() - nowMs) / 1000);
+		const abs = Math.abs(diffSeconds);
+		const units = [
+			[365 * 86400, '年'],
+			[30 * 86400, 'か月'],
+			[7 * 86400, '週間'],
+			[86400, '日'],
+			[3600, '時間'],
+			[60, '分'],
+			[1, '秒'],
+		];
+		for (const [size, label] of units) {
+			if (abs >= size) {
+				const count = Math.floor(abs / size);
+				return diffSeconds < 0 ? `${count}${label}前` : `${count}${label}後`;
+			}
+		}
+		return '今';
+	}
+	const options = {
+		t: {hour: '2-digit', minute: '2-digit'},
+		T: {hour: '2-digit', minute: '2-digit', second: '2-digit'},
+		d: {year: 'numeric', month: '2-digit', day: '2-digit'},
+		D: {year: 'numeric', month: 'long', day: 'numeric'},
+		f: {year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit'},
+		F: {weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit'},
+	}[style ?? 'f'] ?? {year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit'};
+	return new Intl.DateTimeFormat('ja-JP', options).format(date);
+}
 
 const INLINE_PATTERNS = [
-	// Order matters: code and mentions/emoji before emphasis so their
-	// contents stay literal.
+	// Order matters: escapes, code and mentions/emoji/timestamps before
+	// emphasis so their contents stay literal; *** before ** before *.
+	{type: 'escape', re: /^\\([\\`*_{}[\]()#+\-.!|>~])/},
+	{type: 'code', re: /^``([^`\n]+(?:`[^`\n]+)*)``/},
 	{type: 'code', re: /^`([^`\n]+)`/},
+	{type: 'timestamp', re: /^<t:(-?\d+)(?::([tTdDfFR]))?>/},
 	{type: 'mentionUser', re: /^<@!?(\d+)>/},
 	{type: 'mentionChannel', re: /^<#(\d+)>/},
 	{type: 'mentionRole', re: /^<@&(\d+)>/},
+	{type: 'mentionCommand', re: /^<\/([\w -]+):\d+>/},
 	{type: 'emoji', re: /^<(a?):([A-Za-z0-9_]+):(\d+)>/},
-	{type: 'link', re: /^\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/},
-	{type: 'url', re: /^(https?:\/\/[^\s<]+)/},
+	{type: 'link', re: /^\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)(?:\s+"[^"]*")?\)/},
+	{type: 'suppressedLink', re: /^<(https?:\/\/[^\s>]+)>/},
+	{type: 'url', re: /^(https?:\/\/[^\s<。、，．：；！？]+)/},
+	{type: 'mentionEveryone', re: /^@(everyone|here)\b/},
+	{type: 'boldItalic', re: /^\*\*\*([\s\S]+?)\*\*\*/},
+	{type: 'underlineItalic', re: /^___([\s\S]+?)___/},
 	{type: 'bold', re: /^\*\*([\s\S]+?)\*\*/},
 	{type: 'underline', re: /^__([\s\S]+?)__/},
 	{type: 'strike', re: /^~~([\s\S]+?)~~/},
 	{type: 'spoiler', re: /^\|\|([\s\S]+?)\|\|/},
 	{type: 'italic', re: /^\*([^*\n]+?)\*/},
-	{type: 'italic', re: /^_([^_\n]+?)_/},
+	{type: 'italicUnderscore', re: /^_([^_\n]+?)_/},
 ];
+
+// Trailing sentence punctuation is not part of a bare URL (Discord
+// excludes it; Japanese 。、 etc. included).
+const URL_TRAILING_PUNCT = /[.,;:!?。、，．：；！？)\]}'"»]+$/;
+
+function trimUrl(url) {
+	let trimmed = url.replace(URL_TRAILING_PUNCT, '');
+	// Keep a balanced closing paren that belongs to the URL itself.
+	if (url.includes('(') && trimmed.endsWith(')') === false && url[trimmed.length] === ')') {
+		trimmed += ')';
+	}
+	return trimmed;
+}
 
 function parseInline(text, lookup) {
 	const nodes = [];
 	let rest = text;
 	let buffer = '';
+	let prevChar = '';
 	const flush = () => {
 		if (buffer) nodes.push({type: 'text', text: buffer});
 		buffer = '';
@@ -39,6 +163,9 @@ function parseInline(text, lookup) {
 	while (rest.length > 0) {
 		let matched = null;
 		for (const pattern of INLINE_PATTERNS) {
+			// Intraword underscores are literal in Discord (snake_case);
+			// _italic_ only starts after whitespace/punctuation/start.
+			if (pattern.type === 'italicUnderscore' && /[A-Za-z0-9_]/.test(prevChar)) continue;
 			const m = pattern.re.exec(rest);
 			if (m) {
 				matched = {pattern, m};
@@ -47,15 +174,37 @@ function parseInline(text, lookup) {
 		}
 		if (!matched) {
 			buffer += rest[0];
+			prevChar = rest[0];
 			rest = rest.slice(1);
 			continue;
 		}
-		flush();
 		const {pattern, m} = matched;
+		if (pattern.type === 'escape') {
+			buffer += m[1];
+			prevChar = m[1];
+			rest = rest.slice(m[0].length);
+			continue;
+		}
+		if (pattern.type === 'url') {
+			const url = trimUrl(m[1]);
+			if (url.length < m[1].length) {
+				// Re-queue the punctuation as plain text after the link.
+				flush();
+				nodes.push({type: 'link', label: url, url});
+				prevChar = url[url.length - 1] ?? '';
+				rest = rest.slice(url.length);
+				continue;
+			}
+		}
+		flush();
 		rest = rest.slice(m[0].length);
+		prevChar = m[0][m[0].length - 1] ?? '';
 		switch (pattern.type) {
 			case 'code':
 				nodes.push({type: 'code', text: m[1]});
+				break;
+			case 'timestamp':
+				nodes.push({type: 'timestamp', unix: Number(m[1]), style: m[2] ?? 'f'});
 				break;
 			case 'mentionUser':
 				nodes.push({type: 'mention', kind: 'user', label: `@${lookup.users.get(m[1]) ?? '不明なユーザー'}`});
@@ -66,14 +215,36 @@ function parseInline(text, lookup) {
 			case 'mentionRole':
 				nodes.push({type: 'mention', kind: 'role', label: `@${lookup.roles.get(m[1]) ?? '不明なロール'}`});
 				break;
+			case 'mentionCommand':
+				nodes.push({type: 'mention', kind: 'command', label: `/${m[1]}`});
+				break;
+			case 'mentionEveryone':
+				nodes.push({type: 'mention', kind: 'everyone', label: `@${m[1]}`});
+				break;
 			case 'emoji':
 				nodes.push({type: 'emoji', name: m[2], id: m[3], animated: m[1] === 'a'});
 				break;
 			case 'link':
 				nodes.push({type: 'link', label: m[1], url: m[2]});
 				break;
+			case 'suppressedLink':
 			case 'url':
 				nodes.push({type: 'link', label: m[1], url: m[1]});
+				break;
+			case 'boldItalic':
+				nodes.push({
+					type: 'bold',
+					children: [{type: 'italic', children: parseInline(m[1], lookup)}],
+				});
+				break;
+			case 'underlineItalic':
+				nodes.push({
+					type: 'underline',
+					children: [{type: 'italic', children: parseInline(m[1], lookup)}],
+				});
+				break;
+			case 'italicUnderscore':
+				nodes.push({type: 'italic', children: parseInline(m[1], lookup)});
 				break;
 			default:
 				// bold / italic / underline / strike / spoiler nest inline.
@@ -108,7 +279,22 @@ export function parseDiscordMarkdown(content, lookup) {
 				i += 1;
 			}
 			i += 1; // closing fence (or EOF)
-			blocks.push({type: 'codeBlock', language, text: body.join('\n')});
+			// ANSI color codes in ```ansi blocks are control sequences,
+			// not text; strip them instead of showing raw escapes.
+			const text = body.join('\n').replace(/\u001b\[[0-9;]*m/g, '');
+			blocks.push({type: 'codeBlock', language, text});
+			continue;
+		}
+		// >>> quotes everything after it (Discord multi-line quote).
+		if (line.startsWith('>>> ')) {
+			const rest = [line.slice(4), ...lines.slice(i + 1)].join('\n');
+			blocks.push({type: 'quote', children: parseInline(rest, safeLookup)});
+			break;
+		}
+		const subtext = /^-#\s+(.*)$/.exec(line);
+		if (subtext) {
+			blocks.push({type: 'subtext', children: parseInline(subtext[1], safeLookup)});
+			i += 1;
 			continue;
 		}
 		const heading = /^(#{1,3})\s+(.*)$/.exec(line);
@@ -122,9 +308,24 @@ export function parseDiscordMarkdown(content, lookup) {
 			i += 1;
 			continue;
 		}
-		const listItem = /^\s*[-*]\s+(.*)$/.exec(line);
+		const orderedItem = /^(\s*)(\d{1,3})[.)]\s+(.*)$/.exec(line);
+		if (orderedItem) {
+			blocks.push({
+				type: 'orderedListItem',
+				index: Number(orderedItem[2]),
+				depth: Math.min(3, Math.floor(orderedItem[1].length / 2)),
+				children: parseInline(orderedItem[3], safeLookup),
+			});
+			i += 1;
+			continue;
+		}
+		const listItem = /^(\s*)[-*]\s+(.*)$/.exec(line);
 		if (listItem) {
-			blocks.push({type: 'listItem', children: parseInline(listItem[1], safeLookup)});
+			blocks.push({
+				type: 'listItem',
+				depth: Math.min(3, Math.floor(listItem[1].length / 2)),
+				children: parseInline(listItem[2], safeLookup),
+			});
 			i += 1;
 			continue;
 		}

@@ -246,12 +246,33 @@ export function meterDbToFraction(db) {
 	return Math.min(1, Math.max(0, (db + 60) / 60));
 }
 
-// PTT indicator derived from the real transmit state, not the raw key.
-export function derivePttState({pttEffective, held, selfMuted, publishing}) {
-	if (!pttEffective) return 'off';
-	if (!held) return 'standby';
-	if (selfMuted) return 'held-muted';
-	return publishing ? 'transmitting' : 'held-preview';
+// enumerateDevices returns 'default'/'communications' pseudo-devices that
+// alias a real endpoint (same groupId, prefixed label), so listing them
+// raw shows the same input two or three times (io build31). Drop the
+// aliases when a real device of that kind exists, drop exact
+// kind+deviceId repeats, but keep same-label distinct devices.
+export function dedupeAudioDevices(devices) {
+	const list = Array.isArray(devices) ? devices : [];
+	const kindsWithReal = new Set(
+		list.filter((d) => d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications').map((d) => d.kind),
+	);
+	const seen = new Set();
+	return list.filter((d) => {
+		if ((d.deviceId === 'default' || d.deviceId === 'communications') && kindsWithReal.has(d.kind)) return false;
+		const key = `${d.kind}:${d.deviceId ?? ''}`;
+		if (seen.has(key)) return false;
+		seen.add(key);
+		return true;
+	});
+}
+
+// Split layout (io build31): the mixer does not cover the app; the app
+// pane and mixer pane share the viewport height. The titlebar strip
+// always stays with the app pane.
+export function splitLayoutHeights(ratio, viewportHeight, titlebarHeight = 32) {
+	const vh = Number.isFinite(viewportHeight) && viewportHeight > 0 ? viewportHeight : 0;
+	const mixerHeight = Math.round(Math.min(Math.max(clampSheetRatio(ratio) * vh, 0), Math.max(vh - titlebarHeight, 0)));
+	return {appHeight: vh - mixerHeight, mixerHeight};
 }
 
 // Single-owner shared store: every mounted surface reads/writes the same

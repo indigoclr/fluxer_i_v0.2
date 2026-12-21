@@ -54,7 +54,7 @@ import {
 import {StatusTypes} from '@fluxer/constants/src/StatusConstants';
 import {msg} from '@lingui/core/macro';
 import {useLingui} from '@lingui/react/macro';
-import {GearIcon, MicrophoneIcon, SlidersHorizontalIcon, SpeakerHighIcon, SpeakerSlashIcon} from '@phosphor-icons/react';
+import {GearIcon, MicrophoneIcon, SpeakerHighIcon, SpeakerSlashIcon} from '@phosphor-icons/react';
 import {clsx} from 'clsx';
 import {observer} from 'mobx-react-lite';
 import type React from 'react';
@@ -281,6 +281,17 @@ const UserAreaInner = observer(
 					>
 						Discordモード
 					</button>
+					<button
+						type="button"
+						aria-label="ミキサー"
+						aria-pressed={mixerOpen}
+						title="ミキサー"
+						onClick={() => { setMixerOpen((open) => !open); recordDebugAction('ミキサーボタン（トグル）'); }}
+						style={{height: 30, flex: 1, minWidth: 0, padding: '0 8px', borderRadius: 8, border: '1px solid var(--background-modifier-accent)', background: mixerOpen ? 'var(--background-modifier-selected, rgba(255,255,255,0.12))' : 'var(--background-secondary)', color: 'var(--text-primary)', fontSize: 13, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis'}}
+						data-flx="app.user-area.user-area-inner.studio-mixer-button"
+					>
+						ミキサー
+					</button>
 				</div>
 				<div className={styles.userAreaContainer} data-flx="app.user-area.user-area-inner.user-area-container">
 					<Popout
@@ -355,12 +366,15 @@ const UserAreaInner = observer(
 										aria-label="PTT有効/無効切替"
 										aria-pressed={pttEnabled}
 										title="PTT有効/無効切替"
-										className={clsx(styles.controlButton, pttEnabled && styles.active, micContextMenuOpen && styles.contextMenuHover)}
+										className={clsx(styles.controlButton, micContextMenuOpen && styles.contextMenuHover)}
+										data-ptt-enabled={pttEnabled}
+										style={{width: 'auto', padding: '0 6px', gap: 2, fontSize: 11, fontWeight: 700, background: pttEnabled ? 'rgba(35,165,90,0.25)' : undefined, color: pttEnabled ? '#3ba55d' : undefined}}
 										onClick={handlePttToggle}
 										onContextMenu={handleMicContextMenu}
 										data-flx="app.user-area.ptt-button"
 									>
 										<MicrophoneIcon weight="fill" className={styles.controlIcon} data-flx="app.user-area.user-area-inner.control-icon.ptt" />
+										PTT
 									</button>
 								</div>
 							</FocusRing>
@@ -413,21 +427,6 @@ const UserAreaInner = observer(
 								</div>
 							</FocusRing>
 						</Tooltip>
-						<Tooltip text={() => 'ミキサー'} data-flx="app.user-area.user-area-inner.tooltip.mixer">
-							<FocusRing offset={-2} data-flx="app.user-area.user-area-inner.focus-ring.mixer">
-								<button
-									type="button"
-									aria-label="ミキサー"
-									aria-pressed={mixerOpen}
-									title="ミキサー"
-									className={clsx(styles.controlButton, mixerOpen && styles.active)}
-									onClick={() => { setMixerOpen((open) => !open); recordDebugAction('ミキサーボタン（トグル）'); }}
-									data-flx="app.user-area.user-area-inner.studio-mixer-button"
-								>
-									<SlidersHorizontalIcon weight="bold" className={styles.controlIcon} data-flx="app.user-area.user-area-inner.control-icon.mixer" />
-								</button>
-							</FocusRing>
-						</Tooltip>
 						<Tooltip
 							text={() => (
 								<TooltipWithKeybind
@@ -477,6 +476,7 @@ const UserAreaInner = observer(
 					<DiscordMode
 						onClose={() => setDiscordModeOpen(false)}
 						onOpenSettings={() => openStudioSettingsModal('discord_settings')}
+						onOpenMixer={() => setMixerOpen(true)}
 						data-flx="app.user-area.discord-mode"
 					/>
 				)}
@@ -558,6 +558,7 @@ const MobileStudioEntries = observer(() => {
 				<DiscordMode
 					onClose={() => setDiscordModeOpen(false)}
 					onOpenSettings={() => openStudioSettingsModal('discord_settings')}
+						onOpenMixer={() => setMixerOpen(true)}
 					data-flx="app.user-area.mobile-discord-mode"
 				/>
 			)}

@@ -133,6 +133,47 @@ struct Factory {
     host: *mut HostApplication,
 }
 
+// Factories are shared through FACTORY_CACHE and only ever entered under
+// FACTORY_CALL_LOCK (enumerate / instantiate), so concurrent access to
+// the plugin factory and host context is serialized by construction.
+unsafe impl Send for Factory {}
+unsafe impl Sync for Factory {}
+
+// Loaded plugin modules stay loaded for the process lifetime, keyed by
+// resolved binary path. The old cycle -- scan enumerates a shell, drops
+// the factory (ExitDll + FreeLibrary), instantiate reloads it, every
+// slot dispose unloads it again -- drops the licence session inside
+// shells such as WaveShell/iLok: the plugin then loads but reports
+// unauthorized even though the licence is valid. DAW hosts keep plugin
+// modules loaded for exactly this reason; the cache holds the only
+// strong reference and Factory::drop (ExitDll/unload) runs at process
+// exit at the earliest.
+static FACTORY_CACHE: OnceLock<Mutex<HashMap<String, Arc<Factory>>>> = OnceLock::new();
+static FACTORY_CALL_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+fn factory_call_lock() -> std::sync::MutexGuard<'static, ()> {
+    FACTORY_CALL_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap()
+}
+
+fn open_factory_cached(module_path: &str) -> std::result::Result<Arc<Factory>, String> {
+    let key = resolve_module_binary(Path::new(module_path))
+        .to_string_lossy()
+        .into_owned();
+    let cache = FACTORY_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(factory) = cache.lock().unwrap().get(&key) {
+        return Ok(Arc::clone(factory));
+    }
+    let factory = Arc::new(open_factory(module_path)?);
+    cache
+        .lock()
+        .unwrap()
+        .insert(key, Arc::clone(&factory));
+    Ok(factory)
+}
+
 impl Drop for Factory {
     fn drop(&mut self) {
         // Release factory before unloading the module; host context last.
@@ -319,14 +360,19 @@ fn enumerate(factory: &Factory) -> Vec<Vst3ClassInfo> {
 
 #[napi(js_name = "enumerateClasses")]
 pub fn enumerate_classes(module_path: String) -> Result<Vec<Vst3ClassInfo>> {
-    let factory = open_factory(&module_path).map_err(|e| Error::from_reason(e))?;
+    let _guard = factory_call_lock();
+    // Cached: scanning must not unload the shell afterwards, or the
+    // licence session established at load is lost before instantiate.
+    let factory = open_factory_cached(&module_path).map_err(|e| Error::from_reason(e))?;
     Ok(enumerate(&factory))
 }
 
 // ---- instances ------------------------------------------------------------
 
 struct Instance {
-    factory: Factory,
+    // Shared cached factory: disposing an instance never unloads the
+    // module or drops the shell licence session.
+    factory: Arc<Factory>,
     component: ComPtr,
     processor: ComPtr,
     controller: ComPtr,
@@ -470,9 +516,12 @@ fn bus_channel_counts(component: &ComPtr, direction: i32) -> Vec<i32> {
 
 #[napi(js_name = "instantiate")]
 pub fn instantiate(args: InstantiateArgs) -> Result<Vst3InstanceInfo> {
+    // Serialize factory entry: licence engines inside shells are not
+    // safe to enter concurrently from scan and instantiate.
+    let _guard = factory_call_lock();
     let cid = hex_to_tuid(&args.class_id)
         .ok_or_else(|| Error::from_reason("クラスIDが不正です".to_string()))?;
-    let factory = open_factory(&args.module_path).map_err(|e| Error::from_reason(e))?;
+    let factory = open_factory_cached(&args.module_path).map_err(|e| Error::from_reason(e))?;
     // Resolve by class ID against a fresh enumeration (never a cached
     // index): WaveShell indices shift after setHostContext.
     let classes = enumerate(&factory);
@@ -573,28 +622,6 @@ pub fn instantiate(args: InstantiateArgs) -> Result<Vst3InstanceInfo> {
     if !controller.is_null() {
         let ctrl_vt = unsafe { controller_vtable(&controller) };
         unsafe { ((*ctrl_vt).set_component_handler)(controller.0, handler as *mut c_void) };
-    }
-    // Restore state before activation; push component state to controller.
-    if let Some(state) = &args.component_state {
-        if !state.is_empty() {
-            let stream = new_memory_stream(base64_decode(state));
-            unsafe { ((*comp_vt).set_state)(component.0, stream as *mut c_void) };
-            if !controller.is_null() {
-                let stream2 = new_memory_stream(base64_decode(state));
-                let ctrl_vt = unsafe { controller_vtable(&controller) };
-                unsafe { ((*ctrl_vt).set_component_state)(controller.0, stream2 as *mut c_void) };
-                unsafe { release(stream2 as *mut c_void) };
-            }
-            unsafe { release(stream as *mut c_void) };
-        }
-    }
-    if let Some(state) = &args.controller_state {
-        if !state.is_empty() && !controller.is_null() {
-            let stream = new_memory_stream(base64_decode(state));
-            let ctrl_vt = unsafe { controller_vtable(&controller) };
-            unsafe { ((*ctrl_vt).set_state)(controller.0, stream as *mut c_void) };
-            unsafe { release(stream as *mut c_void) };
-        }
     }
     // Bus arrangement negotiation: propose the strip layout for main buses,
     // keep aux/event buses at their declared layout; on refusal read the
@@ -699,6 +726,32 @@ pub fn instantiate(args: InstantiateArgs) -> Result<Vst3InstanceInfo> {
         return Err(Error::from_reason(format!(
             "stage=setupProcessing setupProcessingに失敗しました（結果 {result}）"
         )));
+    }
+    // Restore state after bus negotiation and setupProcessing, before
+    // activation: restoring earlier lets arrangement negotiation discard
+    // the state (including licence-related state), so the plugin came up
+    // with defaults / unauthorized despite a saved authorized state.
+    // Push component state to the controller as well.
+    if let Some(state) = &args.component_state {
+        if !state.is_empty() {
+            let stream = new_memory_stream(base64_decode(state));
+            unsafe { ((*comp_vt).set_state)(component.0, stream as *mut c_void) };
+            if !controller.is_null() {
+                let stream2 = new_memory_stream(base64_decode(state));
+                let ctrl_vt = unsafe { controller_vtable(&controller) };
+                unsafe { ((*ctrl_vt).set_component_state)(controller.0, stream2 as *mut c_void) };
+                unsafe { release(stream2 as *mut c_void) };
+            }
+            unsafe { release(stream as *mut c_void) };
+        }
+    }
+    if let Some(state) = &args.controller_state {
+        if !state.is_empty() && !controller.is_null() {
+            let stream = new_memory_stream(base64_decode(state));
+            let ctrl_vt = unsafe { controller_vtable(&controller) };
+            unsafe { ((*ctrl_vt).set_state)(controller.0, stream as *mut c_void) };
+            unsafe { release(stream as *mut c_void) };
+        }
     }
     let latency_samples = unsafe { ((*proc_vt).get_latency_samples)(processor.0) };
     unsafe { ((*comp_vt).set_active)(component.0, 1) };

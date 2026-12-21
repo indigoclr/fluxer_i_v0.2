@@ -10,7 +10,6 @@ import {
 	clearInsertParams,
 	createEscapeStack,
 	createSharedStore,
-	derivePttState,
 	FADER_TAPER,
 	faderDbToFraction,
 	faderDragDb,
@@ -151,16 +150,11 @@ test('プラグインパラメータが移動/コピーに追従し除去で残�
 	assert.equal(params['fixed-mono.1.iCOMP.threshold'], -12, '入力は不変');
 });
 
-test('クリップラッチ・黄-6dB境界・PTT実送信導出', () => {
+test('クリップラッチ・黄-6dB境界（PTT状況導出はio build31で削除）', () => {
 	assert.equal(updateClipLatch(false, -0.1), false);
 	assert.equal(updateClipLatch(false, 0), true);
 	assert.equal(updateClipLatch(true, -30), true, 'ラッチは信号が下がっても保持');
 	assert.ok(Math.abs(meterDbToFraction(-6) - 0.9) < 1e-9, '-60..0スケールで-6dBは90%');
-	assert.equal(derivePttState({pttEffective: true, held: true, selfMuted: false, publishing: true}), 'transmitting');
-	assert.equal(derivePttState({pttEffective: true, held: true, selfMuted: true, publishing: true}), 'held-muted');
-	assert.equal(derivePttState({pttEffective: true, held: true, selfMuted: false, publishing: false}), 'held-preview');
-	assert.equal(derivePttState({pttEffective: true, held: false, selfMuted: false, publishing: true}), 'standby');
-	assert.equal(derivePttState({pttEffective: false, held: true, selfMuted: false, publishing: true}), 'off');
 });
 
 test('tracks単一ストア: 複数購読でも所有は一つ、同一値で通知しない', () => {

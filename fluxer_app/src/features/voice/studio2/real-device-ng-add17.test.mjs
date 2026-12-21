@@ -9,8 +9,9 @@ const read = (p) => readFileSync(join(root, p), 'utf8');
 
 test('mixer overlay does not block call/chat behind the sheet', () => {
   const panel = read('fluxer_app/src/features/voice/studio2/StudioPanel.tsx');
-  assert.match(panel, /mixer-overlay[\s\S]{0,400}pointerEvents: 'none'|pointerEvents: 'none'[\s\S]{0,400}mixer-overlay/);
-  assert.match(panel, /pointerEvents: 'auto'/);
+  // io build31: 分割形式。アプリ本体が縮んで上部に残るため被さらない。
+  assert.match(panel, /app\.app\.app-wrapper\.app-container/);
+  assert.match(panel, /splitLayoutHeights/);
 });
 
 test('settings share controls use real publish flows, not capture-and-discard', () => {

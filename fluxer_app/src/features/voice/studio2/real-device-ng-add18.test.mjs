@@ -29,19 +29,18 @@ const registry = read('fluxer_desktop/src/main/AccountViewRegistry.ts');
 const picker = read('fluxer_app/src/features/voice/components/modals/ScreenSharePickerModal.tsx');
 const flows = read('fluxer_app/src/features/voice/engine/v2/VoiceEngineV2AppScreenShareLiveKitFlows.ts');
 
-test('mixer overlay is a true bottom sheet, not a 92vh centred card', () => {
+test('mixer is a split bottom pane, not a 92vh centred card or covering overlay (io build31)', () => {
 	const overlay = panel.slice(panel.indexOf('StudioMixerOverlay'));
 	assert.match(overlay, /voice\.studio2\.mixer-overlay\.bottom-sheet/);
-	assert.match(overlay, /alignItems: 'flex-end'/);
+	assert.match(overlay, /splitLayoutHeights/, 'アプリと分割');
 	assert.match(overlay, /bottom: 0/);
-	assert.match(overlay, /width: '100%'/, 'sheet spans the window width, docked to the bottom edge');
-	assert.match(overlay, /height: `min\(\$\{ratio \* 100\}dvh/, 'sheet height follows the draggable ratio (default 70%, add22); chat stays visible above');
+	assert.match(overlay, /left: 0, right: 0/, 'pane spans the window width, docked to the bottom edge');
+	assert.match(overlay, /height: mixerHeight/, 'pane height follows the draggable ratio (default 70%, add22); app pane stays above');
 	assert.doesNotMatch(overlay, /92vh/, 'old near-fullscreen height made position look unchanged');
 	assert.doesNotMatch(overlay, /min\(100vw, 980px\)/, 'old centred card width');
 	assert.match(overlay, /voice\.studio2\.mixer-overlay\.drag-handle/);
-	assert.match(overlay, /linear-gradient\(to top, rgba\(0,0,0,0\.45\)/, 'backdrop separates sheet from the app above');
-	assert.match(overlay, /pointerEvents: 'none'/, 'add17: sheet must not block call/chat behind it');
-	assert.match(overlay, /pointerEvents: 'auto'/);
+	assert.doesNotMatch(overlay, /linear-gradient\(to top, rgba\(0,0,0,0\.45\)/, 'io build31: 被さる暗幕は削除');
+	assert.match(overlay, /app\.app\.app-wrapper\.app-container/, 'add17/build31: app reflows above, never blocked behind');
 });
 
 test('app-audio capture arms native audio and sets source intent before getDisplayMedia', () => {

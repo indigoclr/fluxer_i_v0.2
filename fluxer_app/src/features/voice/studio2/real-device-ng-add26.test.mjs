@@ -59,7 +59,10 @@ test('1 Discord voice is shown as not connected, never as already sending', () =
 });
 
 test('2 Discord dimensions use layout variables; self panel; category collapse', () => {
-	assert.match(discordMode, /var\(--layout-sidebar-width\)/);
+	// build31 NG: left column is drag-resizable (add30), default 320px =
+	// --layout-sidebar-width 20rem, persisted in the profile.
+	assert.match(discordMode, /discord\.mode\.sidebar-resize/);
+	assert.match(discordMode, /width: sidebarWidth/);
 	assert.match(discordMode, /var\(--layout-member-list-width\)/);
 	assert.match(discordMode, /var\(--layout-header-height\)/);
 	assert.doesNotMatch(discordMode, /width: 240|width: 232|height: 48, minHeight: 48/);

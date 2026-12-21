@@ -72,15 +72,8 @@ test('expansion bus supports explicit expanded=true (not only toggle)', () => {
 	assert.match(dmView, /expanded === true/, 'DM handler honours explicit expand');
 });
 
-test('connection-status call link expands DM surfaces too', () => {
-	assert.match(
-		status,
-		/COMPACT_VOICE_CALL_EXPANSION_TOGGLE'?, \{channelId: channel\.id, expanded: true\}/,
-		'status link dispatches explicit expand for private channels',
-	);
-	const expandFn = status.slice(status.indexOf('const expandCallSurface'));
-	assert.ok(
-		expandFn.indexOf('ComponentBus.dispatch') > expandFn.indexOf('setExpandedForKey'),
-		'explicit expand dispatch is unconditional (outside the guild-only branch)',
-	);
+test('left-frame call/chat/share labels removed (io 2026-12-22)', () => {
+	// 通話・チャット・共有表記は本体ごと除去。参加遷移の展開は
+	// Guild/DMビュー側の明示expandで維持される（上記テスト）。
+	assert.doesNotMatch(status, /call-chat-row|share-status-link|expandCallSurface/);
 });

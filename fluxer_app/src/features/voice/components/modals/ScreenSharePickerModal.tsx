@@ -114,6 +114,7 @@ import {useLingui} from '@lingui/react/macro';
 import {AppWindowIcon, GearIcon, InfoIcon, MonitorIcon, SpeakerHighIcon, VideoCameraIcon} from '@phosphor-icons/react';
 import {observer} from 'mobx-react-lite';
 import {
+	type CSSProperties,
 	type MouseEvent as ReactMouseEvent,
 	type ReactNode,
 	useCallback,
@@ -124,6 +125,21 @@ import {
 } from 'react';
 
 export type {ScreenSharePickerTab} from '@app/features/voice/components/modals/screen_share_picker_modal/shared';
+
+
+// Sound-only source dropdowns (io build31): unstyled native selects were
+// white background with inherited white text. Dark surface + colorScheme
+// so the native option list is dark too.
+const soundSelectStyle: CSSProperties = {
+	colorScheme: 'dark',
+	background: '#111214',
+	color: '#f2f3f5',
+	border: '1px solid var(--background-modifier-accent, #3f4147)',
+	borderRadius: 8,
+	padding: '8px 10px',
+	fontSize: 14,
+	minHeight: 40,
+};
 
 const FAILED_TO_LOAD_SHAREABLE_SOURCES_DESCRIPTOR = msg({
 	message: 'Failed to load shareable sources.',
@@ -1458,21 +1474,21 @@ const ScreenSharePickerModalLoadedContent = observer(
 					<div>画面は共有せず音声だけを共有します。相手側は黒画面に「Sound Only」と表示されます。</div>
 					<label style={{display: 'flex', flexDirection: 'column', gap: 6}}>
 						共有入力
-						<select aria-label="共有入力" value={soundInputId} onChange={(e) => {setSoundInputId(e.target.value); setSoundSourceKind('input');}} data-flx="voice.screen-share-picker-modal.audio-only.input">
+						<select style={soundSelectStyle} aria-label="共有入力" value={soundInputId} onChange={(e) => {setSoundInputId(e.target.value); setSoundSourceKind('input');}} data-flx="voice.screen-share-picker-modal.audio-only.input">
 							<option value="">システム既定の入力</option>
 							{inputDevices.filter((d) => d.deviceId).map((d) => (<option key={d.deviceId} value={d.deviceId}>{d.label || '入力デバイス'}</option>))}
 						</select>
 					</label>
 					<label style={{display: 'flex', flexDirection: 'column', gap: 6}}>
 						共有出力
-						<select aria-label="共有出力" value={soundOutputId} onChange={(e) => {setSoundOutputId(e.target.value); setSoundSourceKind('output');}} data-flx="voice.screen-share-picker-modal.audio-only.output">
+						<select style={soundSelectStyle} aria-label="共有出力" value={soundOutputId} onChange={(e) => {setSoundOutputId(e.target.value); setSoundSourceKind('output');}} data-flx="voice.screen-share-picker-modal.audio-only.output">
 							<option value="">システム既定の出力（ループバック）</option>
 							{outputDevices.filter((d) => d.deviceId).map((d) => (<option key={d.deviceId} value={d.deviceId}>{d.label || '出力デバイス'}</option>))}
 						</select>
 					</label>
 					<label style={{display: 'flex', flexDirection: 'column', gap: 6}}>
 						アプリ音声
-						<select aria-label="アプリ音声" value={soundAppSourceId} onChange={(e) => {setSoundAppSourceId(e.target.value); setSoundSourceKind('app');}} data-flx="voice.screen-share-picker-modal.audio-only.app">
+						<select style={soundSelectStyle} aria-label="アプリ音声" value={soundAppSourceId} onChange={(e) => {setSoundAppSourceId(e.target.value); setSoundSourceKind('app');}} data-flx="voice.screen-share-picker-modal.audio-only.app">
 							<option value="">アプリ／ウィンドウを選択</option>
 							{desktopSources.filter((src) => src.name && !src.isOwnWindow).map((src) => (<option key={src.id} value={src.id}>{src.name}</option>))}
 						</select>

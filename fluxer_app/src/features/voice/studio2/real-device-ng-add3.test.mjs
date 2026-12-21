@@ -14,7 +14,7 @@ test('mixer opens as a bottom sheet portalled to body (下部に出る)', () => 
 	const panel = read('fluxer_app/src/features/voice/studio2/StudioPanel.tsx');
 	assert.match(panel, /createPortal/);
 	assert.match(panel, /voice\.studio2\.mixer-overlay\.bottom-sheet/);
-	assert.match(panel, /alignItems: 'flex-end'/);
+	assert.match(panel, /splitLayoutHeights/, 'io build31: 被さるシートでなく分割');
 	assert.match(panel, /bottom: 0/);
 });
 

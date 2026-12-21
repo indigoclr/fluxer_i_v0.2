@@ -514,6 +514,21 @@ unsafe extern "system" fn host_create_instance(
     }
     let cid = unsafe { *cid };
     let iid = unsafe { *iid };
+    // IBStream: isInterfaceSupported claims it, so createInstance must
+    // vend it. Refusing it broke plugins that exchange state/licence
+    // data through host streams (they loaded, then reported
+    // unauthorized / lost state).
+    if cid == IID_BSTREAM || iid == IID_BSTREAM {
+        let stream = new_memory_stream(Vec::new());
+        let result = unsafe { stream_query_interface(stream as *mut c_void, &iid, obj) };
+        if result != K_RESULT_OK {
+            unsafe { stream_release(stream as *mut c_void) };
+            unsafe { *obj = std::ptr::null_mut() };
+            return K_NO_INTERFACE;
+        }
+        unsafe { stream_release(stream as *mut c_void) };
+        return K_RESULT_OK;
+    }
     // Per spec the host vends IMessage and IAttributeList. Some plugins
     // pass the interface id as both cid and iid; accept either match and
     // vend a combined object answering both interfaces.

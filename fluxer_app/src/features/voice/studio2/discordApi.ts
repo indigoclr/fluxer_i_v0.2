@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import {getElectronAPI} from '@app/features/ui/utils/NativeUtils';
+import {normalizeDiscordToken} from './discordUiCore.mjs';
 
 // Discord REST via the desktop main-process proxy (renderer fetch to
 // discord.com is CORS-blocked for bot Authorization, which read as
@@ -11,9 +12,17 @@ export async function discordApi(
 	path: string,
 	init?: {method?: string; body?: string},
 ): Promise<unknown> {
+	// Normalize at the wire boundary too (Bot/Bearer prefix, quotes,
+	// wrapped-paste whitespace): sending `Bot Bot …` or `Bot "…"` was a
+	// 401 that looked like an invalid token. An empty token is reported
+	// as 未入力 instead of being sent as `Bot ` for a misleading 401.
+	const normalizedToken = normalizeDiscordToken(token);
+	if (!normalizedToken) {
+		throw new Error('Discord API: ボットトークンが未入力です（Discord設定で入力してください）');
+	}
 	const proxy = getElectronAPI()?.discordApiRequest;
 	if (proxy) {
-		const res = await proxy({path, method: init?.method, token, body: init?.body});
+		const res = await proxy({path, method: init?.method, token: normalizedToken, body: init?.body});
 		if (res.status < 200 || res.status >= 300) {
 			const body = res.body as {message?: string} | null;
 			throw new Error(
@@ -24,7 +33,7 @@ export async function discordApi(
 	}
 	const res = await fetch(`https://discord.com/api/v10${path}`, {
 		method: init?.method,
-		headers: {Authorization: `Bot ${token.trim()}`, 'Content-Type': 'application/json'},
+		headers: {Authorization: `Bot ${normalizedToken}`, 'Content-Type': 'application/json'},
 		body: init?.body,
 	});
 	if (!res.ok) {

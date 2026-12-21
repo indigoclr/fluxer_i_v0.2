@@ -78,10 +78,10 @@ test('Discord token persists via shared profile updater and auto-connects', () =
 	assert.match(mode, /チャット/);
 });
 
-test('call/chat display is clickable and DM rows navigate', () => {
+test('left-frame call/chat/share labels removed, DM rows navigate', () => {
+	// io 2026-12-22: 左枠プロフィール上の通話・チャット・共有表記は不要（本体除去）。
 	const status = read('fluxer_app/src/features/voice/components/voice_connection_status/VoiceConnectionStatusInner.tsx');
-	assert.match(status, /通話/);
-	assert.match(status, /チャット/);
+	assert.doesNotMatch(status, /call-chat-row|share-status-link|通話: |未共有/);
 	assert.match(status, /channelRoute/);
 	const dmItem = read('fluxer_app/src/features/channel/components/direct_message/DMListItem.tsx');
 	assert.match(dmItem, /onClick=\{handleNavigate\}/);

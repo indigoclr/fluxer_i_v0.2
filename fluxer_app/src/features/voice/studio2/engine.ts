@@ -58,9 +58,35 @@ export const STUDIO_PROFILE_STORAGE_KEY = 'studio2-profile-v1';
 
 // Single profile owner: every writer (tracks, plugin params, Discord token,
 // VST state) goes through load/update here so one surface can never clobber
-// another surface's keys. A corrupt profile is never overwritten blindly:
-// update refuses and reports false instead of erasing the saved token.
+// another surface's keys.
+//
+// Write failure must never be silent or permanent (build31 NG: built-in
+// plugin parameters were neither saved nor audible): the old code refused
+// every write forever once the stored profile was corrupt, and callers
+// ignore the boolean, so knob edits vanished and refreshPluginParams
+// re-read the old values. Now a corrupt profile is quarantined byte for
+// byte under a backup key (nothing is erased blindly; the token inside a
+// corrupt profile was already unreadable) and writing recovers, a quota
+// failure prunes the disposable debug log and retries once, and any
+// remaining failure is recorded on lastStudioProfileWriteError so the
+// facade can surface it in the panel warning line.
 export type StudioProfile = Record<string, unknown>;
+export const STUDIO_PROFILE_QUARANTINE_KEY = 'studio2-profile-v1-corrupt-backup';
+// Disposable debug log (debugLogger.ts owns the key): pruned first when
+// storage quota blocks a profile write, never the profile itself.
+const DEBUG_LOG_STORAGE_KEY = 'studio2-debug-log-v1';
+export let lastStudioProfileWriteError: string | null = null;
+
+function quarantineCorruptStudioProfile(raw: string): void {
+	try {
+		if (!window.localStorage.getItem(STUDIO_PROFILE_QUARANTINE_KEY)) {
+			window.localStorage.setItem(STUDIO_PROFILE_QUARANTINE_KEY, raw);
+		}
+	} catch {
+		// Quarantine is best-effort; recovery of the live profile wins.
+	}
+}
+
 export function loadStudioProfile(): StudioProfile {
 	try {
 		const raw = window.localStorage.getItem(STUDIO_PROFILE_STORAGE_KEY);
@@ -72,20 +98,45 @@ export function loadStudioProfile(): StudioProfile {
 	}
 }
 export function updateStudioProfile(mutator: (profile: StudioProfile) => void): boolean {
+	let profile: StudioProfile = {};
 	try {
 		const raw = window.localStorage.getItem(STUDIO_PROFILE_STORAGE_KEY);
-		let profile: StudioProfile = {};
 		if (raw) {
-			const parsed = JSON.parse(raw) as unknown;
-			if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
-			profile = parsed as StudioProfile;
+			try {
+				const parsed = JSON.parse(raw) as unknown;
+				if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+					throw new Error('profile is not an object');
+				}
+				profile = parsed as StudioProfile;
+			} catch {
+				// Corrupt profile: preserve the bytes in quarantine and
+				// recover with a fresh profile instead of refusing every
+				// future write (plugin params / VST state / token).
+				quarantineCorruptStudioProfile(raw);
+				profile = {};
+			}
 		}
 		mutator(profile);
-		window.localStorage.setItem(STUDIO_PROFILE_STORAGE_KEY, JSON.stringify(profile));
-		return true;
-	} catch {
+	} catch (error) {
+		lastStudioProfileWriteError = error instanceof Error ? error.message : String(error);
 		return false;
 	}
+	const serialized = JSON.stringify(profile);
+	try {
+		window.localStorage.setItem(STUDIO_PROFILE_STORAGE_KEY, serialized);
+	} catch {
+		// Quota: the debug log is disposable, the profile is not. Prune
+		// it and retry the exact same write once.
+		try {
+			window.localStorage.removeItem(DEBUG_LOG_STORAGE_KEY);
+			window.localStorage.setItem(STUDIO_PROFILE_STORAGE_KEY, serialized);
+		} catch (error) {
+			lastStudioProfileWriteError = `設定を保存できません: ${error instanceof Error ? error.message : String(error)}`;
+			return false;
+		}
+	}
+	lastStudioProfileWriteError = null;
+	return true;
 }
 
 // [send-pure:start] Pure send rules (no AudioContext): the graph below and
@@ -872,7 +923,13 @@ export class StudioMixerGraph {
 				this.vstWorkletReady = this.ctx.audioWorklet
 					.addModule(new URL('./vst3Insert.worklet.js', import.meta.url).href)
 					.then(() => true)
-					.catch(() => false);
+					.catch(() => {
+						// Do not cache a failed bridge load forever: the
+						// next retry/rebuild must attempt addModule again
+						// instead of every VST slot erroring permanently.
+						this.vstWorkletReady = null;
+						return false;
+					});
 			}
 			if (!(await this.vstWorkletReady)) throw new Error('VST用オーディオブリッジを読み込めません');
 			const info = await api.vstInstantiate({
@@ -1038,29 +1095,45 @@ export class StudioMixerGraph {
 		if (!this.dynamicsWorkletReady) {
 			this.dynamicsWorkletReady = ctx.audioWorklet
 				.addModule(new URL('./dynamics.worklet.js', import.meta.url).href)
-				.then(() => true)
+				.then(() => {
+					this.dynamicsWorkletError = null;
+					return true;
+				})
 				.catch((e: unknown) => {
 					this.dynamicsWorkletError = e instanceof Error ? e.message : String(e);
+					// Never cache a failed load for the graph lifetime:
+					// the next insert rebuild retries addModule instead
+					// of leaving iGATE/iLIMIT as a silent passthrough.
+					this.dynamicsWorkletReady = null;
 					return false;
 				});
 		}
 		void this.dynamicsWorkletReady.then((ready) => {
 			if (!ready || generation !== this.insertGeneration) return;
-			worklet = new AudioWorkletNode(ctx, processorName, {
-				numberOfInputs: 1,
-				numberOfOutputs: 1,
-				outputChannelCount: [channels],
-				processorOptions: {channels},
-			});
-			worklet.port.onmessage = (event: MessageEvent) => {
-				const data = event.data as {type: string; grDb?: number};
-				if (data.type === 'gr' && typeof data.grDb === 'number') grDb = data.grDb;
-			};
-			worklet.port.postMessage({type: 'params', params});
-			this.dynamicsWorklets.add(worklet);
-			input.disconnect(output);
-			input.connect(worklet);
-			worklet.connect(output);
+			try {
+				worklet = new AudioWorkletNode(ctx, processorName, {
+					numberOfInputs: 1,
+					numberOfOutputs: 1,
+					outputChannelCount: [channels],
+					processorOptions: {channels},
+				});
+				worklet.port.onmessage = (event: MessageEvent) => {
+					const data = event.data as {type: string; grDb?: number};
+					if (data.type === 'gr' && typeof data.grDb === 'number') grDb = data.grDb;
+				};
+				worklet.port.postMessage({type: 'params', params});
+				this.dynamicsWorklets.add(worklet);
+				input.disconnect(output);
+				input.connect(worklet);
+				worklet.connect(output);
+			} catch (e: unknown) {
+				// Processor construction failed (module not registered):
+				// record it and allow a retry on the next rebuild rather
+				// than an unhandled rejection over a silent passthrough.
+				this.dynamicsWorkletError = e instanceof Error ? e.message : String(e);
+				this.dynamicsWorkletReady = null;
+				worklet = null;
+			}
 		});
 		return {
 			input,
@@ -1646,7 +1719,25 @@ class StudioEngineFacade {
 		return getLiveStudioMixer()?.graph.sampleRateStatus() ?? null;
 	}
 
+	// Profile persistence failure (plugin params / VST state / token):
+	// recorded by updateStudioProfile, surfaced here so the panel warning
+	// line shows it instead of edits silently vanishing.
+	profileWriteError(): string | null {
+		return lastStudioProfileWriteError;
+	}
+
+	// iGATE/iLIMIT worklet load failure: the insert is a passthrough
+	// until a rebuild retries, and that state must be visible.
+	get dynamicsWorkletError(): string | null {
+		return getLiveStudioMixer()?.graph.dynamicsWorkletError ?? null;
+	}
+
 	refreshPluginParams(): void {
+		if (lastStudioProfileWriteError) {
+			this.lastError = lastStudioProfileWriteError;
+		} else if (this.dynamicsWorkletError) {
+			this.lastError = `内蔵プラグインDSPを読み込めません: ${this.dynamicsWorkletError}`;
+		}
 		getLiveStudioMixer()?.graph.refreshPluginParams();
 	}
 

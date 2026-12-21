@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import {
+	clampDiscordSidebarWidth,
+	discordTokenDiagnostics,
+	isDiscordTokenShapeValid,
+	normalizeDiscordToken,
+	type DiscordTokenDiagnostics,
+} from './discordUiCore.mjs';
 import {loadStudioProfile, updateStudioProfile} from './engine';
 
 // Single home for Discord-mode settings inside the studio profile.
@@ -10,9 +17,21 @@ import {loadStudioProfile, updateStudioProfile} from './engine';
 // (bot/server display name, DM same-server only, receive-follow-output)
 // were removed rather than kept as dead switches; a one-time strip
 // deletes them from saved profiles so no residual key survives.
+//
+// Token integrity (build31 NG: connected once, API 401 from the second
+// time): the token is normalized on save AND load (Bot/Bearer prefix,
+// surrounding quotes and internal whitespace from a wrapped paste are
+// stripped; a corrupted saved value is rewritten normalized on load).
+// A shape-valid saved token is never overwritten by a malformed value:
+// both token fields save on every keystroke, so editing the field used
+// to persist a partial token over the valid one — the live session
+// kept working and the next open auto-connected with the partial value
+// and got 401. The only override is force, used after a connect that
+// just proved the token works.
 
 export interface DiscordSettings {
 	botToken: string;
+	sidebarWidth: number;
 }
 
 const PROFILE_STORAGE_KEY = 'studio2-profile-v1';
@@ -30,15 +49,36 @@ function stripDeadKeys(discord: Record<string, unknown>): Record<string, unknown
 	return next;
 }
 
-export function loadDiscordSettings(): DiscordSettings {
+function rawDiscord(): Record<string, unknown> {
 	const parsed = loadStudioProfile() as {discord?: Record<string, unknown>};
-	const discord = parsed.discord ?? {};
-	if (LEGACY_DEAD_DISCORD_KEYS.some((key) => key in discord)) {
+	return parsed.discord ?? {};
+}
+
+export function loadDiscordSettings(): DiscordSettings {
+	const discord = rawDiscord();
+	const rawToken = typeof discord.botToken === 'string' ? discord.botToken : '';
+	const botToken = normalizeDiscordToken(rawToken);
+	const hasDeadKeys = LEGACY_DEAD_DISCORD_KEYS.some((key) => key in discord);
+	if (hasDeadKeys || botToken !== rawToken) {
+		// Self-heal silently (no notify: load runs during render, and the
+		// value every surface reads is already the normalized one).
 		updateStudioProfile((profile) => {
-			profile.discord = stripDeadKeys((profile.discord as Record<string, unknown>) ?? {});
+			const current = stripDeadKeys((profile.discord as Record<string, unknown>) ?? {});
+			profile.discord = {...current, botToken};
 		});
 	}
-	return {botToken: typeof discord.botToken === 'string' ? discord.botToken : ''};
+	return {
+		botToken,
+		sidebarWidth: clampDiscordSidebarWidth(
+			typeof discord.sidebarWidth === 'number' ? discord.sidebarWidth : Number.NaN,
+		),
+	};
+}
+
+/** Length/prefix diagnostics of the raw saved value; never the value. */
+export function loadDiscordTokenDiagnostics(): DiscordTokenDiagnostics {
+	const discord = rawDiscord();
+	return discordTokenDiagnostics(typeof discord.botToken === 'string' ? discord.botToken : '');
 }
 
 function notifyStudioSettingsChanged(): void {
@@ -49,9 +89,21 @@ function notifyStudioSettingsChanged(): void {
 	}
 }
 
-export function saveDiscordToken(token: string): boolean {
+export function saveDiscordToken(token: string, options?: {force?: boolean}): boolean {
+	const normalized = normalizeDiscordToken(token);
+	if (!normalized) return true;
+	if (!options?.force && !isDiscordTokenShapeValid(normalized)) {
+		// Partial edit in progress: keep the proven saved token instead
+		// of persisting the fragment (the 401-on-second-open cause).
+		// With no valid saved token yet, fall through and store what was
+		// pasted so a first-time token still persists.
+		const existing = normalizeDiscordToken(
+			typeof rawDiscord().botToken === 'string' ? (rawDiscord().botToken as string) : '',
+		);
+		if (isDiscordTokenShapeValid(existing)) return true;
+	}
 	const saved = updateStudioProfile((profile) => {
-		profile.discord = {...stripDeadKeys((profile.discord as Record<string, unknown>) ?? {}), botToken: token.trim()};
+		profile.discord = {...stripDeadKeys((profile.discord as Record<string, unknown>) ?? {}), botToken: normalized};
 	});
 	if (saved) notifyStudioSettingsChanged();
 	return saved;
@@ -61,6 +113,18 @@ export function saveDiscordToken(token: string): boolean {
 export function deleteDiscordToken(): boolean {
 	const saved = updateStudioProfile((profile) => {
 		profile.discord = {...stripDeadKeys((profile.discord as Record<string, unknown>) ?? {}), botToken: ''};
+	});
+	if (saved) notifyStudioSettingsChanged();
+	return saved;
+}
+
+/** Left column (friends/channel list) width, persisted in the profile. */
+export function saveDiscordSidebarWidth(width: number): boolean {
+	const saved = updateStudioProfile((profile) => {
+		profile.discord = {
+			...stripDeadKeys((profile.discord as Record<string, unknown>) ?? {}),
+			sidebarWidth: clampDiscordSidebarWidth(width),
+		};
 	});
 	if (saved) notifyStudioSettingsChanged();
 	return saved;

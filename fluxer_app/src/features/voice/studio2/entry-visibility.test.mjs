@@ -34,9 +34,9 @@ test('studio settings opener exists for all three tabs', () => {
 	}
 });
 
-test('mixer panel shows plugin editors and live PTT indicator', () => {
+test('mixer panel shows plugin editors (PTT状況表示はio build31で削除)', () => {
 	const panel = read('features/voice/studio2/StudioPanel.tsx');
-	for (const text of ['iEQ', 'iGATE', 'iCOMP', 'iLIMIT', 'ControlRight', 'PTT']) {
+	for (const text of ['iEQ', 'iGATE', 'iCOMP', 'iLIMIT']) {
 		assert.match(panel, new RegExp(text));
 	}
 	assert.match(panel, /プラグイン編集/);

@@ -6,8 +6,6 @@ import {createPortal} from 'react-dom';
 import {getElectronAPI} from '@app/features/ui/utils/NativeUtils';
 import * as VoiceSettingsCommands from '@app/features/voice/commands/VoiceSettingsCommands';
 import VoiceSettings from '@app/features/voice/state/VoiceSettings';
-import Keybind from '@app/features/input/state/InputKeybind';
-import LocalVoiceState from '@app/features/voice/state/LocalVoiceState';
 import {
 	emptySendSlot,
 	emptySends,
@@ -27,7 +25,7 @@ import {
 	clearInsertParams,
 	createEscapeStack,
 	createSharedStore,
-	derivePttState,
+	dedupeAudioDevices,
 	faderDbToFraction,
 	faderDragDb,
 	faderFractionToDb,
@@ -41,6 +39,7 @@ import {
 	parsePanInput,
 	remapInsertParams,
 	sheetRatioFromPointer,
+	splitLayoutHeights,
 	snapFaderDb,
 	snapKnobValue,
 	STUDIO_Z,
@@ -58,9 +57,8 @@ import {
 // PT grammar (PT_Design reference only; dummy ui-mock3 is primary):
 // fixed INSERTS->SENDS(A-E)->I/O->pan->fader/meter->name order,
 // Master pinned right, Alt reset, Shift fine, dB readout.
-// Layout occupancy is fixed: strips, meter wells and the
-// status line keep their size whether or not a status message is present, so
-// the settings page never shifts or loses its scroll position.
+// No status/system-info bar above the strips (io build31: 上部システム
+// 情報やPTT状況は不要); diagnostics live in the debug log section.
 
 
 const INSERT_OPTIONS = ['なし', 'iEQ', 'iGATE', 'iCOMP', 'iLIMIT', 'VST3'] as const;
@@ -208,7 +206,9 @@ const deviceListeners = new Set<() => void>();
 async function refreshAudioDevices(): Promise<void> {
 	try {
 		const devices = await navigator.mediaDevices.enumerateDevices();
-		deviceCache = devices
+		// Drop default/communications aliases + exact repeats (io build31:
+		// 入力デバイス重複); same-label distinct devices stay.
+		deviceCache = dedupeAudioDevices(devices)
 			.filter((d) => d.kind === 'audioinput' || d.kind === 'audiooutput')
 			.map((d, i) => ({
 				kind: d.kind,
@@ -381,7 +381,10 @@ const wellStyle: React.CSSProperties = {
 };
 const selectStyle: React.CSSProperties = {
 	width: '100%',
-	background: '#1b1b1d',
+	// Native dropdown list follows colorScheme; without it the list is
+	// white-on-white in dark mode (io build31).
+	colorScheme: 'dark',
+	background: '#111214',
 	color: '#d9d9d9',
 	border: 'none',
 	borderRadius: 2,
@@ -1154,7 +1157,7 @@ const TrackStrip: React.FC<TrackStripProps> = ({
 					<span style={{...labelStyle, width: 26, flex: 'none'}}>IN</span>
 					<select
 						aria-label={`${track.name} 入力`}
-						style={{...selectStyle, flex: 1}}
+						style={{...selectStyle, flex: 1, minWidth: 0}}
 						value={track.inputSource}
 						onChange={(event) => {
 							set({inputSource: event.target.value});
@@ -1191,6 +1194,18 @@ const TrackStrip: React.FC<TrackStripProps> = ({
 							<option value={track.inputSource}>保存済みデバイス（未検出）</option>
 						)}
 					</select>
+					{track.kind === 'extra-stereo' && (
+						<button
+							type="button"
+							aria-label={`${track.name} アプリ音声を選択`}
+							title="アプリ音声を選択"
+							onClick={() => { set({inputSource: 'アプリ音声（ステレオ）'}); onRequestAppAudio?.(); }}
+							style={{flex: 'none', height: 20, padding: '0 4px', border: 'none', borderRadius: 2, background: '#3a3a3d', color: '#e2e2e2', fontSize: 10, cursor: 'pointer', whiteSpace: 'nowrap'}}
+							data-flx={`voice.studio2.strip.${track.id}.input.app-picker`}
+						>
+							アプリ選択
+						</button>
+					)}
 				</div>
 				<div style={{display: 'flex', gap: 2, alignItems: 'center', height: 20, marginTop: 1}}>
 					<span style={{...labelStyle, width: 26, flex: 'none'}}>OUT</span>
@@ -2257,59 +2272,6 @@ const SendWindow: React.FC<{
 	);
 };
 
-// Live PTT indicator derived from the real transmit state (Keybind hold
-// + PTT effective + self-mute + publish mode), not the raw key alone:
-// holding right Ctrl while muted/preview must not claim 送信中. Window
-// blur resets the held reading so a stuck indicator cannot survive
-// focus loss (the keyup may never arrive).
-const PttIndicator: React.FC = () => {
-	const [state, setState] = useState<'off' | 'standby' | 'transmitting' | 'held-muted' | 'held-preview'>('standby');
-	useEffect(() => {
-		let blurred = false;
-		const read = () => {
-			setState(derivePttState({
-				pttEffective: Keybind.isPushToTalkEffective(),
-				held: !blurred && Keybind.pushToTalkHeld,
-				selfMuted: LocalVoiceState.getSelfMute(),
-				publishing: studioEngine.mode === 'publish',
-			}));
-		};
-		const onBlur = () => { blurred = true; read(); };
-		const onFocus = () => { blurred = false; read(); };
-		read();
-		const timer = window.setInterval(read, 50);
-		window.addEventListener('blur', onBlur);
-		window.addEventListener('focus', onFocus);
-		return () => {
-			window.clearInterval(timer);
-			window.removeEventListener('blur', onBlur);
-			window.removeEventListener('focus', onFocus);
-		};
-	}, []);
-	const label = state === 'transmitting' ? '送信中' : state === 'held-muted' ? '保持中（ミュート）' : state === 'held-preview' ? '保持中（プレビュー）' : state === 'off' ? 'PTT無効' : '待機';
-	return (
-		<span
-			style={{
-				display: 'inline-block',
-				minWidth: 150,
-				height: 22,
-				lineHeight: '22px',
-				textAlign: 'center',
-				borderRadius: 2,
-				fontWeight: 700,
-				background: state === 'transmitting' ? '#35c759' : state.startsWith('held') ? '#f5c518' : '#3a3a3d',
-				color: state === 'transmitting' ? '#0c2416' : state.startsWith('held') ? '#161616' : '#d9d9d9',
-				border: '1px solid #141415',
-			}}
-			data-flx="voice.studio2.ptt-indicator"
-			data-ptt-state={state}
-			title="PTTキー: 右Ctrl (ControlRight)"
-		>
-			PTT 右Ctrl: {label}
-		</span>
-	);
-};
-
 // App-audio selection screen (実機NG: アプリ音声の選択画面がない).
 // Lists shareable app windows / displays from desktopCapturer; choosing
 // one connects that app's audio to the extra-stereo track through the
@@ -2419,24 +2381,12 @@ export const StudioPanel: React.FC = () => {
 	const tracks = useSyncExternalStore(store.subscribe, store.get, store.get);
 	const setTracks = (updater: Array<TrackState> | ((prev: Array<TrackState>) => Array<TrackState>)) =>
 		store.set(typeof updater === 'function' ? updater(store.get()) : updater);
-	const audioDevices = useAudioDevices();
 	const [clipLatches, setClipLatches] = useState<Record<string, boolean>>({});
 	// Safety-valve state is owned by the engine (latched mute, manual
 	// reset only); the panel mirrors it via subscribeSafetyValve, which
 	// also fires with the current state when a graph attaches.
 	const [safetyState, setSafetyState] = useState(() => studioEngine.safetyValveState());
 	useEffect(() => studioEngine.subscribeSafetyValve(setSafetyState), []);
-	const [saveState, setSaveState] = useState<'saved' | 'pending'>('saved');
-	const firstTracksRef = useRef(true);
-	useEffect(() => {
-		if (firstTracksRef.current) {
-			firstTracksRef.current = false;
-			return;
-		}
-		setSaveState('pending');
-		const timer = window.setTimeout(() => setSaveState('saved'), 300);
-		return () => window.clearTimeout(timer);
-	}, [tracks]);
 	const [, setModeTick] = useState(0);
 	const [peaks, setPeaks] = useState<Record<string, StereoPeak>>({});
 	const [peakHolds, setPeakHolds] = useState<Record<string, StereoPeak>>({});
@@ -2519,41 +2469,6 @@ export const StudioPanel: React.FC = () => {
 `}</style>
 			<div
 				style={{
-					height: 32,
-					minHeight: 32,
-					overflow: 'hidden',
-					display: 'flex',
-					alignItems: 'center',
-					gap: 8,
-					padding: '0 8px',
-					fontSize: 11,
-					whiteSpace: 'nowrap',
-				}}
-				data-flx="voice.studio2.panel.status"
-			>
-				<PttIndicator data-flx="voice.studio2.panel.ptt" />
-				<button type="button" data-flx="voice.studio2.app-audio" onClick={() => setAppAudioPickerOpen(true)}>追加入力へアプリ音声を接続</button>
-				<span data-flx="voice.studio2.panel.engine-state">{studioEngine.mode === 'publish' ? 'ミキサー常時経由: Master OUTを送信中' : 'ミキサー常時経由: プレビュー'}</span>
-				<span style={{color: '#9c9c9c'}} data-flx="voice.studio2.panel.save-state">{saveState === 'saved' ? '保存済み ✓' : '保存中…'}</span>
-				<span style={{color: studioEngine.lastError ? '#f5c518' : '#9c9c9c', overflow: 'hidden', textOverflow: 'ellipsis'}} data-flx="voice.studio2.panel.warnings">
-					{studioEngine.lastError ? `警告: ${studioEngine.lastError}` : '警告なし'}
-				</span>
-				{(() => {
-					const rate = studioEngine.sampleRateStatus();
-					return rate && !rate.ok ? (
-						<span style={{color: '#f5c518', fontWeight: 700}} data-flx="voice.studio2.panel.sample-rate-warning">{rate.warning}</span>
-					) : null;
-				})()}
-				<span style={{color: '#9c9c9c'}} data-flx="voice.studio2.panel.playback-output">
-					再生アウトプット: {(() => {
-						const outputId = VoiceSettings.getOutputDeviceId();
-						if (!outputId || outputId === 'default') return 'システム既定';
-						return audioDevices.find((d) => d.value === `device:audiooutput:${outputId}`)?.label ?? '選択デバイス';
-					})()}
-				</span>
-			</div>
-			<div
-				style={{
 					display: 'flex',
 					gap: 0,
 					overflowX: 'auto',
@@ -2603,18 +2518,13 @@ export const StudioPanel: React.FC = () => {
 export default StudioPanel;
 
 
-// Mixer bottom sheet (実機NG: ミキサーが下部に出ない / 表示位置が変わらない /
-// ドラッグによる画面比率の可変が効かない / 各要素クリックできない).
-// The sheet docks full-width to the bottom edge. Its height ratio is
-// draggable from the top handle (pointer drag, double-click toggles
-// 70% <-> full, arrow keys adjust), persisted in the single studio
-// profile, and defaults to 70% so the app stays visible above. The
-// previous handle was decorative (aria-hidden, no handler, fixed 70dvh
-// cap), so dragging could never change the ratio and strip content
-// (~856px) overflowed below the fold. Portalled to document.body so
-// layout ancestors cannot keep it from anchoring to the window bottom.
-// Backdrop is click-through; only the sheet itself takes clicks.
-// Same StudioPanel / same single profile as settings; Esc or ✕ returns.
+// Mixer split pane (io build31: 画面に被さる形ではなく分割可変形式).
+// The app pane itself shrinks (its container height is set to the
+// remaining split height and restored on close), so chat/call content
+// reflows above the mixer instead of being covered by an overlay.
+// Ratio is draggable from the top handle (pointer drag, double-click
+// toggles 70% <-> full, arrow keys adjust) and persisted in the single
+// studio profile. Same StudioPanel / same profile as settings.
 export const StudioMixerOverlay: React.FC<{onClose: () => void}> = ({onClose}) => {
 	const [ratio, setRatio] = useState<number>(() =>
 		clampSheetRatio((loadStudioProfile() as {mixerSheetRatio?: unknown}).mixerSheetRatio),
@@ -2629,6 +2539,35 @@ export const StudioMixerOverlay: React.FC<{onClose: () => void}> = ({onClose}) =
 	useEscapeLayer(true, onClose);
 	const titlebarHeight = () =>
 		Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--native-titlebar-height')) || 32;
+	const [viewportHeight, setViewportHeight] = useState(() => window.innerHeight);
+	useEffect(() => {
+		const onResize = () => setViewportHeight(window.innerHeight);
+		window.addEventListener('resize', onResize);
+		return () => window.removeEventListener('resize', onResize);
+	}, []);
+	const {appHeight, mixerHeight} = splitLayoutHeights(ratio, viewportHeight, titlebarHeight());
+	// Split, not overlay: shrink the app container to the upper pane.
+	const appElementRef = useRef<HTMLElement | null>(null);
+	useEffect(() => {
+		if (!appElementRef.current) {
+			appElementRef.current = document.querySelector<HTMLElement>('[data-flx="app.app.app-wrapper.app-container"]');
+		}
+		const app = appElementRef.current;
+		if (app) {
+			app.style.height = `${appHeight}px`;
+			app.style.minHeight = `${appHeight}px`;
+		}
+	}, [appHeight]);
+	useEffect(
+		() => () => {
+			const app = appElementRef.current;
+			if (app) {
+				app.style.height = '';
+				app.style.minHeight = '';
+			}
+		},
+		[],
+	);
 	const onHandlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
 		event.preventDefault();
 		event.currentTarget.setPointerCapture?.(event.pointerId);
@@ -2651,9 +2590,9 @@ export const StudioMixerOverlay: React.FC<{onClose: () => void}> = ({onClose}) =
 		persistRatio(clamped);
 	};
 	return createPortal(
-		<div role="dialog" aria-label="ミキサー" style={{position: 'fixed', left: 0, right: 0, top: 'var(--native-titlebar-height, 32px)', bottom: 0, zIndex: STUDIO_Z.mixer, background: `linear-gradient(to top, rgba(0,0,0,0.45), rgba(0,0,0,0) ${ratio * 100}dvh)`, display: 'flex', alignItems: 'flex-end', justifyContent: 'stretch', pointerEvents: 'none'}} data-flx="voice.studio2.mixer-overlay">
-			<style>{'@keyframes studio2-sheet-up{from{transform:translateY(24px);opacity:0.6}to{transform:translateY(0);opacity:1}} [data-flx="voice.studio2.mixer-overlay"],[data-flx="voice.studio2.plugin-popup"],[data-flx="voice.studio2.send-window"],[data-flx="voice.studio2.app-audio-picker"]{-webkit-app-region:no-drag}'}</style>
-			<div style={{width: '100%', height: `min(${ratio * 100}dvh, calc(100dvh - var(--native-titlebar-height, 32px)))`, margin: 0, display: 'flex', flexDirection: 'column', background: '#262628', color: '#d9d9d9', borderRadius: 0, borderTop: '1px solid rgba(255,255,255,0.18)', padding: 0, boxSizing: 'border-box', boxShadow: '0 -12px 40px rgba(0,0,0,0.55)', animation: 'studio2-sheet-up 160ms ease-out', pointerEvents: 'auto'}} onClick={(e) => e.stopPropagation()} data-flx="voice.studio2.mixer-overlay.bottom-sheet">
+		<div role="dialog" aria-label="ミキサー" style={{position: 'fixed', left: 0, right: 0, bottom: 0, height: mixerHeight, zIndex: STUDIO_Z.mixer, display: 'flex', flexDirection: 'column', background: '#262628', color: '#d9d9d9', borderTop: '1px solid rgba(255,255,255,0.18)', boxSizing: 'border-box'}} data-flx="voice.studio2.mixer-overlay">
+			<style>{'[data-flx="voice.studio2.mixer-overlay"],[data-flx="voice.studio2.plugin-popup"],[data-flx="voice.studio2.send-window"],[data-flx="voice.studio2.app-audio-picker"]{-webkit-app-region:no-drag}'}</style>
+			<div style={{flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column'}} data-flx="voice.studio2.mixer-overlay.bottom-sheet">
 				<div
 					role="slider"
 					aria-label="ミキサー表示比率（ドラッグで可変、ダブルクリックで全画面/70%切替）"

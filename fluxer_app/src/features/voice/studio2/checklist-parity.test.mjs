@@ -10,12 +10,12 @@ const here = dirname(fileURLToPath(import.meta.url));
 const src = join(here, '..', '..', '..');
 const read = (p) => (existsSync(join(src, p)) ? readFileSync(join(src, p), 'utf8') : '');
 
-test('user area: Discord mode button + mixer control button (not crammed text row)', () => {
+test('user area: Discord mode button + labeled mixer button in always-visible row (io build31)', () => {
 	const ua = read('features/app/components/layout/UserArea.tsx');
 	assert.match(ua, /Discordモード/);
 	assert.match(ua, /discord\.mode-button/);
 	assert.match(ua, /studio-mixer-button/);
-	assert.match(ua, /SlidersHorizontalIcon/);
+	assert.match(ua, />\s*ミキサー\s*</, '文字ラベル付き（アイコンのみは発見不可だった）');
 	assert.doesNotMatch(ua, /studio-entry-row/);
 });
 

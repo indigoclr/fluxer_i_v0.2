@@ -9,17 +9,42 @@ export interface DiscordMentionLookup {
 export type DiscordInlineNode =
 	| {type: 'text'; text: string}
 	| {type: 'code'; text: string}
-	| {type: 'mention'; kind: 'user' | 'channel' | 'role'; label: string}
+	| {type: 'mention'; kind: 'user' | 'channel' | 'role' | 'command' | 'everyone'; label: string}
 	| {type: 'emoji'; name: string; id: string; animated: boolean}
 	| {type: 'link'; label: string; url: string}
+	| {type: 'timestamp'; unix: number; style: string}
 	| {type: 'bold' | 'italic' | 'underline' | 'strike' | 'spoiler'; children: Array<DiscordInlineNode>};
 
 export type DiscordBlock =
-	| {type: 'paragraph' | 'quote' | 'listItem'; children: Array<DiscordInlineNode>}
+	| {type: 'paragraph' | 'quote' | 'subtext'; children: Array<DiscordInlineNode>}
+	| {type: 'listItem'; depth: number; children: Array<DiscordInlineNode>}
+	| {type: 'orderedListItem'; index: number; depth: number; children: Array<DiscordInlineNode>}
 	| {type: 'heading'; level: number; children: Array<DiscordInlineNode>}
 	| {type: 'codeBlock'; language: string; text: string};
 
 export function parseDiscordMarkdown(content: string, lookup: DiscordMentionLookup): Array<DiscordBlock>;
+
+export function normalizeDiscordToken(raw: string | null | undefined): string;
+
+export function isDiscordTokenShapeValid(token: string | null | undefined): boolean;
+
+export interface DiscordTokenDiagnostics {
+	length: number;
+	hadPrefix: boolean;
+	hadQuotes: boolean;
+	hadWhitespace: boolean;
+	shapeValid: boolean;
+}
+
+export function discordTokenDiagnostics(raw: string | null | undefined): DiscordTokenDiagnostics;
+
+export const DISCORD_SIDEBAR_MIN_WIDTH: number;
+export const DISCORD_SIDEBAR_MAX_WIDTH: number;
+export const DISCORD_SIDEBAR_DEFAULT_WIDTH: number;
+
+export function clampDiscordSidebarWidth(width: number): number;
+
+export function formatDiscordTimestamp(unixSeconds: number, style: string, nowMs?: number): string;
 
 export interface DiscordRoleLike {
 	id: string;

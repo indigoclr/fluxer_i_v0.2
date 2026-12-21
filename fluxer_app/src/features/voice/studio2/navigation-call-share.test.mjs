@@ -41,7 +41,6 @@ test('accepting an incoming call lands on the DM call screen', () => {
 
 test('share confirmation derives from real publish state on every surface', () => {
 	for (const p of [
-		'fluxer_app/src/features/voice/components/voice_connection_status/VoiceConnectionStatusInner.tsx',
 		'fluxer_app/src/features/user/components/modals/tabs/VoiceVideoTab.tsx',
 		'fluxer_app/src/features/voice/studio2/DiscordMode.tsx',
 	]) {
@@ -51,9 +50,11 @@ test('share confirmation derives from real publish state on every surface', () =
 		assert.match(src, /共有中/, p);
 		assert.match(src, /未共有/, p);
 	}
+	// io 2026-12-22: 左枠プロフィール上の通話・チャット・共有表記は不要。
+	// 本体・配線ごと除去し残存ゼロを機械確認する。
 	const status = read('fluxer_app/src/features/voice/components/voice_connection_status/VoiceConnectionStatusInner.tsx');
-	assert.match(status, /share-status-link/);
-	assert.match(status, /expandCallSurface/);
+	assert.doesNotMatch(status, /call-chat-row|call-link|chat-link|share-status-link|expandCallSurface|isSharingScreen/);
+	assert.doesNotMatch(status, /通話: |未共有|画面・音声共有中/);
 	const tab = read('fluxer_app/src/features/user/components/modals/tabs/VoiceVideoTab.tsx');
 	// No local-only share status that resets on remount.
 	assert.doesNotMatch(tab, /useState\('未共有/);

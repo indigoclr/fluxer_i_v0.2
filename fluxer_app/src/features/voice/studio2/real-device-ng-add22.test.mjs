@@ -67,7 +67,7 @@ test('drag handle is wired: pointer drag, double-click toggle, keyboard, persist
 	assert.doesNotMatch(overlay, /margin: '2px auto 6px'/, 'old decorative-only handle is gone (pill now sits inside the slider)');
 	assert.match(overlay, /mixerSheetRatio/, 'ratio persists in the single studio profile');
 	assert.match(overlay, /updateStudioProfile/, 'persisted through the single profile owner');
-	assert.match(overlay, /height: `min\(\$\{ratio \* 100\}dvh/, 'sheet height follows the ratio state');
+	assert.match(overlay, /height: mixerHeight/, 'split pane height follows the ratio state (io build31)');
 	assert.doesNotMatch(overlay, /maxHeight: 'min\(70dvh/, 'fixed 70dvh cap no longer pins the sheet');
 });
 

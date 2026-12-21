@@ -40,7 +40,8 @@ export function remapInsertParams(params: Record<string, number>, trackId: strin
 export function clearInsertParams(params: Record<string, number>, trackId: string, slotIndex: number): Record<string, number>;
 export function updateClipLatch(latched: boolean, peakDb: number): boolean;
 export function meterDbToFraction(db: number): number;
-export function derivePttState(args: {pttEffective: boolean; held: boolean; selfMuted: boolean; publishing: boolean}): 'off' | 'standby' | 'transmitting' | 'held-muted' | 'held-preview';
+export function dedupeAudioDevices<T extends {kind: string; deviceId?: string}>(devices: Array<T>): Array<T>;
+export function splitLayoutHeights(ratio: unknown, viewportHeight: number, titlebarHeight?: number): {appHeight: number; mixerHeight: number};
 export interface SharedStore<T> {
 	get(): T;
 	set(next: T): void;
