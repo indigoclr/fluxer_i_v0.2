@@ -2,17 +2,19 @@
 
 import type React from 'react';
 import {useEffect, useRef, useState} from 'react';
-import {studioEngine} from './engine';
+import {STUDIO_PROFILE_STORAGE_KEY, studioEngine} from './engine';
 
 // Studio mixer panel (audio settings). Self-contained UI: state lives in a
 // single localStorage profile shared with the Discord settings tab and the
-// debug log section. The audio engine (core) is wired by a separate bundle;
-// this panel must not import it, so meters honestly show no signal until the
-// engine feeds them. Layout occupancy is fixed: strips, meter wells and the
+// debug log section. The mixer graph runs inside the base voice input
+// AudioContext (AF1): during a call its Master OUT is the published track,
+// outside a call the same context lease drives a preview. This panel only
+// controls that graph; it never creates a second context or capture.
+// Layout occupancy is fixed: strips, meter wells and the
 // status line keep their size whether or not a status message is present, so
 // the settings page never shifts or loses its scroll position.
 
-export const STUDIO_PROFILE_STORAGE_KEY = 'studio2-profile-v1';
+export {STUDIO_PROFILE_STORAGE_KEY};
 
 const INSERT_OPTIONS = ['なし', 'iEQ', 'iGATE', 'iCOMP', 'iLIMIT', 'VST3'] as const;
 type InsertOption = (typeof INSERT_OPTIONS)[number];
@@ -660,20 +662,24 @@ const PttIndicator: React.FC = () => {
 
 export const StudioPanel: React.FC = () => {
 	const [tracks, setTracks] = useState<Array<TrackState>>(loadTracks);
-	const [engineOn, setEngineOn] = useState(false);
+	const [engineOn, setEngineOn] = useState(() => studioEngine.running);
 	const [peaks, setPeaks] = useState<Record<string, number>>({});
 	const tracksRef = useRef(tracks);
 	tracksRef.current = tracks;
 	useEffect(() => {
-		if (!engineOn) return;
+		// 通話中publishグラフへも即時反映する(画面のチェーン=実際の信号)。
 		studioEngine.applyConfigs(tracksRef.current);
+	}, [tracks]);
+	useEffect(() => {
 		const timer = window.setInterval(() => {
+			setEngineOn(studioEngine.running);
+			if (!studioEngine.running) return;
 			const next: Record<string, number> = {};
 			for (const t of tracksRef.current) next[t.id] = studioEngine.peakDbfs(t.id);
 			setPeaks(next);
 		}, 100);
 		return () => window.clearInterval(timer);
-	}, [engineOn, tracks]);
+	}, []);
 	const [fineStep, setFineStep] = useState(false);
 	useEffect(() => {
 		saveTracks(tracks);
@@ -708,7 +714,7 @@ export const StudioPanel: React.FC = () => {
 						else void studioEngine.start(tracksRef.current).then(() => setEngineOn(true));
 					}}>{engineOn ? 'エンジン停止' : 'エンジン開始（マイク→Master OUT）'}</button>
 					<button type="button" data-flx="voice.studio2.app-audio" disabled={!engineOn} onClick={() => void studioEngine.connectAppAudio()}>追加入力へアプリ音声を接続</button>
-					<span>{engineOn ? 'エンジン稼働中: Master OUT単一タップ' : 'エンジン停止中'}</span>
+					<span>{engineOn ? (studioEngine.mode === 'publish' ? 'エンジン稼働中: Master OUTを送信中' : 'エンジン稼働中: プレビュー') : 'エンジン停止中（直接マイク送信）'}</span>
 				</div>
 				<div style={{color: '#9a9aa0', fontSize: 12}}>
 					48kHz ステレオ / 送信は Master OUT のみ / Alt+クリックでリセット、Shift で微調整

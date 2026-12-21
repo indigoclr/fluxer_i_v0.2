@@ -127,7 +127,8 @@ function getDefaultDesktopWindowBehaviorSettings(): DesktopWindowBehaviorSetting
 		darkTaskbarBadge: false,
 		unreadLauncherBadge: false,
 		minimizeToTray: false,
-		closeToTray: true,
+		// Closing the window must not store the app in the task tray (io instruction).
+		closeToTray: false,
 		startMinimized: false,
 		useNativeTitleBar: false,
 		activeUseNativeTitleBar: false,
@@ -436,7 +437,8 @@ function normalizeDesktopWindowBehaviorSettings(
 			settings?.unreadLauncherBadgeV2,
 		),
 		minimizeToTray: firstBoolean(defaults.minimizeToTray, settings?.minimizeToTray, settings?.minimizeToTrayV2),
-		closeToTray: firstBoolean(defaults.closeToTray, settings?.closeToTray, settings?.closeToTrayV2),
+		// Forced off: persisted true from an existing install must not re-enable tray storage on close.
+		closeToTray: false,
 		startMinimized: firstBoolean(defaults.startMinimized, settings?.startMinimized),
 		useNativeTitleBar: firstBoolean(defaults.useNativeTitleBar, settings?.useNativeTitleBar),
 		activeUseNativeTitleBar: firstBoolean(
@@ -464,9 +466,9 @@ function normalizeDesktopWindowBehaviorSettings(
 			settings?.middleClickAutoscroll,
 		),
 	};
+	normalized.closeToTray = false;
 	if (!normalized.showTrayIcon) {
 		normalized.minimizeToTray = false;
-		normalized.closeToTray = false;
 		normalized.startMinimized = false;
 	}
 	return normalized;

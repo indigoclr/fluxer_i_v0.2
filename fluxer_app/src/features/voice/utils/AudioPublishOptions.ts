@@ -31,9 +31,13 @@ export function sendsStereoMicrophone(channelBitrate: number | null | undefined,
 export function buildMicrophonePublishOptions(
 	channelBitrate: number | null | undefined,
 	stereoCapture = false,
+	// AF1: studio2有効時は単一Master OUT(48kHzステレオ)をそのまま送る
+	forceStereoMaster = false,
 ): TrackPublishOptions | undefined {
 	const maxBitrate = normaliseAudioBitrateBps(channelBitrate);
-	if (!maxBitrate) return undefined;
+	if (!maxBitrate) {
+		return forceStereoMaster ? {dtx: false, red: true, forceStereo: true} : undefined;
+	}
 	return {
 		audioPreset: {
 			maxBitrate,
@@ -41,7 +45,7 @@ export function buildMicrophonePublishOptions(
 		},
 		dtx: false,
 		red: true,
-		forceStereo: sendsStereoMicrophone(maxBitrate, stereoCapture),
+		forceStereo: forceStereoMaster || sendsStereoMicrophone(maxBitrate, stereoCapture),
 	};
 }
 

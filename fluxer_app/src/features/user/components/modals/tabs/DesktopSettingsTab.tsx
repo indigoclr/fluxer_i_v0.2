@@ -353,13 +353,6 @@ const DesktopSettingsTab: React.FC = observer(() => {
 							onChange={(value) => handleDesktopWindowBehaviorChange({minimizeToTray: value})}
 							data-flx="user.desktop-settings-tab.switch.desktop-window-behavior-change--2"
 						/>
-						<Switch
-							label={isMac ? <Trans>Close to menu bar</Trans> : <Trans>Close to tray</Trans>}
-							value={desktopWindowBehavior.closeToTray}
-							disabled={desktopWindowBehaviorBusy || !desktopWindowBehavior.showTrayIcon}
-							onChange={(value) => handleDesktopWindowBehaviorChange({closeToTray: value})}
-							data-flx="user.desktop-settings-tab.switch.desktop-window-behavior-change--3"
-						/>
 					</>
 				)}
 			</SettingsSection>

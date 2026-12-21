@@ -29,6 +29,7 @@ import type {EffectiveAudioState} from '@app/features/voice/engine/VoiceEffectiv
 import {getEffectiveAudioState} from '@app/features/voice/engine/VoiceEffectiveAudioState';
 import {noteLocalVoiceActivity} from '@app/features/voice/engine/VoiceIdleActivityBridge';
 import {acquireVoiceInputContext, type VoiceInputContextLease} from '@app/features/voice/engine/VoiceInputAudioContext';
+import {isStudioMixerEnabled} from '@app/features/voice/studio2/engine';
 import {
 	createVoiceMicrophoneFailureLatchSnapshot,
 	isVoiceMicrophoneFailureLatchActive,
@@ -604,7 +605,11 @@ class VoiceEngineV2AppMediaExecutionAdapter extends Store {
 
 	private getMicrophonePublishOptions(channelId: string | null): TrackPublishOptions | undefined {
 		const profile = this.resolveActiveMicrophoneProfile();
-		return buildMicrophonePublishOptions(this.resolveMicrophoneChannelBitrate(channelId), profile.stereoCapture);
+		return buildMicrophonePublishOptions(
+			this.resolveMicrophoneChannelBitrate(channelId),
+			profile.stereoCapture,
+			isStudioMixerEnabled(),
+		);
 	}
 
 	async refreshMicrophonePublishSettings(room: Room | null, channelId: string | null): Promise<void> {
