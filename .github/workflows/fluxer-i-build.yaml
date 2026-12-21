@@ -1,0 +1,74 @@
+name: fluxer-i build
+
+# Fork-local unsigned Windows x64 build.
+# The upstream "build desktop" workflow requires the fluxerapp GitHub App
+# which a fork does not
+# have, so it fails at "Create token" before building anything. This workflow
+# uses only the built-in GITHUB_TOKEN (read-only) and no signing secrets.
+# Do not dispatch the upstream workflow from this fork.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fluxer-i-build
+  cancel-in-progress: false
+
+env:
+  BUILD_CHANNEL: stable
+  NODE_ENV: production
+  CSC_IDENTITY_AUTO_DISCOVERY: "false"
+  pnpm_config_pm_on_fail: ignore
+  pnpm_config_trust_lockfile: "true"
+
+jobs:
+  build-windows-x64:
+    name: Build Windows x64 (unsigned)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 26
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.27.0
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.100.1"
+          targets: wasm32-unknown-unknown
+
+      - name: Set build version
+        shell: pwsh
+        run: |
+          $now = Get-Date -AsUTC
+          $version = "{0}.{1}{2:D2}.{3}" -f $now.Year, $now.Month, $now.Day, [int]$now.ToString("HHmmss")
+          "BUILD_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "BUILD_VERSION=$version"
+
+      - name: Install dependencies
+        shell: bash
+        run: pnpm install --frozen-lockfile --filter 'fluxer_desktop...' --filter 'fluxer_app...'
+
+      - name: Build Windows x64 unpacked app
+        shell: bash
+        run: pnpm --filter fluxer_desktop package:dir -- --win --x64
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Fluxer-Portable-win-x64-${{ github.sha }}
+          path: fluxer_desktop/dist-electron/win-unpacked
+          if-no-files-found: error
+          retention-days: 14
