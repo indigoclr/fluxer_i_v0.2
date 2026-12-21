@@ -4617,10 +4617,10 @@ packages:
 
   '@fluxer/gateway-socket@file:fluxer_desktop/native/gateway-socket':
     resolution: {directory: fluxer_desktop/native/gateway-socket, type: directory}
+    cpu: [x64, arm64]
 
   '@fluxer/vst3-host@file:fluxer_desktop/native/vst3-host':
     resolution: {directory: fluxer_desktop/native/vst3-host, type: directory}
-    cpu: [x64, arm64]
     cpu: [x64, arm64]
 
   '@fluxer/hardware-encoder@file:fluxer_desktop/native/hardware-encoder':
