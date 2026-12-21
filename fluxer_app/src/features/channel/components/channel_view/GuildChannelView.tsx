@@ -298,20 +298,31 @@ export const GuildChannelView = observer(({channelId, guildId}: GuildChannelView
 	const wasConnectedToThisChannelRef = useRef(false);
 	useEffect(() => {
 		if (isConnectedToThisChannel && !wasConnectedToThisChannelRef.current) {
+			// A pending chat-reveal (message jump / forward) must not
+			// collapse the call screen right after joining.
+			ChannelChatReveal.consume(channelId);
 			setVoiceTextCallExpandedForLayout(true);
 		}
 		wasConnectedToThisChannelRef.current = isConnectedToThisChannel;
-	}, [isConnectedToThisChannel, setVoiceTextCallExpandedForLayout]);
+	}, [channelId, isConnectedToThisChannel, setVoiceTextCallExpandedForLayout]);
 	useEffect(() => {
 		if (!isVoiceChannel) return;
 		return ComponentBus.subscribe('COMPACT_VOICE_CALL_EXPANSION_TOGGLE', (payload?: unknown) => {
-			const {channelId: targetChannelId} = (payload ?? {}) as {channelId?: string};
+			const {channelId: targetChannelId, expanded} = (payload ?? {}) as {
+				channelId?: string;
+				expanded?: boolean;
+			};
 			if (targetChannelId && targetChannelId !== channelId) return false;
 			if (showPoppedOutChat) return false;
+			if (expanded === true) {
+				ChannelChatReveal.consume(channelId);
+				setVoiceTextCallExpandedForLayout(true);
+				return true;
+			}
 			handleToggleVoiceTextCallExpanded();
 			return true;
 		});
-	}, [channelId, handleToggleVoiceTextCallExpanded, isVoiceChannel, showPoppedOutChat]);
+	}, [channelId, handleToggleVoiceTextCallExpanded, isVoiceChannel, setVoiceTextCallExpandedForLayout, showPoppedOutChat]);
 	useEffect(() => {
 		if (!isStageChannel || !guildId) return;
 		StageChannels.watchStage(guildId, channelId);

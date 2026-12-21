@@ -184,23 +184,32 @@ export const DMChannelView = observer(({channelId}: DMChannelViewProps) => {
 	useEffect(() => {
 		if (!showCompactVoiceView || !currentChannelId) return;
 		return ComponentBus.subscribe('COMPACT_VOICE_CALL_EXPANSION_TOGGLE', (payload?: unknown) => {
-			const {channelId: targetChannelId} = (payload ?? {}) as {channelId?: string};
+			const {channelId: targetChannelId, expanded} = (payload ?? {}) as {
+				channelId?: string;
+				expanded?: boolean;
+			};
 			if (targetChannelId && targetChannelId !== currentChannelId) return false;
 			if (isCallPoppedOut) return false;
+			if (expanded === true) {
+				ChannelChatReveal.consume(currentChannelId);
+				setCompactCallExpanded(true);
+				return true;
+			}
 			handleToggleCompactCallExpanded();
 			return true;
 		});
-	}, [currentChannelId, handleToggleCompactCallExpanded, isCallPoppedOut, showCompactVoiceView]);
+	}, [currentChannelId, handleToggleCompactCallExpanded, isCallPoppedOut, setCompactCallExpanded, showCompactVoiceView]);
 	// Expand the call surface once on the join transition so starting /
 	// joining a DM call shows the call screen (and share preview)
 	// instead of a collapsed banner. Later manual collapse is kept.
 	const wasCompactVoiceViewShownRef = useRef(false);
 	useEffect(() => {
 		if (showCompactVoiceView && !wasCompactVoiceViewShownRef.current) {
+			if (currentChannelId) ChannelChatReveal.consume(currentChannelId);
 			setCompactCallExpanded(true);
 		}
 		wasCompactVoiceViewShownRef.current = showCompactVoiceView;
-	}, [showCompactVoiceView, setCompactCallExpanded]);
+	}, [currentChannelId, showCompactVoiceView, setCompactCallExpanded]);
 	const {
 		voiceCallChromeRef,
 		isVoiceCallChromePinned,

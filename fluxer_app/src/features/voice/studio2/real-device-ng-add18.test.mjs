@@ -35,7 +35,7 @@ test('mixer overlay is a true bottom sheet, not a 92vh centred card', () => {
 	assert.match(overlay, /alignItems: 'flex-end'/);
 	assert.match(overlay, /bottom: 0/);
 	assert.match(overlay, /width: '100%'/, 'sheet spans the window width, docked to the bottom edge');
-	assert.match(overlay, /maxHeight: 'min\(70dvh/, 'sheet occupies only the bottom portion; chat stays visible above');
+	assert.match(overlay, /height: `min\(\$\{ratio \* 100\}dvh/, 'sheet height follows the draggable ratio (default 70%, add22); chat stays visible above');
 	assert.doesNotMatch(overlay, /92vh/, 'old near-fullscreen height made position look unchanged');
 	assert.doesNotMatch(overlay, /min\(100vw, 980px\)/, 'old centred card width');
 	assert.match(overlay, /voice\.studio2\.mixer-overlay\.drag-handle/);

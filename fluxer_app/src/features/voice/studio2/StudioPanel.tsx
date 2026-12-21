@@ -20,6 +20,7 @@ import {
 	type SendSlotConfig,
 } from './engine';
 import {dynTransferDb, eqResponseDb, matchVstRescanEntry, vstFailureGuidance} from './pluginUiCore.mjs';
+import {clampSheetRatio, menuPlacement, sheetRatioFromPointer, STUDIO_Z, toggleSheetRatio} from './sheetCore.mjs';
 
 // Studio mixer panel (audio settings). Self-contained UI: state lives in a
 // single localStorage profile shared with the Discord settings tab and the
@@ -447,6 +448,12 @@ interface TrackStripProps {
 	onRequestAppAudio?: () => void;
 }
 
+interface MenuAnchor {left: number; top: number; bottom: number; right: number}
+const rectOf = (el: HTMLElement): MenuAnchor => {
+	const r = el.getBoundingClientRect();
+	return {left: r.left, top: r.top, bottom: r.bottom, right: r.right};
+};
+
 const TrackStrip: React.FC<TrackStripProps> = ({
 	track,
 	fineStep,
@@ -470,12 +477,25 @@ const TrackStrip: React.FC<TrackStripProps> = ({
 	const kindColor = track.color ?? KIND_COLOR[track.kind];
 	const [renaming, setRenaming] = useState(false);
 	const [colorOpen, setColorOpen] = useState(false);
-	const [insertMenu, setInsertMenu] = useState<number | null>(null);
+	const [insertMenu, setInsertMenu] = useState<{index: number; anchor: MenuAnchor} | null>(null);
 	const [pluginPopup, setPluginPopup] = useState<number | null>(null);
 	const [vstCatalog, setVstCatalog] = useState<Array<VstCatalogEntry>>([]);
 	const audioDevices = useAudioDevices();
-	const [sendMenu, setSendMenu] = useState<number | null>(null);
+	const [sendMenu, setSendMenu] = useState<{index: number; anchor: MenuAnchor} | null>(null);
 	const [sendWindow, setSendWindow] = useState<number | null>(null);
+	useEffect(() => {
+		if (!insertMenu && !sendMenu) return;
+		const close = () => { setInsertMenu(null); setSendMenu(null); };
+		const key = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
+		window.addEventListener('keydown', key);
+		window.addEventListener('resize', close);
+		window.addEventListener('scroll', close, true);
+		return () => {
+			window.removeEventListener('keydown', key);
+			window.removeEventListener('resize', close);
+			window.removeEventListener('scroll', close, true);
+		};
+	}, [insertMenu, sendMenu]);
 	const setSend = (index: number, patch: Partial<SendSlotConfig>) =>
 		set({sends: track.sends.map((slot, i) => (i === index ? {...slot, ...patch} : slot))});
 	const stateButton = (active: boolean, activeBg: string, activeColor: string): React.CSSProperties => ({
@@ -570,12 +590,6 @@ const TrackStrip: React.FC<TrackStripProps> = ({
 				{track.inserts.map((slot, index) => (
 					<div
 						key={index}
-						draggable
-						onDragStart={(event) => {
-							// Alt-drag copies the slot, plain drag reorders (PT grammar)
-							event.dataTransfer.setData('text/plain', JSON.stringify({from: index, copy: event.altKey}));
-							event.dataTransfer.effectAllowed = event.altKey ? 'copy' : 'move';
-						}}
 						onDragOver={(event) => event.preventDefault()}
 						onDrop={(event) => {
 							event.preventDefault();
@@ -591,7 +605,19 @@ const TrackStrip: React.FC<TrackStripProps> = ({
 						style={{display: 'flex', gap: 2, marginTop: 1, alignItems: 'center', position: 'relative'}}
 						data-flx={`voice.studio2.strip.${track.id}.insert-row-${index}`}
 					>
-						<span style={{width: 10, color: '#8f8f8f', fontSize: 10, flex: 'none'}}>
+						<span
+							draggable
+							title="ドラッグで並び替え（Alt+ドラッグでコピー）"
+							onDragStart={(event) => {
+								// Alt-drag copies the slot, plain drag reorders (PT grammar).
+								// Drag starts only from this grip: a draggable row
+								// swallowed clicks on the slot button (real-device NG).
+								event.dataTransfer.setData('text/plain', JSON.stringify({from: index, copy: event.altKey}));
+								event.dataTransfer.effectAllowed = event.altKey ? 'copy' : 'move';
+							}}
+							style={{width: 10, color: '#8f8f8f', fontSize: 10, flex: 'none', cursor: 'grab', textAlign: 'center'}}
+							data-flx={`voice.studio2.strip.${track.id}.insert-grip-${index}`}
+						>
 							{String.fromCharCode(65 + index)}
 						</span>
 						<button
@@ -599,11 +625,11 @@ const TrackStrip: React.FC<TrackStripProps> = ({
 							className={slot.inactive ? 'studio2-slot slotInactive' : slot.plugin === 'なし' ? 'studio2-slot studio2-slot-empty' : 'studio2-slot'}
 							aria-label={`${track.name} インサート ${index + 1}`}
 							aria-haspopup="menu"
-							aria-expanded={insertMenu === index}
+							aria-expanded={insertMenu?.index === index}
 							onClick={(event) => {
 										if (slot.plugin !== 'なし' && !event.altKey) setPluginPopup(index);
 										else {
-											setInsertMenu(insertMenu === index ? null : index);
+											setInsertMenu(insertMenu?.index === index ? null : {index, anchor: rectOf(event.currentTarget)});
 											void loadVst3Catalog().then(setVstCatalog);
 										}
 									}}
@@ -623,8 +649,10 @@ const TrackStrip: React.FC<TrackStripProps> = ({
 						>
 							{slot.plugin === 'なし' ? '—' : slot.plugin}
 						</button>
-						{insertMenu === index && (
-							<div role="menu" aria-label={`${track.name} インサート ${index + 1} メニュー`} style={{position: 'absolute', left: 12, top: 19, zIndex: 50, minWidth: 140, padding: 4, borderRadius: 4, background: '#1e1e20', border: '1px solid #141415', boxShadow: '0 8px 24px rgba(0,0,0,0.5)'}} data-flx={`voice.studio2.strip.${track.id}.insert-menu-${index}`}>
+						{insertMenu?.index === index && createPortal(
+							<>
+							<div style={{position: 'fixed', left: 0, right: 0, top: 'var(--native-titlebar-height, 32px)', bottom: 0, zIndex: STUDIO_Z.menu}} onClick={() => setInsertMenu(null)} data-flx="voice.studio2.menu-backdrop" />
+							<div role="menu" aria-label={`${track.name} インサート ${index + 1} メニュー`} style={{position: 'fixed', ...menuPlacement(insertMenu.anchor, {width: 240, height: 360}, {width: window.innerWidth, height: window.innerHeight}), zIndex: STUDIO_Z.menu + 1, width: 240, maxHeight: 360, overflowY: 'auto', padding: 4, borderRadius: 4, background: '#1e1e20', border: '1px solid #141415', boxShadow: '0 8px 24px rgba(0,0,0,0.5)'}} data-flx={`voice.studio2.strip.${track.id}.insert-menu-${index}`}>
 								{INSERT_OPTIONS.map((option) => (
 									<button key={option} type="button" role="menuitem" aria-pressed={slot.plugin === option}
 										onClick={() => { set({inserts: track.inserts.map((sl, i) => i === index ? {...sl, plugin: option, vstPath: undefined, vstClassId: undefined, vstState: undefined} : sl)}); setInsertMenu(null); }}
@@ -664,6 +692,8 @@ const TrackStrip: React.FC<TrackStripProps> = ({
 									無効化{slot.inactive ? '解除' : ''}
 								</button>
 							</div>
+							</>,
+							document.body,
 						)}
 						<button
 							type="button"
@@ -734,23 +764,23 @@ const TrackStrip: React.FC<TrackStripProps> = ({
 								<button
 									type="button"
 									aria-haspopup={assigned ? 'dialog' : 'menu'}
-									aria-expanded={assigned ? sendWindow === index : sendMenu === index}
+									aria-expanded={assigned ? sendWindow === index : sendMenu?.index === index}
 									aria-label={assigned ? `${track.name} センド ${letter} Bus ${formatDb(slot.levelDb)} ${slot.preFader ? 'pre' : 'post'}${slot.muted ? ' ミュート中' : ''}（クリックでセンドウィンドウ、Ctrl+クリックでミュート切替、右クリックで割当メニュー）` : `${track.name} センド ${letter} 空き（クリックで割当メニュー）`}
 									title={assigned ? 'クリック: センドウィンドウ / Ctrl+クリック: ミュート切替 / 右クリック・Alt+クリック: 割当メニュー' : 'クリック: 割当メニュー'}
 									onClick={(event) => {
 										if (assigned && (event.ctrlKey || event.metaKey)) {
 											setSend(index, {muted: !slot.muted});
 										} else if (assigned && event.altKey) {
-											setSendMenu(sendMenu === index ? null : index);
+											setSendMenu(sendMenu?.index === index ? null : {index, anchor: rectOf(event.currentTarget)});
 										} else if (assigned) {
 											setSendWindow(index);
 										} else {
-											setSendMenu(sendMenu === index ? null : index);
+											setSendMenu(sendMenu?.index === index ? null : {index, anchor: rectOf(event.currentTarget)});
 										}
 									}}
 									onContextMenu={(event) => {
 										event.preventDefault();
-										setSendMenu(index);
+										setSendMenu({index, anchor: rectOf(event.currentTarget)});
 									}}
 									style={{
 										display: 'flex',
@@ -784,14 +814,18 @@ const TrackStrip: React.FC<TrackStripProps> = ({
 										<span>—</span>
 									)}
 								</button>
-								{sendMenu === index && (
-									<div role="menu" aria-label={`${track.name} センド ${letter} 割当メニュー`} onKeyDown={(event) => { if (event.key === 'Escape') setSendMenu(null); }} style={{position: 'absolute', left: 12, top: 19, zIndex: 50, minWidth: 150, padding: 4, borderRadius: 4, background: '#1e1e20', border: '1px solid #141415', boxShadow: '0 8px 24px rgba(0,0,0,0.5)'}} data-flx={`voice.studio2.strip.${track.id}.send-menu-${letter.toLowerCase()}`}>
+								{sendMenu?.index === index && createPortal(
+								<>
+								<div style={{position: 'fixed', left: 0, right: 0, top: 'var(--native-titlebar-height, 32px)', bottom: 0, zIndex: STUDIO_Z.menu}} onClick={() => setSendMenu(null)} data-flx="voice.studio2.menu-backdrop" />
+									<div role="menu" aria-label={`${track.name} センド ${letter} 割当メニュー`} style={{position: 'fixed', ...menuPlacement(sendMenu.anchor, {width: 170, height: 96}, {width: window.innerWidth, height: window.innerHeight}), zIndex: STUDIO_Z.menu + 1, width: 170, padding: 4, borderRadius: 4, background: '#1e1e20', border: '1px solid #141415', boxShadow: '0 8px 24px rgba(0,0,0,0.5)'}} data-flx={`voice.studio2.strip.${track.id}.send-menu-${letter.toLowerCase()}`}>
 										{assigned && (
 											<button type="button" role="menuitem" onClick={() => { set({sends: track.sends.map((sl, i) => (i === index ? emptySendSlot() : sl))}); setSendMenu(null); }} style={{display: 'block', width: '100%', textAlign: 'left', padding: '4px 8px', border: 'none', borderRadius: 2, background: 'transparent', color: '#e2e2e2', fontSize: 11, cursor: 'pointer'}}>No Send（解除）</button>
 										)}
-										<button type="button" role="menuitem" aria-pressed={assigned} onClick={() => { if (!assigned) setSend(index, {dest: 'bus', levelDb: -60, pan: 0, preFader: false, muted: false}); setSendMenu(null); }} style={{display: 'block', width: '100%', textAlign: 'left', padding: '4px 8px', border: 'none', borderRadius: 2, background: assigned ? '#3a3a3d' : 'transparent', color: '#e2e2e2', fontSize: 11, cursor: 'pointer'}}>{assigned ? '✓ ' : ''}Bus</button>
-									</div>
-								)}
+									<button type="button" role="menuitem" aria-pressed={assigned} onClick={() => { if (!assigned) setSend(index, {dest: 'bus', levelDb: -60, pan: 0, preFader: false, muted: false}); setSendMenu(null); }} style={{display: 'block', width: '100%', textAlign: 'left', padding: '4px 8px', border: 'none', borderRadius: 2, background: assigned ? '#3a3a3d' : 'transparent', color: '#e2e2e2', fontSize: 11, cursor: 'pointer'}}>{assigned ? '✓ ' : ''}Bus</button>
+								</div>
+								</>,
+								document.body,
+							)}
 								{assigned && (
 									<input
 										type="range"
@@ -1689,9 +1723,12 @@ const PluginPopup: React.FC<{
 		</div>
 	);
 
-	return (
+	// Portalled to body above the mixer sheet and the settings modal
+	// (STUDIO_Z.plugin): rendered inside the strip it sat in the sheet's
+	// stacking/overflow context and could not receive clicks reliably.
+	return createPortal(
 		<div role="dialog" aria-label={`${slot.plugin} 編集`} data-flx="voice.studio2.plugin-popup"
-			style={{position: 'fixed', top: 'var(--native-titlebar-height, 32px)', left: 0, right: 0, bottom: 0, zIndex: 950, background: 'rgba(0,0,0,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center'}}
+			style={{position: 'fixed', top: 'var(--native-titlebar-height, 32px)', left: 0, right: 0, bottom: 0, zIndex: STUDIO_Z.plugin, background: 'rgba(0,0,0,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center'}}
 			onClick={onClose}>
 			<div style={{width: 'min(96vw, 680px)', maxHeight: '92vh', overflowY: 'auto', background: '#2b2b2d', color: '#d9d9d9', borderRadius: 8, border: '1px solid rgba(255,255,255,0.16)', boxShadow: '0 16px 48px rgba(0,0,0,0.6)', padding: 14, boxSizing: 'border-box'}}
 				onClick={(e) => e.stopPropagation()}>
@@ -1842,7 +1879,8 @@ const PluginPopup: React.FC<{
 					</>
 				)}
 			</div>
-		</div>
+		</div>,
+		document.body,
 	);
 };
 
@@ -1878,9 +1916,9 @@ const SendWindow: React.FC<{
 		fontWeight: 700,
 		cursor: 'pointer',
 	});
-	return (
+	return createPortal(
 		<div role="dialog" aria-label={`${track.name} センド ${letter} Bus`} data-flx="voice.studio2.send-window"
-			style={{position: 'fixed', top: 'var(--native-titlebar-height, 32px)', left: 0, right: 0, bottom: 0, zIndex: 950, background: 'rgba(0,0,0,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center'}}
+			style={{position: 'fixed', top: 'var(--native-titlebar-height, 32px)', left: 0, right: 0, bottom: 0, zIndex: STUDIO_Z.plugin, background: 'rgba(0,0,0,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center'}}
 			onClick={onClose}>
 			<div style={{width: 'min(92vw, 340px)', background: '#2b2b2d', color: '#d9d9d9', borderRadius: 8, border: '1px solid rgba(255,255,255,0.16)', boxShadow: '0 16px 48px rgba(0,0,0,0.6)', padding: 14, boxSizing: 'border-box'}}
 				onClick={(e) => e.stopPropagation()}>
@@ -1928,7 +1966,8 @@ const SendWindow: React.FC<{
 					</button>
 				</div>
 			</div>
-		</div>
+		</div>,
+		document.body,
 	);
 };
 
@@ -2003,20 +2042,29 @@ const AppAudioPicker: React.FC<{onClose: () => void}> = ({onClose}) => {
 			cancelled = true;
 		};
 	}, []);
+	const chooseToken = useRef(0);
 	const choose = async (source: AppAudioSource | null) => {
 		if (pendingId) return;
+		const token = ++chooseToken.current;
 		setPendingId(source?.id ?? 'browser');
 		setError(null);
 		try {
 			await studioEngine.connectAppAudio(source ? source.id : null);
-			onClose();
+			if (chooseToken.current === token) onClose();
 		} catch (e) {
+			if (chooseToken.current !== token) return;
 			setError(e instanceof Error ? e.message : String(e));
 			setPendingId(null);
 		}
 	};
+	// A hung connect must not leave every button disabled forever:
+	// cancelling re-enables the picker and ignores the late result.
+	const cancelChoose = () => {
+		chooseToken.current += 1;
+		setPendingId(null);
+	};
 	return createPortal(
-		<div role="dialog" aria-label="アプリ音声を選択" style={{position: 'fixed', left: 0, right: 0, top: 'var(--native-titlebar-height, 32px)', bottom: 0, zIndex: 2100, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center'}} onClick={onClose} data-flx="voice.studio2.app-audio-picker">
+		<div role="dialog" aria-label="アプリ音声を選択" style={{position: 'fixed', left: 0, right: 0, top: 'var(--native-titlebar-height, 32px)', bottom: 0, zIndex: STUDIO_Z.appPicker, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center'}} onClick={onClose} data-flx="voice.studio2.app-audio-picker">
 			<div style={{width: 'min(92vw, 720px)', maxHeight: '84vh', overflowY: 'auto', background: '#2b2b2d', color: '#d9d9d9', borderRadius: 8, border: '1px solid rgba(255,255,255,0.16)', boxShadow: '0 16px 48px rgba(0,0,0,0.6)', padding: 14, boxSizing: 'border-box'}} onClick={(e) => e.stopPropagation()} data-flx="voice.studio2.app-audio-picker.panel">
 				<div style={{display: 'flex', alignItems: 'center', height: 28}}>
 					<strong style={{flex: 1}}>アプリ音声を選択（追加入力）</strong>
@@ -2024,6 +2072,7 @@ const AppAudioPicker: React.FC<{onClose: () => void}> = ({onClose}) => {
 				</div>
 				<div style={{color: '#9c9c9c', fontSize: 12, marginBottom: 10}}>音声を追加入力トラックへ送るアプリ／画面を選んでください。画面そのものは共有されません。</div>
 				{error ? <div style={{color: '#ff8a80', fontSize: 12, marginBottom: 10}} data-flx="voice.studio2.app-audio-picker.error">{error}</div> : null}
+				{pendingId !== null ? <button type="button" onClick={cancelChoose} style={{marginBottom: 10}} data-flx="voice.studio2.app-audio-picker.cancel">接続をキャンセル</button> : null}
 				{sources === null ? (
 					<div data-flx="voice.studio2.app-audio-picker.loading">読み込み中…</div>
 				) : sources.length === 0 ? (
@@ -2200,14 +2249,29 @@ export const StudioPanel: React.FC = () => {
 export default StudioPanel;
 
 
-// Mixer bottom sheet (実機NG: ミキサーが下部に出ない / 表示位置が変わらない).
-// The previous sheet was a centred 980px card capped at 92vh; strip
-// content is ~930px tall, so it filled the window and read as the old
-// modal. It now docks full-width to the bottom edge, capped at 70dvh
-// with the app visible above the backdrop. Portalled to document.body
-// so layout ancestors cannot keep it from anchoring to the window bottom.
+// Mixer bottom sheet (実機NG: ミキサーが下部に出ない / 表示位置が変わらない /
+// ドラッグによる画面比率の可変が効かない / 各要素クリックできない).
+// The sheet docks full-width to the bottom edge. Its height ratio is
+// draggable from the top handle (pointer drag, double-click toggles
+// 70% <-> full, arrow keys adjust), persisted in the single studio
+// profile, and defaults to 70% so the app stays visible above. The
+// previous handle was decorative (aria-hidden, no handler, fixed 70dvh
+// cap), so dragging could never change the ratio and strip content
+// (~856px) overflowed below the fold. Portalled to document.body so
+// layout ancestors cannot keep it from anchoring to the window bottom.
+// Backdrop is click-through; only the sheet itself takes clicks.
 // Same StudioPanel / same single profile as settings; Esc or ✕ returns.
 export const StudioMixerOverlay: React.FC<{onClose: () => void}> = ({onClose}) => {
+	const [ratio, setRatio] = useState<number>(() =>
+		clampSheetRatio((loadStudioProfile() as {mixerSheetRatio?: unknown}).mixerSheetRatio),
+	);
+	const ratioRef = useRef(ratio);
+	ratioRef.current = ratio;
+	const persistRatio = (next: number) => {
+		updateStudioProfile((profile) => {
+			profile.mixerSheetRatio = clampSheetRatio(next);
+		});
+	};
 	useEffect(() => {
 		const key = (e: KeyboardEvent) => {
 			if (e.key === 'Escape') onClose();
@@ -2215,16 +2279,63 @@ export const StudioMixerOverlay: React.FC<{onClose: () => void}> = ({onClose}) =
 		window.addEventListener('keydown', key);
 		return () => window.removeEventListener('keydown', key);
 	}, [onClose]);
+	const titlebarHeight = () =>
+		Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--native-titlebar-height')) || 32;
+	const onHandlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+		event.preventDefault();
+		event.currentTarget.setPointerCapture?.(event.pointerId);
+		const move = (e: PointerEvent) => {
+			setRatio(sheetRatioFromPointer(e.clientY, window.innerHeight, titlebarHeight()));
+		};
+		const up = () => {
+			window.removeEventListener('pointermove', move);
+			window.removeEventListener('pointerup', up);
+			window.removeEventListener('pointercancel', up);
+			persistRatio(ratioRef.current);
+		};
+		window.addEventListener('pointermove', move);
+		window.addEventListener('pointerup', up);
+		window.addEventListener('pointercancel', up);
+	};
+	const applyRatio = (next: number) => {
+		const clamped = clampSheetRatio(next);
+		setRatio(clamped);
+		persistRatio(clamped);
+	};
 	return createPortal(
-		<div role="dialog" aria-label="ミキサー" style={{position: 'fixed', left: 0, right: 0, top: 'var(--native-titlebar-height, 32px)', bottom: 0, zIndex: 2000, background: 'linear-gradient(to top, rgba(0,0,0,0.45), rgba(0,0,0,0) 70dvh)', display: 'flex', alignItems: 'flex-end', justifyContent: 'stretch', pointerEvents: 'none'}} data-flx="voice.studio2.mixer-overlay">
-			<style>{'@keyframes studio2-sheet-up{from{transform:translateY(24px);opacity:0.6}to{transform:translateY(0);opacity:1}}'}</style>
-			<div style={{width: '100%', maxHeight: 'min(70dvh, calc(100dvh - var(--native-titlebar-height, 32px) - 72px))', margin: 0, overflowY: 'auto', background: '#262628', color: '#d9d9d9', borderRadius: '12px 12px 0 0', borderTop: '1px solid rgba(255,255,255,0.18)', padding: '6px 12px 12px', boxSizing: 'border-box', boxShadow: '0 -12px 40px rgba(0,0,0,0.55)', animation: 'studio2-sheet-up 160ms ease-out', pointerEvents: 'auto'}} onClick={(e) => e.stopPropagation()} data-flx="voice.studio2.mixer-overlay.bottom-sheet">
-				<div aria-hidden style={{width: 44, height: 4, borderRadius: 2, background: '#6f6f6f', margin: '2px auto 6px'}} data-flx="voice.studio2.mixer-overlay.drag-handle" />
-				<div style={{display: 'flex', alignItems: 'center', height: 32}}>
+		<div role="dialog" aria-label="ミキサー" style={{position: 'fixed', left: 0, right: 0, top: 'var(--native-titlebar-height, 32px)', bottom: 0, zIndex: STUDIO_Z.mixer, background: `linear-gradient(to top, rgba(0,0,0,0.45), rgba(0,0,0,0) ${ratio * 100}dvh)`, display: 'flex', alignItems: 'flex-end', justifyContent: 'stretch', pointerEvents: 'none'}} data-flx="voice.studio2.mixer-overlay">
+			<style>{'@keyframes studio2-sheet-up{from{transform:translateY(24px);opacity:0.6}to{transform:translateY(0);opacity:1}} [data-flx="voice.studio2.mixer-overlay"],[data-flx="voice.studio2.plugin-popup"],[data-flx="voice.studio2.send-window"],[data-flx="voice.studio2.app-audio-picker"]{-webkit-app-region:no-drag}'}</style>
+			<div style={{width: '100%', height: `min(${ratio * 100}dvh, calc(100dvh - var(--native-titlebar-height, 32px)))`, margin: 0, display: 'flex', flexDirection: 'column', background: '#262628', color: '#d9d9d9', borderRadius: '12px 12px 0 0', borderTop: '1px solid rgba(255,255,255,0.18)', padding: '0 12px 12px', boxSizing: 'border-box', boxShadow: '0 -12px 40px rgba(0,0,0,0.55)', animation: 'studio2-sheet-up 160ms ease-out', pointerEvents: 'auto'}} onClick={(e) => e.stopPropagation()} data-flx="voice.studio2.mixer-overlay.bottom-sheet">
+				<div
+					role="slider"
+					aria-label="ミキサー表示比率（ドラッグで可変、ダブルクリックで全画面/70%切替）"
+					aria-valuemin={25}
+					aria-valuemax={97}
+					aria-valuenow={Math.round(ratio * 100)}
+					aria-valuetext={`${Math.round(ratio * 100)}%`}
+					tabIndex={0}
+					title="ドラッグで表示比率を変更（ダブルクリックで全画面/70%）"
+					onPointerDown={onHandlePointerDown}
+					onDoubleClick={() => applyRatio(toggleSheetRatio(ratioRef.current))}
+					onKeyDown={(event) => {
+						if (event.key === 'ArrowUp') { event.preventDefault(); applyRatio(ratioRef.current + 0.05); }
+						if (event.key === 'ArrowDown') { event.preventDefault(); applyRatio(ratioRef.current - 0.05); }
+						if (event.key === 'Home') { event.preventDefault(); applyRatio(0.97); }
+						if (event.key === 'End') { event.preventDefault(); applyRatio(0.7); }
+					}}
+					style={{flex: 'none', height: 18, margin: '0 -12px', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'ns-resize', touchAction: 'none'}}
+					data-flx="voice.studio2.mixer-overlay.drag-handle"
+				>
+					<div aria-hidden style={{width: 44, height: 4, borderRadius: 2, background: '#6f6f6f'}} />
+				</div>
+				<div style={{display: 'flex', alignItems: 'center', height: 32, flex: 'none'}}>
 					<strong style={{flex: 1}}>ミキサー</strong>
+					<span style={{color: '#9c9c9c', fontSize: 11, marginRight: 8}}>{Math.round(ratio * 100)}%</span>
 					<button type="button" aria-label="ミキサーを閉じる" title="閉じる (Esc)" onClick={onClose} style={{border: 'none', background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: 16}} data-flx="voice.studio2.mixer-overlay.close">✕</button>
 				</div>
-				<StudioPanel data-flx="voice.studio2.mixer-overlay.panel" />
+				<div style={{flex: 1, minHeight: 0, overflowY: 'auto'}} data-flx="voice.studio2.mixer-overlay.scroll">
+					<StudioPanel data-flx="voice.studio2.mixer-overlay.panel" />
+				</div>
 			</div>
 		</div>,
 		document.body,

@@ -63,7 +63,7 @@ test('share confirmation derives from real publish state on every surface', () =
 test('Discord mode portals out of UserArea stacking/inert/visibility confinement', () => {
 	const mode = read('fluxer_app/src/features/voice/studio2/DiscordMode.tsx');
 	assert.match(mode, /createPortal\(screen, document\.body\)/);
-	assert.match(mode, /zIndex: 900/);
+	assert.match(mode, /zIndex: STUDIO_Z\.discord/, 'Discord layer on the studio scale (add22), below settings modal');
 	assert.match(mode, /top: 'var\(--native-titlebar-height, 32px\)'/);
 	// Esc must not close the mode under any open modal (settings/share picker).
 	assert.match(mode, /e\.key === 'Escape' && !Modal\.hasModalOfModalType\('user-settings'\) && !Modal\.hasModalOpen\(\)/);

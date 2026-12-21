@@ -23,6 +23,7 @@ import {
 	type DiscordMentionLookup,
 } from './discordUiCore.mjs';
 import {loadStudioProfile, updateStudioProfile} from './engine';
+import {menuPlacement, STUDIO_Z} from './sheetCore.mjs';
 
 // Discord mode screen (CHECKLIST: モード自体の画面になる。設定画面止まりで
 // ない). Server rail / channel list / chat / member list, display names
@@ -971,7 +972,7 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 			<div
 				role="dialog"
 				aria-label="Discordモード"
-				style={{position: 'fixed', top: 'var(--native-titlebar-height, 32px)', left: 0, right: 0, bottom: 0, zIndex: 900, display: 'flex', background: 'var(--background-primary, #121214)', color: 'var(--text-primary)'}}
+				style={{position: 'fixed', top: 'var(--native-titlebar-height, 32px)', left: 0, right: 0, bottom: 0, zIndex: STUDIO_Z.discord, display: 'flex', background: 'var(--background-primary, #121214)', color: 'var(--text-primary)'}}
 				onClick={() => setMenu(null)}
 				data-flx="discord.mode"
 			>
@@ -1526,7 +1527,7 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 					</aside>
 				)}
 				{menu && (
-					<div role="menu" style={{position: 'fixed', left: menu.x, top: menu.y, zIndex: 1000, minWidth: 180, padding: 6, borderRadius: 8, background: 'var(--background-floating, #111214)', boxShadow: '0 8px 24px rgba(0,0,0,0.4)'}} data-flx="discord.mode.context-menu">
+					<div role="menu" style={{position: 'fixed', ...menuPlacement({left: menu.x, top: menu.y, bottom: menu.y, right: menu.x}, {width: 220, height: Math.min(420, 16 + menu.items.length * 32)}, {width: window.innerWidth, height: window.innerHeight}), zIndex: STUDIO_Z.discordMenu, width: 220, maxHeight: 420, overflowY: 'auto', padding: 6, borderRadius: 8, background: 'var(--background-floating, #111214)', boxShadow: '0 8px 24px rgba(0,0,0,0.4)'}} data-flx="discord.mode.context-menu">
 						{menu.items.map((item) => (
 							<button key={item.label} type="button" role="menuitem" onClick={() => {item.run(); setMenu(null);}} style={{display: 'block', width: '100%', textAlign: 'left', padding: '6px 8px', border: 'none', borderRadius: 4, background: 'transparent', color: 'inherit', cursor: 'pointer'}}>
 								{item.label}
@@ -1538,8 +1539,10 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 		);
 		// Portal out of UserArea: its stacking context (z-index wrapper),
 		// split-view visibility:hidden and modal inert background must not
-		// confine or hide this full-screen mode. Mixer (2000), modals
-		// (10000+) and share PiP (~9998) still layer above it.
+		// confine or hide this full-screen mode. Layer scale is STUDIO_Z
+		// (sheetCore): Discord 9000 < mixer 9500 < settings modal 10000,
+		// aligned with the app layer scale so app layers do not cover
+		// studio surfaces and intercept clicks (real-device NG).
 		return createPortal(screen, document.body);
 	},
 );

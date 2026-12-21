@@ -8,6 +8,7 @@ import type {Guild} from '@app/features/guild/models/Guild';
 import Guilds from '@app/features/guild/state/Guilds';
 import Permission from '@app/features/permissions/state/Permission';
 import {Link} from '@app/features/platform/components/router/RouterReact';
+import {ComponentBus} from '@app/features/platform/utils/ComponentBus';
 import {CheckboxItem} from '@app/features/ui/action_menu/ContextMenu';
 import {MenuGroup} from '@app/features/ui/action_menu/MenuGroup';
 import * as ContextMenuCommands from '@app/features/ui/commands/ContextMenuCommands';
@@ -207,6 +208,10 @@ const ResolvedVoiceConnectionStatusInner = observer(function ResolvedVoiceConnec
 		if (!isPrivateChannel) {
 			CompactVoiceCallHeight.setExpandedForKey(getGuildVoiceCallExpansionKey(channel.id), true);
 		}
+		// Explicit expand (never toggle): DM surfaces key expansion by
+		// call message id, which only the DM view knows, so ask it via
+		// the bus. Guild views honour the same explicit request.
+		ComponentBus.dispatch('COMPACT_VOICE_CALL_EXPANSION_TOGGLE', {channelId: channel.id, expanded: true});
 	};
 	return (
 		<div
