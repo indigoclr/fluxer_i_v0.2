@@ -12,9 +12,10 @@
 //   catch: plugin knob edits never saved and refreshPluginParams re-read
 //   defaults, so EQ/LIMITER never changed the sound, reopening the popup
 //   showed defaults again, track/fader/preamp edits and VST slot/state
-//   never persisted, and an inserted iGATE stayed at its default
-//   threshold -40dB / range -inf, gating normal mic level to silence
-//   (partner hears nothing, looks like minimum gain). Dev/virtual runs
+//   never persisted. (Retracted: this was once claimed to silence the
+//   mic via a default iGATE; io had not inserted iGATE and empty-profile
+//   defaults are unity — see add34. The storage defect itself stands
+//   for plugin/token persistence.) Dev/virtual runs
 //   keep window.localStorage, so this only reproduced on the real build.
 // - (3) After the user completes authorization in the plugin editor, the
 //   plugin asks the host to reload via IComponentHandler::

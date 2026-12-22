@@ -274,6 +274,34 @@ export type TrayActionPayload =
 			action: 'toggle-custom-css';
 	  };
 
+
+export interface DiscordVoiceMemberState {
+	userId: string;
+	channelId: string | null;
+	mute: boolean;
+	deaf: boolean;
+	selfMute: boolean;
+	selfDeaf: boolean;
+	suppress: boolean;
+	speaking: boolean;
+}
+
+export interface DiscordVoiceState {
+	phase: 'idle' | 'joining' | 'connected' | 'error';
+	guildId: string | null;
+	channelId: string | null;
+	selfId: string | null;
+	selfMute: boolean;
+	selfDeaf: boolean;
+	daveReady: boolean;
+	daveProtocolVersion: number;
+	members: Array<DiscordVoiceMemberState>;
+	txFrames: number;
+	rxFrames: number;
+	droppedFrames: number;
+	error: string | null;
+}
+
 export interface ElectronAPI {
 	platform: NodeJS.Platform;
 	buildChannel: BuildChannel;
@@ -457,6 +485,23 @@ export interface ElectronAPI {
 	accountEngine: AccountEngineRendererAPI;
 	otherPlatformTemplate: OtherPlatformTemplateAPI;
 	bootState?: DesktopBootStateAPI;
+	scanVst3Plugins?: () => Promise<Array<{name: string; path: string; classId: string; subCategories?: string; vendor?: string; shellName?: string; error?: string}>>;
+	vstInstantiate?: (args: {path: string; classId: string; channels: number; sampleRate?: number; componentState?: string | null; controllerState?: string | null}) => Promise<{instanceId: number; name: string; classId: string; latencySamples: number; inputChannels: number; outputChannels: number; hasEditor: boolean}>;
+	vstProcess?: (args: {instanceId: number; channels: number; buffer: ArrayBuffer}) => Promise<ArrayBuffer>;
+	vstOpenEditor?: (args: {instanceId: number; title: string}) => Promise<boolean>;
+	vstCloseEditor?: (args: {instanceId: number}) => Promise<boolean>;
+	vstGetState?: (args: {instanceId: number}) => Promise<{componentState: string | null; controllerState: string | null}>;
+	vstRestartFlags?: (args: {instanceId: number}) => Promise<number>;
+	vstDispose?: (args: {instanceId: number}) => Promise<boolean>;
+	discordApiRequest?: (req: {path: string; method?: string; token: string; body?: string}) => Promise<{status: number; body: unknown}>;
+	discordVoiceJoin?: (args: {token: string; guildId: string; channelId: string; selfMute?: boolean; selfDeaf?: boolean}) => Promise<DiscordVoiceState>;
+	discordVoiceLeave?: () => Promise<DiscordVoiceState>;
+	discordVoiceSetSelfState?: (args: {selfMute?: boolean; selfDeaf?: boolean}) => Promise<DiscordVoiceState>;
+	discordVoiceDisconnect?: () => Promise<DiscordVoiceState>;
+	discordVoiceGetState?: () => Promise<DiscordVoiceState>;
+	discordVoiceSendPcm?: (buffer: ArrayBuffer) => void;
+	onDiscordVoiceState?: (callback: (state: DiscordVoiceState) => void) => () => void;
+	onDiscordVoiceRecvPcm?: (callback: (frame: {userId: string; buffer: ArrayBuffer}) => void) => () => void;
 }
 
 export interface GlobalShortcutsPortalStatus {

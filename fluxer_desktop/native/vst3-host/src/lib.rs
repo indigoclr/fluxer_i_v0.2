@@ -608,6 +608,17 @@ pub fn instantiate(args: InstantiateArgs) -> Result<Vst3InstanceInfo> {
             }
         }
     }
+    // Documented order (08資料): controller initialize ->
+    // setComponentHandler -> IConnectionPoint connect both ways. The
+    // handler must be in place before connect so a restartComponent
+    // raised during connection (authorization state change) is not lost.
+    let edits = Arc::new(Mutex::new(Vec::new()));
+    let restart_flags = Arc::new(Mutex::new(0i32));
+    let handler = new_component_handler(edits.clone(), restart_flags.clone());
+    if !controller.is_null() {
+        let ctrl_vt = unsafe { controller_vtable(&controller) };
+        unsafe { ((*ctrl_vt).set_component_handler)(controller.0, handler as *mut c_void) };
+    }
     // Connect the two halves both ways when separated.
     let mut component_cp = ComPtr::null();
     let mut controller_cp = ComPtr::null();
@@ -620,13 +631,6 @@ pub fn instantiate(args: InstantiateArgs) -> Result<Vst3InstanceInfo> {
             let cp_vt2 = unsafe { *(controller_cp.0 as *const *const ConnectionPointIface) };
             unsafe { ((*cp_vt2).connect)(controller_cp.0, component_cp.0) };
         }
-    }
-    let edits = Arc::new(Mutex::new(Vec::new()));
-    let restart_flags = Arc::new(Mutex::new(0i32));
-    let handler = new_component_handler(edits.clone(), restart_flags.clone());
-    if !controller.is_null() {
-        let ctrl_vt = unsafe { controller_vtable(&controller) };
-        unsafe { ((*ctrl_vt).set_component_handler)(controller.0, handler as *mut c_void) };
     }
     // Bus arrangement negotiation: propose the strip layout for main buses,
     // keep aux/event buses at their declared layout; on refusal read the
@@ -768,7 +772,24 @@ pub fn instantiate(args: InstantiateArgs) -> Result<Vst3InstanceInfo> {
         latency_samples,
         input_channels: *input_buses.first().unwrap_or(&0),
         output_channels: *output_buses.first().unwrap_or(&0),
-        has_editor: !controller.is_null(),
+        // Probe, do not overclaim: a controller alone does not mean an
+        // editor exists (createView can return null). Create and release
+        // the view without attaching; the real editor is created again
+        // in open_editor.
+        has_editor: if controller.is_null() {
+            false
+        } else {
+            let ctrl_vt = unsafe { controller_vtable(&controller) };
+            let editor_name = CString::new("editor").unwrap();
+            let view_ptr =
+                unsafe { ((*ctrl_vt).create_view)(controller.0, editor_name.as_ptr()) };
+            if view_ptr.is_null() {
+                false
+            } else {
+                unsafe { release(view_ptr) };
+                true
+            }
+        },
     };
     let instance = Instance {
         factory,

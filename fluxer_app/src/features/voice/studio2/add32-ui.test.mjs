@@ -71,7 +71,7 @@ test('(2) 音声共有の出力選択が実捕捉へ届き、共有中にも変�
 	assert.match(panel, /refreshWindowsPlaybackDeviceListing/, 'ミキサー出力一覧もネイティブ');
 	const connect = engine.slice(engine.indexOf('async connectInputDevice'));
 	assert.match(
-		connect.slice(0, 2600),
+		connect.slice(0, 3400),
 		/captureSystemAudioStream\(null, endpointId \? \[endpointId\] : undefined\)/,
 		'engine共有出力が選択endpointを渡す',
 	);

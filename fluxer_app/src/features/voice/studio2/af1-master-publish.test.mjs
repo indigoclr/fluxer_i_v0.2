@@ -47,6 +47,6 @@ test('AF1-4 Masterは常時ステレオでpublishする(有効切替タイミン
 });
 
 test('AF1-5 パネルは通話中の実エンジン状態を表示し別捕捉しない', () => {
-	assert.match(panel, /studioEngine\.ensurePreview\(tracksRef\.current\)/);
+	assert.match(panel, /studioEngine\.acquirePreview\(tracksRef\.current\)/);
 	assert.match(eng, /get running/);
 });

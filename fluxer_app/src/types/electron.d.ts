@@ -261,6 +261,33 @@ interface DesktopLegacyHarvestAPI {
 	discard: () => Promise<void>;
 }
 
+export interface DiscordVoiceMemberState {
+	userId: string;
+	channelId: string | null;
+	mute: boolean;
+	deaf: boolean;
+	selfMute: boolean;
+	selfDeaf: boolean;
+	suppress: boolean;
+	speaking: boolean;
+}
+
+export interface DiscordVoiceState {
+	phase: 'idle' | 'joining' | 'connected' | 'error';
+	guildId: string | null;
+	channelId: string | null;
+	selfId: string | null;
+	selfMute: boolean;
+	selfDeaf: boolean;
+	daveReady: boolean;
+	daveProtocolVersion: number;
+	members: Array<DiscordVoiceMemberState>;
+	txFrames: number;
+	rxFrames: number;
+	droppedFrames: number;
+	error: string | null;
+}
+
 export interface ElectronAPI {
 	platform: 'darwin' | 'win32' | 'linux' | string;
 	buildChannel: 'stable' | 'canary' | 'development';
@@ -300,6 +327,14 @@ export interface ElectronAPI {
 	vstRestartFlags?(args: {instanceId: number}): Promise<number>;
 	vstDispose?(args: {instanceId: number}): Promise<boolean>;
 	discordApiRequest?(req: {path: string; method?: string; token: string; body?: string}): Promise<{status: number; body: unknown}>;
+	discordVoiceJoin?(args: {token: string; guildId: string; channelId: string; selfMute?: boolean; selfDeaf?: boolean}): Promise<DiscordVoiceState>;
+	discordVoiceLeave?(): Promise<DiscordVoiceState>;
+	discordVoiceSetSelfState?(args: {selfMute?: boolean; selfDeaf?: boolean}): Promise<DiscordVoiceState>;
+	discordVoiceDisconnect?(): Promise<DiscordVoiceState>;
+	discordVoiceGetState?(): Promise<DiscordVoiceState>;
+	discordVoiceSendPcm?(buffer: ArrayBuffer): void;
+	onDiscordVoiceState?(callback: (state: DiscordVoiceState) => void): () => void;
+	onDiscordVoiceRecvPcm?(callback: (frame: {userId: string; buffer: ArrayBuffer}) => void): () => void;
 	readThemeLocalFiles?(paths: Array<string>): Promise<Array<ThemeLocalFileReadResult>>;
 	clearThemeLocalFiles?(): Promise<void>;
 	importThemeDirectory?(): Promise<Array<ThemeDirectoryCssFile>>;

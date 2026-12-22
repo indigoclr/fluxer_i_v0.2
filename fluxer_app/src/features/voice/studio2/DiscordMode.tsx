@@ -45,6 +45,15 @@ import {
 	type DiscordInlineNode,
 	type DiscordMentionLookup,
 } from './discordUiCore.mjs';
+import {
+	disconnectDiscordVoice,
+	getDiscordVoiceState,
+	joinDiscordVoice,
+	leaveDiscordVoice,
+	setDiscordVoiceSelfState,
+	subscribeDiscordVoice,
+	type DiscordVoiceState,
+} from './discordVoice';
 import {loadStudioProfile, updateStudioProfile} from './engine';
 import {
 	loadDiscordSettings,
@@ -203,7 +212,7 @@ const channelGlyph = (type: number): string =>
 
 type DiscordView =
 	| {kind: 'chat'}
-	| {kind: 'call'; channelName: string}
+	| {kind: 'call'; channelName: string; channelId: string; guildId: string}
 	| {kind: 'memo'}
 	| {kind: 'threads'; forumName: string; threads: Array<Channel>};
 
@@ -560,6 +569,8 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 		memoRef.current = memo;
 		const [memoSaved, setMemoSaved] = useState(true);
 		const [status, setStatus] = useState(() => discordSession.status);
+		const [voiceState, setVoiceState] = useState<DiscordVoiceState>(() => getDiscordVoiceState());
+		useEffect(() => subscribeDiscordVoice(setVoiceState), []);
 		const [homeSelected, setHomeSelected] = useState(() => discordSession.homeSelected);
 		const [dmUsers, setDmUsers] = useState(() => discordSession.dmUsers);
 		const [dmConversations, setDmConversations] = useState(() => discordSession.dmConversations);
@@ -855,12 +866,34 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 			const seq = nextSeq();
 			setDmName(null);
 			if (isVoiceLikeType(c.type)) {
-				// 通話表示: voice/stage channel opens the full call screen.
-				// Discord voice transport is not implemented: the panel
-				// shows 未接続 and nothing is sent. The previous text chat is
-				// not left underneath (its draft could be sent by mistake).
-				setView({kind: 'call', channelName: c.name});
-				setStatus(`通話「${c.name}」を表示中（Discordボイス: 未接続）`);
+				// ボイス参加: clicking a voice/stage channel JOINS it
+				// (build32 NG: it only opened a call-shaped screen and
+				// showed 未接続). The transport lives in the desktop main
+				// process; Master OUT is sent, received audio plays on
+				// the standard device. Clicking the joined channel again
+				// just reopens the call screen.
+				const gid = c.guild_id ?? guildId;
+				if (!gid) {
+					setStatus('ボイス参加失敗: サーバーが特定できません');
+					return;
+				}
+				setView({kind: 'call', channelName: c.name, channelId: c.id, guildId: gid});
+				const currentVoice = getDiscordVoiceState();
+				if (currentVoice.phase === 'connected' && currentVoice.channelId === c.id && currentVoice.guildId === gid) {
+					setStatus(`通話「${c.name}」に参加中（Discordボイス接続済み）`);
+					return;
+				}
+				setStatus(`通話「${c.name}」へ参加中…`);
+				try {
+					const joined = await joinDiscordVoice({token: currentToken(), guildId: gid, channelId: c.id});
+					setStatus(
+						joined.phase === 'connected'
+							? `通話「${c.name}」に参加しました（送信はMaster OUT、受信は標準再生デバイス）`
+							: `通話「${c.name}」: ${joined.error ?? joined.phase}`,
+					);
+				} catch (e) {
+					setStatus(`ボイス参加失敗: ${e instanceof Error ? e.message : String(e)}`);
+				}
 				return;
 			}
 			if (isForumLikeType(c.type)) {
@@ -1338,6 +1371,7 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 		};
 
 		const disconnect = () => {
+			void disconnectDiscordVoice();
 			nextSeq();
 			discordSession.connected = false;
 			setGuilds([]); setGuildId(null); setChannels([]); setChannelId(null);
@@ -1637,7 +1671,15 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 								{avatarImg(selfUser, 32)}
 								<span style={{minWidth: 0}}>
 									<span style={{display: 'block', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', fontWeight: 600}}>{userDisplayName(selfUser)}</span>
-									<span style={{display: 'block', fontSize: 11, color: 'var(--text-chat-muted)'}}>Discordボイス: 未接続</span>
+									<span style={{display: 'block', fontSize: 11, color: 'var(--text-chat-muted)'}} data-flx="discord.mode.user-panel.voice-state">
+									{voiceState.phase === 'connected'
+										? `Discordボイス: 接続済み${voiceState.selfMute ? '（ミュート）' : ''}${voiceState.selfDeaf ? '（デフン）' : ''}`
+										: voiceState.phase === 'joining'
+											? 'Discordボイス: 参加中…'
+											: voiceState.phase === 'error'
+												? `Discordボイス: ${voiceState.error ?? 'エラー'}`
+												: 'Discordボイス: 未接続'}
+								</span>
 								</span>
 							</span>
 						) : (
@@ -1740,8 +1782,44 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 					{view.kind === 'call' ? (
 						<div style={{flex: 1, overflowY: 'auto', padding: 24, display: 'flex', flexDirection: 'column', gap: 16, background: 'var(--background-secondary)'}} data-flx="discord.mode.call-panel">
 							<strong style={{fontSize: 20}}>通話: {view.channelName}</strong>
-							<div style={{color: 'var(--text-chat-muted)', fontSize: 13}}>
-								Discordボイス: 未接続（音声送受信は未実装で、何も送信されていません）。メンバーは右欄からDM・移動・サーバーミュートを操作できます。共有は現在のFluxer通話へ送信され、状態は実際の送信状態で表示します。
+							<div style={{color: 'var(--text-chat-muted)', fontSize: 13}} data-flx="discord.mode.call-panel.voice-state">
+								{voiceState.phase === 'connected' && voiceState.channelId === view.channelId
+									? `Discordボイス: 接続済み（送信はMaster OUTのみ、受信は標準再生デバイス、DAVE E2EE ${voiceState.daveReady ? '有効' : '鍵交換中'}）。メンバーは右欄からDM・移動・サーバーミュートを操作できます。`
+									: voiceState.phase === 'joining'
+										? 'Discordボイス: 参加中…（ゲートウェイ→ボイスサーバー→UDPの順に接続しています）'
+										: voiceState.phase === 'error'
+											? `Discordボイス参加失敗: ${voiceState.error ?? '不明なエラー'}`
+											: 'Discordボイス: 未接続（チャンネルをクリックすると参加します）'}
+							</div>
+							<div style={{display: 'flex', gap: 8, flexWrap: 'wrap'}} data-flx="discord.mode.call-panel.voice-controls">
+								<button type="button" aria-pressed={voiceState.selfMute} onClick={() => void setDiscordVoiceSelfState({selfMute: !voiceState.selfMute})} style={{minHeight: 44, padding: '8px 16px', borderRadius: 8, border: '1px solid var(--background-modifier-accent)', cursor: 'pointer', background: voiceState.selfMute ? 'var(--status-danger)' : 'var(--background-secondary-lighter)', color: voiceState.selfMute ? 'var(--text-on-brand-primary)' : 'inherit', fontWeight: 700}} data-flx="discord.mode.call-panel.self-mute">
+									{voiceState.selfMute ? 'ミュート解除' : 'ミュート'}
+								</button>
+								<button type="button" aria-pressed={voiceState.selfDeaf} onClick={() => void setDiscordVoiceSelfState({selfDeaf: !voiceState.selfDeaf})} style={{minHeight: 44, padding: '8px 16px', borderRadius: 8, border: '1px solid var(--background-modifier-accent)', cursor: 'pointer', background: voiceState.selfDeaf ? 'var(--status-danger)' : 'var(--background-secondary-lighter)', color: voiceState.selfDeaf ? 'var(--text-on-brand-primary)' : 'inherit', fontWeight: 700}} data-flx="discord.mode.call-panel.self-deafen">
+									{voiceState.selfDeaf ? 'デフン解除' : 'デフン'}
+								</button>
+								<button type="button" disabled={voiceState.phase !== 'connected' && voiceState.phase !== 'joining'} onClick={() => { void leaveDiscordVoice(); setStatus('ボイスチャンネルから退出しました'); }} style={{minHeight: 44, padding: '8px 16px', borderRadius: 8, border: 'none', cursor: 'pointer', background: 'var(--status-danger)', color: 'var(--text-on-brand-primary)', fontWeight: 700}} data-flx="discord.mode.call-panel.leave-voice">
+									通話から退出
+								</button>
+							</div>
+							<div>
+								<div style={{fontSize: 12, fontWeight: 700, color: 'var(--text-chat-muted)', marginBottom: 8}}>ボイス参加中</div>
+								<div style={{display: 'flex', gap: 8, flexWrap: 'wrap'}} data-flx="discord.mode.call-panel.voice-members">
+									{voiceState.members.map((vm) => {
+										const member = members.find((m) => m.user.id === vm.userId);
+										const label = member ? displayNameOf(member) : vm.userId === voiceState.selfId && selfUser ? userDisplayName(selfUser) : 'メンバー';
+										return (
+											<span key={vm.userId} style={{display: 'flex', alignItems: 'center', gap: 6, padding: '6px 10px', borderRadius: 8, border: vm.speaking ? '2px solid var(--status-online, #23a55a)' : '1px solid var(--background-modifier-accent)', background: 'var(--background-secondary-lighter)'}} data-flx="discord.mode.call-panel.voice-member">
+												{member ? avatarImg(member.user, 20) : null}
+												{label}
+												{vm.mute ? '（サーバーミュート）' : vm.selfMute ? '（ミュート）' : ''}
+												{vm.deaf ? '（サーバーデフン）' : vm.selfDeaf ? '（デフン）' : ''}
+												{vm.speaking ? ' ●発話中' : ''}
+											</span>
+										);
+									})}
+									{voiceState.members.length === 0 && <span style={{color: 'var(--text-chat-muted)', fontSize: 13}}>参加者はまだ表示されていません</span>}
+								</div>
 							</div>
 							<div
 								role="status"

@@ -92,6 +92,8 @@ const electronExternals = [
 	'@fluxer/hardware-encoder',
 	'@fluxer/webauthn',
 	'@fluxer/vst3-host',
+	'@snazzah/davey',
+	'opusscript',
 	'hunspell-asm',
 ];
 class UnsupportedDesktopBuildArgumentError extends Error {

@@ -25,7 +25,7 @@ test('mixer is always in path: no enable/disable concept or bypass anywhere', ()
 	assert.match(processor, /this\.mixer\.masterOut\.connect\(this\.destination\)/);
 	assert.match(processor, /setMixerOwnsInputVolume\(true\)/);
 	// Panel auto-starts the preview graph; app audio is never disabled by an engine toggle.
-	assert.match(panel, /studioEngine\.ensurePreview\(tracksRef\.current\)/);
+	assert.match(panel, /studioEngine\.acquirePreview\(tracksRef\.current\)/);
 	assert.doesNotMatch(panel, /disabled=\{!engineOn\}/);
 });
 

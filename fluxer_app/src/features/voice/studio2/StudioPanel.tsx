@@ -14,6 +14,7 @@ import {
 	METER_INTERVAL_MS,
 	normalizeSends,
 	resolveMicPreampPercent,
+	sanitizeSavedTrack,
 	stripMicPreampForSave,
 	updatePeakHold,
 	updateStudioProfile,
@@ -212,7 +213,7 @@ async function refreshAudioDevices(): Promise<void> {
 		// Drop default/communications aliases + exact repeats (io build31:
 		// 入力デバイス重複); same-label distinct devices stay.
 		deviceCache = dedupeAudioDevices(devices)
-			.filter((d) => d.kind === 'audioinput' || d.kind === 'audiooutput')
+			.filter((d) => (d.kind === 'audioinput' || d.kind === 'audiooutput') && d.deviceId !== '')
 			.map((d, i) => ({
 				kind: d.kind,
 				value: `device:${d.kind}:${d.deviceId}`,
@@ -267,18 +268,21 @@ function loadTracks(): Array<TrackState> {
 		if (!Array.isArray(parsed.tracks)) return withMicPreamp(defaultTracks());
 		const defaults = defaultTracks();
 		return defaults.map((fallback) => {
-			const saved = (parsed.tracks as Array<Partial<TrackState>>).find((t) => t.id === fallback.id);
+			const saved = (parsed.tracks as Array<Partial<TrackState>>).find(
+				(t) => t && typeof t === 'object' && t.id === fallback.id,
+			);
 			if (!saved) return fallback;
-			const savedClean = Object.fromEntries(
-				Object.entries(saved).filter(([key]) => key in fallback),
-			) as Partial<TrackState>;
+			// Same type/range validation as the engine loader: a
+			// semantically corrupt saved value must not bypass it via
+			// the panel store and re-apply to the publish graph.
+			const savedClean = sanitizeSavedTrack(saved as never, fallback as never) as Partial<TrackState>;
 			return {
 				...fallback,
 				...savedClean,
 				id: fallback.id,
 				kind: fallback.kind,
-				inputPreampPercent: resolveMicPreampPercent(fallback.kind, saved.inputPreampPercent, VoiceSettings.getInputVolume()),
-				inserts: emptyInserts().map((slot, i) => ({...slot, ...(saved.inserts?.[i] ?? {})})),
+				inputPreampPercent: resolveMicPreampPercent(fallback.kind, savedClean.inputPreampPercent, VoiceSettings.getInputVolume()),
+				inserts: emptyInserts().map((slot, i) => { const ins = Array.isArray(saved.inserts) ? saved.inserts[i] : undefined; return ins && typeof ins === 'object' && typeof ins.plugin === 'string' ? {...slot, ...ins, bypassed: typeof ins.bypassed === 'boolean' ? ins.bypassed : slot.bypassed} : slot; }),
 				// Legacy single-send keys (sendToBusDb/sendBypassBus) migrate
 				// to slot A inside normalizeSends; the current-shape filter
 				// above drops the old keys from the saved profile.
@@ -290,11 +294,11 @@ function loadTracks(): Array<TrackState> {
 	}
 }
 
-function saveTracks(tracks: Array<TrackState>): void {
+function saveTracks(tracks: Array<TrackState>): boolean {
 	// Shared profile updater: never clobbers Discord token / plugin params,
 	// and never erases VST state saved by the engine after this panel's
 	// state was loaded (fader move must not delete plugin state).
-	updateStudioProfile((profile) => {
+	return updateStudioProfile((profile) => {
 		const existingTracks = Array.isArray(profile.tracks) ? (profile.tracks as Array<TrackState>) : [];
 		const merged = tracks.map((track) => {
 			const existing = existingTracks.find((t) => t.id === track.id);
@@ -1176,7 +1180,7 @@ const TrackStrip: React.FC<TrackStripProps> = ({
 						type="button"
 						aria-label={`${track.name} アプリ音声を選択`}
 						title="アプリ音声を選択"
-						onClick={() => { set({inputSource: 'アプリ音声（ステレオ）'}); onRequestAppAudio?.(); }}
+						onClick={() => { onRequestAppAudio?.(); }}
 						style={{display: 'block', width: '100%', height: 20, marginBottom: 2, padding: '0 4px', border: 'none', borderRadius: 2, background: '#3a3a3d', color: '#e2e2e2', fontSize: 10, cursor: 'pointer', whiteSpace: 'nowrap'}}
 						data-flx={`voice.studio2.strip.${track.id}.input.app-picker`}
 					>
@@ -1192,12 +1196,28 @@ const TrackStrip: React.FC<TrackStripProps> = ({
 						style={{...selectStyle, flex: 1, minWidth: 0}}
 						value={track.inputSource}
 						onChange={(event) => {
-							set({inputSource: event.target.value});
 							if (event.target.value === 'アプリ音声（ステレオ）') {
-								// Selection screen first: bare capture has no picker
-								// and returns no audio on desktop (real-device NG).
+								// Do not persist app-audio as the input source
+								// until a pick actually connects: cancelling
+								// the picker keeps the previous source and
+								// its live connection intact. Selection screen
+								// first: bare capture has no picker and returns
+								// no audio on desktop (real-device NG).
 								onRequestAppAudio?.();
+							} else if (event.target.value.startsWith('device:') || event.target.value === 'マイク（モノラル）') {
+								// Persist only after the device actually
+								// connects (same rule as app-audio): saving
+								// a gone/expired device first orphaned the
+								// input on the next launch. Failure keeps
+								// the previous source and surfaces the error.
+								const nextSource = event.target.value;
+								void studioEngine.connectInputDevice(track.kind, nextSource)
+									.then(() => set({inputSource: nextSource}))
+									.catch((e: unknown) => {
+										studioEngine.lastError = `入力デバイス接続失敗: ${e instanceof Error ? e.message : String(e)}`;
+									});
 							} else {
+								set({inputSource: event.target.value});
 								void studioEngine.connectInputDevice(track.kind, event.target.value).catch(() => {});
 							}
 						}}
@@ -2305,7 +2325,7 @@ const SendWindow: React.FC<{
 // armed native capture path. On web there is no source list, so the
 // button hands off to the browser picker instead.
 interface AppAudioSource {id: string; name: string; thumbnailDataUrl?: string; appIconDataUrl?: string}
-const AppAudioPicker: React.FC<{onClose: () => void}> = ({onClose}) => {
+const AppAudioPicker: React.FC<{onClose: () => void; onConnected?: () => void}> = ({onClose, onConnected}) => {
 	const [sources, setSources] = useState<Array<AppAudioSource> | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [pendingId, setPendingId] = useState<string | null>(null);
@@ -2336,6 +2356,8 @@ const AppAudioPicker: React.FC<{onClose: () => void}> = ({onClose}) => {
 		try {
 			await studioEngine.connectAppAudio(source ? source.id : null);
 			if (chooseToken.current === token) {
+				// Only a successful connect becomes the saved input source.
+				onConnected?.();
 				onClose();
 			}
 			// Cancelled while connecting: cancelAppAudioConnect already
@@ -2395,7 +2417,7 @@ let tracksStore: SharedStore<Array<TrackState>> | null = null;
 function getTracksStore(): SharedStore<Array<TrackState>> {
 	if (!tracksStore) {
 		tracksStore = createSharedStore<Array<TrackState>>(loadTracks(), (next) => {
-			saveTracks(next);
+			if (!saveTracks(next)) studioEngine.lastError = 'ミキサー設定の保存に失敗しました（再起動で戻る可能性があります）';
 			studioEngine.applyConfigs(next);
 		});
 	}
@@ -2422,7 +2444,19 @@ export const StudioPanel: React.FC = () => {
 	useEffect(() => {
 		// ミキサーは常に経由する: パネル表示時にプレビューグラフを自動構築し
 		// (通話中はpublishグラフへ即時反映)、有効/無効操作は存在しない。
-		void studioEngine.ensurePreview(tracksRef.current).then(() => setModeTick((t) => t + 1));
+		// Re-read the profile on open: the singleton store must not
+		// overwrite newer external writes with stale tracks.
+		const fresh = loadTracks();
+		if (JSON.stringify(fresh) !== JSON.stringify(tracksRef.current)) {
+			getTracksStore().set(fresh);
+			tracksRef.current = fresh;
+		}
+		void studioEngine.acquirePreview(tracksRef.current)
+			.then(() => setModeTick((t) => t + 1))
+			.catch((e: unknown) => {
+				studioEngine.lastError = e instanceof Error ? e.message : String(e);
+			});
+		return () => studioEngine.releasePreview();
 	}, []);
 	useEffect(() => {
 		// Meter refresh fixed at 30 FPS; peak hold is Pro Tools Infinite
@@ -2461,10 +2495,12 @@ export const StudioPanel: React.FC = () => {
 		() =>
 			VoiceSettings.subscribe(() => {
 				const inputVolume = VoiceSettings.getInputVolume();
-				getTracksStore().set(getTracksStore().get().map((t) =>
-					t.kind === 'fixed-mono' && t.inputPreampPercent !== inputVolume
-						? {...t, inputPreampPercent: inputVolume}
-						: t,
+				const current = getTracksStore().get();
+				// Unrelated voice-setting changes must not rewrite the
+				// profile / reapply configs: only a real volume change.
+				if (!current.some((t) => t.kind === 'fixed-mono' && t.inputPreampPercent !== inputVolume)) return;
+				getTracksStore().set(current.map((t) =>
+					t.kind === 'fixed-mono' ? {...t, inputPreampPercent: inputVolume} : t,
 				));
 			}),
 		[],
@@ -2532,7 +2568,13 @@ export const StudioPanel: React.FC = () => {
 				))}
 			</div>
 			{/* Plugin editors are popups opened from insert slots (not inline). */}
-			{appAudioPickerOpen && <AppAudioPicker onClose={() => setAppAudioPickerOpen(false)} data-flx="voice.studio2.panel.app-audio-picker" />}
+			{appAudioPickerOpen && (
+				<AppAudioPicker
+					onClose={() => setAppAudioPickerOpen(false)}
+					onConnected={() => setTracks((prev) => prev.map((t) => (t.kind === 'extra-stereo' ? {...t, inputSource: 'アプリ音声（ステレオ）'} : t)))}
+					data-flx="voice.studio2.panel.app-audio-picker"
+				/>
+			)}
 		</div>
 	);
 };
@@ -2554,9 +2596,10 @@ export const StudioMixerOverlay: React.FC<{onClose: () => void}> = ({onClose}) =
 	const ratioRef = useRef(ratio);
 	ratioRef.current = ratio;
 	const persistRatio = (next: number) => {
-		updateStudioProfile((profile) => {
+		const ok = updateStudioProfile((profile) => {
 			profile.mixerSheetRatio = clampSheetRatio(next);
 		});
+		if (!ok) studioEngine.lastError = 'ミキサー比率の保存に失敗しました';
 	};
 	useEscapeLayer(true, onClose);
 	const titlebarHeight = () =>

@@ -70,7 +70,16 @@ function loadHost(): Vst3HostModule {
 	if (hostModule === undefined) {
 		try {
 			hostModule = requireModule('@fluxer/vst3-host') as Vst3HostModule;
-			if (!hostModule.enumerateClasses || !hostModule.instantiate || !hostModule.processBlock) {
+			if (
+				!hostModule.enumerateClasses ||
+				!hostModule.instantiate ||
+				!hostModule.processBlock ||
+				!hostModule.openEditor ||
+				!hostModule.closeEditor ||
+				!hostModule.getState ||
+				!hostModule.restartFlags ||
+				!hostModule.dispose
+			) {
 				hostLoadError = 'VST3ホストのネイティブモジュールが不完全です';
 				hostModule = null;
 			}
@@ -243,7 +252,10 @@ export function registerVst3ScanHandlers(): void {
 	});
 	ipcMain.handle('vst3-restart-flags', async (_event, args: {instanceId: number}) => {
 		const host = loadHost();
-		return host.restartFlags ? host.restartFlags(assertInstanceId(args?.instanceId)) : 0;
+		// Never report 0 for a missing export: that silently disables the
+		// restartComponent re-instantiation that completes authorization.
+		if (!host.restartFlags) throw new Error('VST3ホストにrestartFlagsがありません（配布経路の欠落）');
+		return host.restartFlags(assertInstanceId(args?.instanceId));
 	});
 	ipcMain.handle('vst3-dispose', async (_event, args: {instanceId: number}) => {
 		const host = loadHost();

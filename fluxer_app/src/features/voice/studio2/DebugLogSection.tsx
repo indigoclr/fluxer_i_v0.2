@@ -61,14 +61,19 @@ function buildReport(): string {
 	lines.push(
 		`接続状態（実測）: ミキサーエンジン=${studioEngine.running ? `稼働中(${studioEngine.mode ?? '?'})` : '停止中'} ` +
 			`Fluxer通話=${MediaEngine.connected ? '接続中' : '未接続'} ` +
-			`画面・音声共有=${sharing ? '共有中' : '未共有'} Discordボイス=未接続（送受信未実装）`,
+			`画面・音声共有=${sharing ? '共有中' : '未共有'} Discordボイス=モード内実状態表示`,
 	);
 	const error = studioEngine.lastError ?? getLastDebugError();
 	lines.push(
 		`受信（実測）: Fluxer通話参加者=${Object.keys(MediaEngine.participants).length}人 ` +
-			`画面共有音声=${sharing ? '共有中' : '未共有'} Discord受信=未接続（送受信未実装）`,
+			`画面共有音声=${sharing ? '共有中' : '未共有'} Discord受信=モード内実状態表示`,
 	);
 	lines.push(`エラー実測: ${error ?? '記録なし（エンジン・行動ログともエラー未記録）'}`);
+	const txDb = studioEngine.txGainDb();
+	lines.push(
+		`送信ゲイン実効（無挿入チェーン）: ${Number.isFinite(txDb) ? `${txDb.toFixed(1)}dB` : '無音'} ` +
+			'（緑発話表示はRMS0.0003=-70dBFSで点灯するため、実効-20dB未満では緑でも相手に聴こえない）',
+	);
 	lines.push('PTT: 右Ctrl（ControlRight）初期割当');
 	for (const cfg of configs) {
 		const saved = (profile.tracks ?? []).find((t) => t.id === cfg.id);

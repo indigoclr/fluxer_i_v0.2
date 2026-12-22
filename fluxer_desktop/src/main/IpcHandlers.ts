@@ -91,6 +91,7 @@ import {
 } from '@electron/main/TabsViewLookup';
 import {registerThemeLocalFileHandlers} from '@electron/main/ThemeLocalFiles';
 import {registerDiscordApiHandlers} from '@electron/main/DiscordApiProxy';
+import {registerDiscordVoiceHandlers} from '@electron/main/DiscordVoice';
 import {registerVst3ScanHandlers} from '@electron/main/Vst3Scan';
 import {downloadTrackedFile, registerTrackedDownloadsIpcHandlers} from '@electron/main/TrackedDownloads';
 import {
@@ -432,6 +433,7 @@ export function registerIpcHandlers(): void {
 	registerThemeLocalFileHandlers(getMainWindow);
 	registerVst3ScanHandlers();
 	registerDiscordApiHandlers();
+	registerDiscordVoiceHandlers();
 	ipcMain.handle('desktop-window-behavior-set', (_event, settings: unknown): DesktopWindowBehaviorSettings => {
 		const nextSettings = setDesktopWindowBehaviorSettings(normalizeDesktopWindowBehaviorUpdate(settings));
 		applyDesktopWindowBehaviorSettings();

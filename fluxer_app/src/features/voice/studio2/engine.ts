@@ -23,6 +23,7 @@ import {getElectronAPI} from '@app/features/ui/utils/NativeUtils';
 import VoiceSettings from '@app/features/voice/state/VoiceSettings';
 import {captureAppAudioStream, captureSystemAudioStream} from '@app/features/voice/utils/AppAudioCapture';
 import {SafetyValve, sampleRateGuard} from './core.mjs';
+import {recordDebugAction} from './debugLogger';
 
 export interface EngineTrackConfig {
 	id: string;
@@ -79,8 +80,10 @@ export const STUDIO_PROFILE_STORAGE_KEY = 'studio2-profile-v1';
 // directly, so in the shipped build every profile read returned {} and
 // every write threw into the catches below: plugin params, tracks and VST
 // slot/state never persisted and refreshPluginParams re-read defaults
-// (knobs inaudible, popup reopened at defaults, an inserted iGATE stayed
-// at threshold -40dB/range -inf and gated the mic to silence). Dev and
+// (knobs inaudible, popup reopened at defaults). NOTE: the earlier
+// claim that this silenced the mic via a default iGATE was retracted
+// (io: iGATE was not inserted; empty-profile defaults are unity and
+// the audio-proof run correlates 1.0). Dev and
 // virtual runs keep the window property, so it only failed on real builds.
 function studioStorage(): Storage {
 	const storage = getProtectedLocalStorage();
@@ -93,12 +96,14 @@ export const STUDIO_PROFILE_QUARANTINE_KEY = 'studio2-profile-v1-corrupt-backup'
 // storage quota blocks a profile write, never the profile itself.
 const DEBUG_LOG_STORAGE_KEY = 'studio2-debug-log-v1';
 export let lastStudioProfileWriteError: string | null = null;
+let lastStudioProfileCorrupt = false;
+export function studioProfileCorruptDetected(): boolean { return lastStudioProfileCorrupt; }
 
 function quarantineCorruptStudioProfile(raw: string): void {
 	try {
-		if (!studioStorage().getItem(STUDIO_PROFILE_QUARANTINE_KEY)) {
-			studioStorage().setItem(STUDIO_PROFILE_QUARANTINE_KEY, raw);
-		}
+		// Latest corrupt bytes win: keeping only the first corruption
+		// hid every later one.
+		studioStorage().setItem(STUDIO_PROFILE_QUARANTINE_KEY, raw);
 	} catch {
 		// Quarantine is best-effort; recovery of the live profile wins.
 	}
@@ -109,8 +114,14 @@ export function loadStudioProfile(): StudioProfile {
 		const raw = studioStorage().getItem(STUDIO_PROFILE_STORAGE_KEY);
 		if (!raw) return {};
 		const parsed = JSON.parse(raw) as unknown;
-		return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as StudioProfile) : {};
+		if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+			lastStudioProfileCorrupt = false;
+			return parsed as StudioProfile;
+		}
+		lastStudioProfileCorrupt = true;
+		return {};
 	} catch {
+		lastStudioProfileCorrupt = true;
 		return {};
 	}
 }
@@ -138,7 +149,13 @@ export function updateStudioProfile(mutator: (profile: StudioProfile) => void): 
 		lastStudioProfileWriteError = error instanceof Error ? error.message : String(error);
 		return false;
 	}
-	const serialized = JSON.stringify(profile);
+	let serialized: string;
+	try {
+		serialized = JSON.stringify(profile);
+	} catch (error) {
+		lastStudioProfileWriteError = error instanceof Error ? error.message : String(error);
+		return false;
+	}
 	try {
 		studioStorage().setItem(STUDIO_PROFILE_STORAGE_KEY, serialized);
 	} catch {
@@ -379,13 +396,68 @@ export function stripMicPreampForSave<T extends {id: string; inputPreampPercent?
 // [mic-preamp-pure:end]
 
 // ソロ: いずれかがソロなら、ソロでない非Masterは無音。ミュートは常に優先。
-export function effectiveAudible(tracks: Array<EngineTrackConfig>, track: EngineTrackConfig): boolean {
+export function effectiveAudible(
+	tracks: Array<EngineTrackConfig>,
+	track: EngineTrackConfig,
+	monitorSoloBypass = false,
+): boolean {
 	if (track.off) return false;
 	if (track.muted) return false;
 	if (track.kind === 'master') return true;
 	const anySolo = tracks.some((t) => t.soloed && !t.off && t.kind !== 'master');
-	return !anySolo || track.soloed || track.soloSafe === true || track.monitor === true;
+	// Monitor (I) is a preview concept: it must not bypass solo on
+	// the publish/TX path.
+	return !anySolo || track.soloed || track.soloSafe === true || (monitorSoloBypass && track.monitor === true);
 }
+
+// Effective mic transmit gain (dB) of the visible chain with NO
+// inserts: inputVolume preamp -> fixed fader -> (Bus fader when routed
+// to Bus) -> Master fader. -Infinity when any stage mutes/off/solo-
+// blocks the mic. The green speaking indicator lights at RMS 0.0003
+// (-70dBFS), far below audibility, so a minimized chain still lights
+// green on the opponent side while no voice is heard (io build32:
+// green but inaudible, no plugins inserted). This value is surfaced
+// and recorded so the minimized stage is named, never silent.
+export function effectiveMicTxGainDb(
+	configs: Array<EngineTrackConfig>,
+	inputVolumePercent: number,
+	safetyMuted = false,
+): number {
+	const fixed = configs.find((c) => c.kind === 'fixed-mono');
+	const master = configs.find((c) => c.kind === 'master');
+	if (!fixed || !master || safetyMuted) return -Infinity;
+	if (!effectiveAudible(configs, master)) return -Infinity;
+	const preamp = Math.min(200, Math.max(0, inputVolumePercent)) / 100;
+	if (preamp <= 0) return -Infinity;
+	const preampDb = 20 * Math.log10(preamp);
+	const bus = configs.find((c) => c.kind === 'bus');
+	const candidates: Array<number> = [];
+	if (fixed.outputDest === 'Bus') {
+		if (bus && effectiveAudible(configs, bus)) {
+			candidates.push(preampDb + fixed.faderDb + bus.faderDb + master.faderDb);
+		}
+	} else {
+		candidates.push(preampDb + fixed.faderDb + master.faderDb);
+	}
+	// Send paths reach Bus->Master too: pre-fader sends bypass
+	// fader/mute/solo, post-fader sends follow the audible chain.
+	// The effective TX gain is the loudest live path, never a
+	// direct-only value that calls an audible send silent.
+	if (bus && effectiveAudible(configs, bus) && !fixed.off) {
+		for (const slot of normalizeSends(fixed.sends)) {
+			const tap = sendTapPoint(slot, fixed.kind);
+			if (!tap || slot.muted) continue;
+			if (tap === 'post' && !effectiveAudible(configs, fixed)) continue;
+			candidates.push(
+				preampDb + (tap === 'post' ? fixed.faderDb : 0) + slot.levelDb + bus.faderDb + master.faderDb,
+			);
+		}
+	}
+	return candidates.length ? Math.max(...candidates) : -Infinity;
+}
+// Below this, normal speech (RMS ~-26dBFS) lands under the audible
+// band while still lighting the green speaking indicator.
+export const TX_GAIN_WARN_DB = -20;
 
 const defaultTrack = (id: string, kind: EngineTrackConfig['kind']): EngineTrackConfig => ({
 	id,
@@ -417,6 +489,56 @@ export function defaultStudioTrackConfigs(): Array<EngineTrackConfig> {
 	];
 }
 
+// Semantically corrupt saved values must never silently mute/minimize
+// or crash graph construction (diff-report follow-up, real-signal
+// proof evidence/diff-report.json): muted:"false" (truthy string)
+// silenced the mic, faderDb:"-40" minimized it green-but-inaudible,
+// pan:"left" threw on AudioParam. Only correctly-typed, in-range
+// values survive load; anything else falls back to the unity default.
+export function sanitizeSavedTrack(
+	saved: Partial<EngineTrackConfig>,
+	fallback: EngineTrackConfig,
+): Partial<EngineTrackConfig> {
+	const num = (v: unknown, lo: number, hi: number): number | undefined =>
+		typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : undefined;
+	const bool = (v: unknown): boolean | undefined => (typeof v === 'boolean' ? v : undefined);
+	const out: Partial<EngineTrackConfig> = {};
+	const faderDb = num(saved.faderDb, -60, 12);
+	if (faderDb !== undefined) out.faderDb = faderDb;
+	const pan = num(saved.pan, -50, 50);
+	if (pan !== undefined) out.pan = pan;
+	const panLeft = num(saved.panLeft, -50, 50);
+	if (panLeft !== undefined) out.panLeft = panLeft;
+	const panRight = num(saved.panRight, -50, 50);
+	if (panRight !== undefined) out.panRight = panRight;
+	const preamp = num(saved.inputPreampPercent, 0, 200);
+	if (preamp !== undefined && fallback.kind === 'extra-stereo') out.inputPreampPercent = preamp;
+	for (const key of ['muted', 'soloed', 'soloSafe', 'off', 'monitor'] as const) {
+		const v = bool(saved[key]);
+		if (v !== undefined) out[key] = v;
+	}
+	if (typeof saved.inputSource === 'string') {
+		// An empty device id (pre-permission enumeration) can never
+		// connect; a saved one must not orphan the track input.
+		// default/communications aliases are the default mic itself
+		// and dedupe removes them from the list, so normalize the
+		// fixed track back to the default-mic label.
+		const dev = /^device:(audioinput|audiooutput):(.*)$/.exec(saved.inputSource);
+		if (!dev) out.inputSource = saved.inputSource;
+		else if (dev[2] !== '') {
+			out.inputSource =
+				fallback.kind === 'fixed-mono' && dev[1] === 'audioinput' &&
+				(dev[2] === 'default' || dev[2] === 'communications')
+					? 'マイク（モノラル）'
+					: saved.inputSource;
+		}
+	}
+	if (saved.outputDest === 'Master' || saved.outputDest === 'Bus' || saved.outputDest === 'Master OUT') {
+		out.outputDest = saved.outputDest;
+	}
+	return out;
+}
+
 // パネルと同一プロファイル(localStorage)から設定を読む。無ければ既定(unity)。
 export function loadStudioTrackConfigs(): Array<EngineTrackConfig> {
 	const defaults = defaultStudioTrackConfigs().map((t) => ({
@@ -427,25 +549,32 @@ export function loadStudioTrackConfigs(): Array<EngineTrackConfig> {
 		const parsed = loadStudioProfile() as {tracks?: unknown};
 		if (!Array.isArray(parsed.tracks)) return defaults;
 		return defaults.map((fallback) => {
-			const saved = (parsed.tracks as Array<Partial<EngineTrackConfig>>).find((t) => t.id === fallback.id);
+			const saved = (parsed.tracks as Array<Partial<EngineTrackConfig>>).find(
+				(t) => t && typeof t === 'object' && t.id === fallback.id,
+			);
 			if (!saved) return fallback;
-			// Only current-shape keys survive; removed legacy keys are dropped.
-			const savedClean = Object.fromEntries(
-				Object.entries(saved).filter(
-					([key]) =>
-						key in fallback &&
-						// Preamp is stored only for extra-stereo; legacy
-						// fixed/Bus/Master values are dropped on load.
-						(key !== 'inputPreampPercent' || fallback.kind === 'extra-stereo'),
-				),
-			) as Partial<EngineTrackConfig>;
+			// Only correctly-typed, in-range current-shape values survive;
+			// legacy keys and semantically corrupt values fall back.
+			const savedClean = sanitizeSavedTrack(saved, fallback);
 			return {
 				...fallback,
 				...savedClean,
 				id: fallback.id,
 				kind: fallback.kind,
-				inputPreampPercent: resolveMicPreampPercent(fallback.kind, saved.inputPreampPercent, VoiceSettings.getInputVolume()),
-				inserts: fallback.inserts.map((slot, i) => ({...slot, ...(saved.inserts?.[i] ?? {})})),
+				inputPreampPercent: resolveMicPreampPercent(fallback.kind, savedClean.inputPreampPercent, VoiceSettings.getInputVolume()),
+				inserts: fallback.inserts.map((slot, i) => {
+					const s = Array.isArray(saved.inserts) ? saved.inserts[i] : undefined;
+					if (!s || typeof s !== 'object' || typeof s.plugin !== 'string') return slot;
+					return {
+						...slot,
+						plugin: s.plugin,
+						bypassed: typeof s.bypassed === 'boolean' ? s.bypassed : slot.bypassed,
+						...(typeof s.inactive === 'boolean' ? {inactive: s.inactive} : {}),
+						...(typeof s.vstPath === 'string' ? {vstPath: s.vstPath} : {}),
+						...(typeof s.vstClassId === 'string' ? {vstClassId: s.vstClassId} : {}),
+						...(s.vstState && typeof s.vstState === 'object' ? {vstState: s.vstState} : {}),
+					};
+				}),
 				// Legacy sendToBusDb/sendBypassBus are read for migration
 				// before the current-shape filter above drops them.
 				sends: normalizeSends(saved.sends, saved as {sendToBusDb?: unknown; sendBypassBus?: unknown}),
@@ -567,6 +696,7 @@ export class StudioMixerGraph {
 	private safetyTimer: ReturnType<typeof setInterval> | null = null;
 	private voiceSettingsUnsubscribe: (() => void) | null = null;
 	readonly sampleRateWarning: string | null;
+	monitorSoloBypass = false;
 
 	constructor(
 		private readonly ctx: AudioContext,
@@ -787,8 +917,13 @@ export class StudioMixerGraph {
 	// (pluginParams["<track>.<slot>.<plugin>.<param>"]). They must reach
 	// the DSP nodes; saving them without wiring made every knob inaudible.
 	private pluginParams(): Record<string, number> {
-		const parsed = loadStudioProfile() as {pluginParams?: Record<string, number>};
-		return parsed.pluginParams ?? {};
+		const parsed = loadStudioProfile() as {pluginParams?: Record<string, unknown>};
+		const out: Record<string, number> = {};
+		for (const [k, v] of Object.entries(parsed.pluginParams ?? {})) {
+			// Non-finite / non-numeric saved params must not NaN the DSP.
+			if (typeof v === 'number' && Number.isFinite(v)) out[k] = v;
+		}
+		return out;
 	}
 
 	refreshPluginParams(): void {
@@ -1018,6 +1153,17 @@ export class StudioMixerGraph {
 					});
 			};
 			runtime.worklet = worklet;
+			worklet.onprocessorerror = () => {
+				// A crashed processor outputs silence forever; swap back
+				// to a unity placeholder so the strip keeps passing audio
+				// and surface the error instead of silent failure.
+				runtime.status = 'error';
+				runtime.error = 'VST用オーディオブリッジが停止しました';
+				runtime.worklet = null;
+				runtime.node = this.ctx.createGain();
+				worklet.disconnect();
+				this.rebuildInserts(this.lastConfigs);
+			};
 			worklet.port.postMessage({type: 'bypass', value: runtime.bypassed});
 			// Swap the placeholder gain for the worklet in the live chain.
 			const placeholder = runtime.node;
@@ -1163,14 +1309,28 @@ export class StudioMixerGraph {
 					if (data.type === 'gr' && typeof data.grDb === 'number') grDb = data.grDb;
 				};
 				worklet.port.postMessage({type: 'params', params});
+				worklet.onprocessorerror = () => {
+					// Crashed processor = permanent silence; restore the
+					// unity passthrough and record the failure.
+					try { worklet?.disconnect(); } catch { /* already gone */ }
+					try { input.disconnect(output); } catch { /* not connected */ }
+					input.connect(output);
+					this.dynamicsWorkletError = 'dynamics processor crashed';
+					this.dynamicsWorkletReady = null;
+					worklet = null;
+				};
 				this.dynamicsWorklets.add(worklet);
 				input.disconnect(output);
 				input.connect(worklet);
 				worklet.connect(output);
 			} catch (e: unknown) {
-				// Processor construction failed (module not registered):
-				// record it and allow a retry on the next rebuild rather
-				// than an unhandled rejection over a silent passthrough.
+				// Processor construction/splice failed (module not
+				// registered): restore the unity passthrough wire so a
+				// failed splice can never silence the strip, record the
+				// error, and allow a retry on the next rebuild.
+				try { worklet?.disconnect(); } catch { /* partial splice */ }
+				try { input.disconnect(output); } catch { /* not connected */ }
+				input.connect(output);
 				this.dynamicsWorkletError = e instanceof Error ? e.message : String(e);
 				this.dynamicsWorkletReady = null;
 				worklet = null;
@@ -1292,6 +1452,10 @@ export class StudioMixerGraph {
 	}
 
 	applyConfigs(configs: Array<EngineTrackConfig>): void {
+		// Always track the latest configs: safety-valve latch/reset
+		// reapplies lastConfigs, and a stale copy would roll the live
+		// PCM back to old fader/mute values while the panel shows new.
+		this.lastConfigs = configs;
 		if (JSON.stringify([configs.map((c) => c.inserts), this.pluginParams()]) !== this.insertSignature) {
 			this.rebuildInserts(configs);
 		}
@@ -1304,7 +1468,7 @@ export class StudioMixerGraph {
 				cfg.kind === 'bus' || cfg.kind === 'master'
 					? 1
 					: Math.min(200, Math.max(0, cfg.kind === 'fixed-mono' ? VoiceSettings.getInputVolume() : cfg.inputPreampPercent)) / 100;
-			n.fader.gain.value = dbToGain(cfg.faderDb);
+			n.fader.gain.value = dbToGain(Number.isFinite(cfg.faderDb) ? cfg.faderDb : 0);
 			const dual = cfg.kind === 'extra-stereo' || cfg.kind === 'bus' || cfg.kind === 'master';
 			n.panLeftNode.pan.value = Math.min(1, Math.max(-1, (dual ? (cfg.panLeft ?? -50) : cfg.pan) / 50));
 			n.panRightNode.pan.value = Math.min(1, Math.max(-1, (dual ? (cfg.panRight ?? 50) : cfg.pan) / 50));
@@ -1316,7 +1480,7 @@ export class StudioMixerGraph {
 			// Safety-valve latch mutes the single track regardless of
 			// mute/solo state until manually reset.
 			n.muteGain.gain.value =
-				effectiveAudible(configs, cfg) && this.safetyValves.get(cfg.id)?.muted !== true ? 1 : 0;
+				effectiveAudible(configs, cfg, this.monitorSoloBypass) && this.safetyValves.get(cfg.id)?.muted !== true ? 1 : 0;
 			// OUT selector routing: Bus means Bus input only (no simultaneous
 			// Master feed / double send); Master means Master input only.
 			if (cfg.kind !== 'master') {
@@ -1339,14 +1503,16 @@ export class StudioMixerGraph {
 				const tapPoint = sendTapPoint(slot, cfg.kind);
 				const desiredTap = tapPoint === 'pre' ? n.insertOut : tapPoint === 'post' ? n.muteGain : null;
 				if (node.tap !== desiredTap) {
-					if (node.tap) node.tap.disconnect(node.gain);
-					if (desiredTap) desiredTap.connect(node.gain);
+					try { if (node.tap) node.tap.disconnect(node.gain); } catch { /* already disconnected */ }
+					try { if (desiredTap) desiredTap.connect(node.gain); } catch { /* partial apply must not abort the rest */ }
 					node.tap = desiredTap;
 				}
 				const destWanted = tapPoint !== null && this.busInput !== null;
 				if (destWanted !== node.destConnected && this.busInput) {
-					if (destWanted) node.panner.connect(this.busInput);
-					else node.panner.disconnect(this.busInput);
+					try {
+						if (destWanted) node.panner.connect(this.busInput);
+						else node.panner.disconnect(this.busInput);
+					} catch { /* already in desired state */ }
 					node.destConnected = destWanted;
 				}
 				node.gain.gain.value = sendGainValue(slot, cfg.kind, cfg.off === true);
@@ -1432,6 +1598,7 @@ export function registerLiveStudioMixer(graph: StudioMixerGraph, mode: StudioMix
 		if (liveGraph === graph) {
 			liveGraph = null;
 			liveMode = null;
+			if (mode === 'publish') studioEngine.handlePublishUnregistered();
 		}
 	};
 }
@@ -1468,6 +1635,11 @@ class StudioEngineFacade {
 	private safetyListeners = new Set<(state: Record<string, SafetyValveTrackState>) => void>();
 	private safetyForwardUnsubscribe: (() => void) | null = null;
 	private desiredInputSources = new Map<string, string>();
+	private inputConnectGenerations = new Map<string, number>();
+	// Discord voice consumes Master OUT PCM outside the panel; while
+	// active the preview graph must survive panel unmount.
+	private externalMasterConsumer = false;
+	private previewUsers = 0;
 	lastError: string | null = null;
 
 	get running(): boolean {
@@ -1506,6 +1678,34 @@ class StudioEngineFacade {
 		}
 	}
 
+	// Panel mount/unmount ownership: preview (mic capture) lives only
+	// while a panel or an external Master OUT consumer needs it.
+	async acquirePreview(configs: Array<EngineTrackConfig>): Promise<void> {
+		this.previewUsers++;
+		try {
+			await this.ensurePreview(configs);
+		} catch (e) {
+			this.previewUsers = Math.max(0, this.previewUsers - 1);
+			throw e;
+		}
+	}
+
+	releasePreview(): void {
+		this.previewUsers = Math.max(0, this.previewUsers - 1);
+		if (this.previewUsers === 0 && !this.externalMasterConsumer) this.closePreview();
+	}
+
+	handlePublishUnregistered(): void {
+		// Call ended with a panel still open: rebuild preview instead
+		// of leaving a dead mixer on the disposed publish graph.
+		this.attachSafetyForwarding();
+		if ((this.previewUsers > 0 || this.externalMasterConsumer) && this.lastConfigs.length > 0) {
+			void this.ensurePreview(this.lastConfigs).catch((e: unknown) => {
+				this.lastError = e instanceof Error ? e.message : String(e);
+			});
+		}
+	}
+
 	async ensurePreview(configs: Array<EngineTrackConfig>): Promise<void> {
 		this.lastError = null;
 		this.lastConfigs = configs;
@@ -1514,6 +1714,7 @@ class StudioEngineFacade {
 			// 通話中: Master OUTは既にpublish経路内。別捕捉・別contextは作らない。
 			live.graph.applyConfigs(configs);
 			this.syncInputStreamsToLiveGraph();
+			this.retryMissingDeviceInputs(configs);
 			return;
 		}
 		if (this.previewGraph) {
@@ -1522,14 +1723,22 @@ class StudioEngineFacade {
 			this.previewGraph.applyConfigs(configs);
 			this.syncPreviewMonitor(configs);
 			this.syncInputStreamsToLiveGraph();
+			this.retryMissingDeviceInputs(configs);
 			await this.previewLease?.context.resume();
 			return;
 		}
 		const lease = acquireVoiceInputContext();
 		if (!lease) throw new Error('音声入力AudioContextを取得できません');
-		this.previewLease = lease;
 		const ctx = lease.context;
-		const graph = new StudioMixerGraph(ctx, configs);
+		let graph: StudioMixerGraph;
+		try {
+			graph = new StudioMixerGraph(ctx, configs);
+		} catch (e) {
+			lease.release();
+			throw e;
+		}
+		graph.monitorSoloBypass = true;
+		this.previewLease = lease;
 		this.previewGraph = graph;
 		this.previewUnregister = registerLiveStudioMixer(graph, 'preview');
 		this.attachSafetyForwarding();
@@ -1538,18 +1747,59 @@ class StudioEngineFacade {
 		// Fixed-mono mic is owned by inputStreams (single owner): a
 		// later device switch stops this capture instead of summing.
 		// A desired device source replaces the default mic entirely.
-		const desiredFixed = this.desiredInputSources.get('fixed-mono');
+		const desiredFixed =
+			this.desiredInputSources.get('fixed-mono') ??
+			configs.find((c) => c.kind === 'fixed-mono')?.inputSource;
 		if (!desiredFixed?.startsWith('device:') && !this.inputStreams.has('fixed-mono')) {
 			try {
 				const mic = await navigator.mediaDevices.getUserMedia({
 					audio: {channelCount: 1, sampleRate: 48000, echoCancellation: false, noiseSuppression: false, autoGainControl: false},
 				});
+				// Call joined while the mic was pending: the preview
+				// graph is gone and attaching would double the
+				// processor mic on publish fixed-mono.
+				if (this.previewGraph !== graph) {
+					for (const t of mic.getTracks()) t.stop();
+					return;
+				}
 				this.attachInputStream('fixed-mono', mic);
 			} catch (e) {
 				this.lastError = `マイク取得失敗: ${e instanceof Error ? e.message : String(e)}`;
 			}
 		}
 		for (const cfg of configs) {
+			if (this.previewGraph !== graph) return;
+			const desired = this.desiredInputSources.get(cfg.kind) ?? cfg.inputSource;
+			if (desired && desired.startsWith('device:')) {
+				try {
+					await this.connectInputDevice(cfg.kind, desired);
+				} catch (e) {
+					this.lastError = `入力デバイス接続失敗: ${e instanceof Error ? e.message : String(e)}`;
+					// A gone/expired saved device must not leave the mic
+					// track silent: fall back to the default mic and
+					// surface the failure above (never silent).
+					if (cfg.kind === 'fixed-mono' && !this.inputStreams.has('fixed-mono')) {
+						try {
+							const mic = await navigator.mediaDevices.getUserMedia({
+								audio: {channelCount: 1, sampleRate: 48000, echoCancellation: false, noiseSuppression: false, autoGainControl: false},
+							});
+							this.attachInputStream('fixed-mono', mic);
+						} catch { /* lastError already names the device failure */ }
+					}
+				}
+			}
+		}
+		this.syncInputStreamsToLiveGraph();
+		await ctx.resume();
+	}
+
+	// Panel re-display retries a desired device input that failed
+	// earlier (gone device replugged); without this one failure stuck
+	// until manual reselection.
+	private retryMissingDeviceInputs(configs: Array<EngineTrackConfig>): void {
+		for (const cfg of configs) {
+			const trackId = cfg.kind === 'fixed-mono' ? 'fixed-mono' : cfg.kind === 'extra-stereo' ? 'extra-stereo' : null;
+			if (!trackId || this.inputStreams.has(trackId)) continue;
 			const desired = this.desiredInputSources.get(cfg.kind) ?? cfg.inputSource;
 			if (desired && desired.startsWith('device:')) {
 				void this.connectInputDevice(cfg.kind, desired).catch((e: unknown) => {
@@ -1557,8 +1807,6 @@ class StudioEngineFacade {
 				});
 			}
 		}
-		this.syncInputStreamsToLiveGraph();
-		await ctx.resume();
 	}
 
 	// 追加入力へアプリ音声(画面共有の音声トラック)を接続する
@@ -1623,6 +1871,9 @@ class StudioEngineFacade {
 				return;
 			}
 			this.attachInputStream('extra-stereo', stream, 'app-audio');
+			// Single owner: desired source follows the live connection,
+			// so a preview rebuild does not resurrect a stale device.
+			this.desiredInputSources.set('extra-stereo', 'アプリ音声（ステレオ）');
 			this.lastError = null;
 		} catch (e) {
 			if (generation !== this.appAudioConnectGeneration) return;
@@ -1653,6 +1904,11 @@ class StudioEngineFacade {
 	// output via the display-media loopback picker. App-audio label keeps
 	// the existing connectAppAudio path.
 	async connectInputDevice(kind: EngineTrackConfig['kind'], source: string): Promise<void> {
+		// Generation guard (same shape as app-audio): a slow earlier
+		// connect must not replace a newer selection on completion.
+		const generation = (this.inputConnectGenerations.get(kind) ?? 0) + 1;
+		this.inputConnectGenerations.set(kind, generation);
+		const stale = () => this.inputConnectGenerations.get(kind) !== generation;
 		// Remember the selection even before a graph exists; ensurePreview
 		// reapplies it when the graph is built.
 		this.desiredInputSources.set(kind, source);
@@ -1673,11 +1929,12 @@ class StudioEngineFacade {
 			const mic = await navigator.mediaDevices.getUserMedia({
 				audio: {channelCount: 1, sampleRate: 48000, echoCancellation: false, noiseSuppression: false, autoGainControl: false},
 			});
+			if (stale()) { for (const t of mic.getTracks()) t.stop(); return; }
 			this.attachInputStream('fixed-mono', mic);
 			return;
 		}
 		const m = /^device:(audioinput|audiooutput):(.+)$/.exec(source);
-		if (!m) return;
+		if (!m) throw new Error(`入力デバイスが未確定です: ${source}`);
 		const trackId = kind === 'fixed-mono' ? 'fixed-mono' : 'extra-stereo';
 		let stream: MediaStream;
 		if (m[1] === 'audioinput') {
@@ -1701,7 +1958,23 @@ class StudioEngineFacade {
 			const endpointId = m[2] === 'default' || m[2].startsWith('{') ? m[2] : null;
 			stream = await captureSystemAudioStream(null, endpointId ? [endpointId] : undefined);
 		}
+		if (stale()) { for (const t of stream.getTracks()) t.stop(); return; }
 		this.attachInputStream(trackId, stream);
+	}
+
+	private lastTxGainRecordedDb: number | null = null;
+
+	// Effective mic transmit gain of the visible chain (see
+	// effectiveMicTxGainDb). Surfaced in the debug log section and
+	// recorded on change so a green-but-inaudible state names its
+	// minimized stage instead of staying silent.
+	txGainDb(): number {
+		const valves = this.safetyValveState();
+		const safety = valves['fixed-mono']?.muted === true || valves['bus']?.muted === true;
+		// Processor-built publish graph never passes through the facade;
+		// fall back to the profile configs it was built from.
+		const configs = this.lastConfigs.length > 0 ? this.lastConfigs : loadStudioTrackConfigs();
+		return effectiveMicTxGainDb(configs, VoiceSettings.getInputVolume(), safety);
 	}
 
 	applyConfigs(configs: Array<EngineTrackConfig>): void {
@@ -1709,6 +1982,25 @@ class StudioEngineFacade {
 		getLiveStudioMixer()?.graph.applyConfigs(configs);
 		this.syncPreviewMonitor(configs);
 		this.syncInputStreamsToLiveGraph();
+		const txDb = this.txGainDb();
+		const rounded = Number.isFinite(txDb) ? Math.round(txDb) : null;
+		if (rounded !== this.lastTxGainRecordedDb) {
+			this.lastTxGainRecordedDb = rounded;
+			const fixed = configs.find((c) => c.kind === 'fixed-mono');
+			const master = configs.find((c) => c.kind === 'master');
+			recordDebugAction(
+				`送信ゲイン実効 ${Number.isFinite(txDb) ? `${txDb.toFixed(1)}dB` : '無音'} ` +
+					`(入力音量${VoiceSettings.getInputVolume()}% 固定フェーダー${fixed?.faderDb ?? '?'}dB ` +
+					`Masterフェーダー${master?.faderDb ?? '?'}dB 出力先${fixed?.outputDest ?? '?'})`,
+			);
+		}
+		if (txDb < TX_GAIN_WARN_DB) {
+			this.lastError =
+				`送信音量が最小化されています（実効${Number.isFinite(txDb) ? `${txDb.toFixed(1)}dB` : '無音'}）: ` +
+				'入力音量・固定フェーダー・Masterフェーダーを確認してください';
+		} else if (this.lastError?.startsWith('送信音量が最小化')) {
+			this.lastError = null;
+		}
 	}
 
 	// Connection state per input track (debug/diagnostics; the panel
@@ -1830,6 +2122,101 @@ class StudioEngineFacade {
 		return dest.stream;
 	}
 
+
+	setExternalMasterConsumer(active: boolean): void {
+		this.externalMasterConsumer = active;
+		if (!active && this.previewUsers === 0) this.closePreview();
+	}
+
+	get externalMasterConsumerActive(): boolean {
+		return this.externalMasterConsumer;
+	}
+
+	// Master OUT PCM tap for Discord voice: the exact single Master OUT
+	// node the Fluxer publish path sends, framed as 20ms (960-frame)
+	// interleaved Float32 stereo. No duplicate mix, no hidden gain.
+	// Re-attaches across preview<->publish graph swaps by polling the
+	// live graph identity; the tap itself is unity and inaudible
+	// (zero-gain sink keeps the worklet rendering).
+	async subscribeMasterPcm(listener: (frame: Float32Array) => void): Promise<() => void> {
+		let stopped = false;
+		let attachedGraph: StudioMixerGraph | null = null;
+		let tap: AudioWorkletNode | null = null;
+		let sink: GainNode | null = null;
+		const detach = () => {
+			if (attachedGraph && tap) {
+				try { attachedGraph.masterOut.disconnect(tap); } catch { /* disposed */ }
+			}
+			tap?.disconnect();
+			sink?.disconnect();
+			tap = null;
+			sink = null;
+			attachedGraph = null;
+		};
+		const attach = async () => {
+			const live = getLiveStudioMixer();
+			if (stopped || !live || live.graph === attachedGraph) return;
+			detach();
+			const ctx = live.graph.context;
+			const processor = `
+				class StudioMasterPcmTap extends AudioWorkletProcessor {
+					constructor() { super(); this.buf = new Float32Array(960 * 2); this.fill = 0; }
+					process(inputs) {
+						const input = inputs[0];
+						const left = input && input[0] ? input[0] : null;
+						const right = input && input[1] ? input[1] : left;
+						const frames = left ? left.length : 128;
+						for (let i = 0; i < frames; i++) {
+							this.buf[this.fill * 2] = left ? left[i] : 0;
+							this.buf[this.fill * 2 + 1] = right ? right[i] : 0;
+							this.fill++;
+							if (this.fill === 960) {
+								const out = this.buf.slice();
+								this.port.postMessage(out, [out.buffer]);
+								this.fill = 0;
+							}
+						}
+						return true;
+					}
+				}
+				registerProcessor('studio-master-pcm-tap', StudioMasterPcmTap);
+			`;
+			const url = URL.createObjectURL(new Blob([processor], {type: 'application/javascript'}));
+			try {
+				await ctx.audioWorklet.addModule(url);
+			} catch {
+				// Already registered on this context (re-attach).
+			} finally {
+				URL.revokeObjectURL(url);
+			}
+			if (stopped || getLiveStudioMixer()?.graph !== live.graph) return;
+			tap = new AudioWorkletNode(ctx, 'studio-master-pcm-tap', {
+				numberOfInputs: 1,
+				numberOfOutputs: 1,
+				outputChannelCount: [2],
+			});
+			tap.channelCount = 2;
+			tap.channelCountMode = 'explicit';
+			tap.channelInterpretation = 'speakers';
+			tap.port.onmessage = (event: MessageEvent<Float32Array>) => {
+				if (!stopped) listener(event.data);
+			};
+			sink = ctx.createGain();
+			sink.gain.value = 0;
+			live.graph.masterOut.connect(tap);
+			tap.connect(sink);
+			sink.connect(ctx.destination);
+			attachedGraph = live.graph;
+		};
+		await attach();
+		const timer = window.setInterval(() => void attach(), 500);
+		return () => {
+			stopped = true;
+			window.clearInterval(timer);
+			detach();
+		};
+	}
+
 	// Publish graph registered (call joined): destroy the preview so it
 	// never stacks beside publish. Extra-stereo capture follows to the
 	// publish graph; the preview mic stops (processor owns the call mic,
@@ -1847,6 +2234,9 @@ class StudioEngineFacade {
 	// graph stay alive under the same single owner.
 	closePreview(keepTrackIds?: Set<string>): void {
 		if (!this.previewGraph) return;
+		// Discord voice is consuming Master OUT from this preview graph;
+		// panel unmount (no keep set) must not tear it down mid-call.
+		if (this.externalMasterConsumer && !keepTrackIds) return;
 		for (const trackId of [...this.inputStreams.keys()]) {
 			if (!keepTrackIds?.has(trackId)) this.stopInputStream(trackId);
 		}

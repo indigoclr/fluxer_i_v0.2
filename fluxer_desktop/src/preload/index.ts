@@ -520,6 +520,25 @@ const api: ElectronAPI = {
 	vstDispose: (args: {instanceId: number}) => ipcRenderer.invoke('vst3-dispose', args),
 	discordApiRequest: (req: {path: string; method?: string; token: string; body?: string}) =>
 		ipcRenderer.invoke('discord-api-request', req),
+	discordVoiceJoin: (args: {token: string; guildId: string; channelId: string; selfMute?: boolean; selfDeaf?: boolean}) =>
+		ipcRenderer.invoke('discord-voice-join', args),
+	discordVoiceLeave: () => ipcRenderer.invoke('discord-voice-leave'),
+	discordVoiceSetSelfState: (args: {selfMute?: boolean; selfDeaf?: boolean}) =>
+		ipcRenderer.invoke('discord-voice-self-state', args),
+	discordVoiceDisconnect: () => ipcRenderer.invoke('discord-voice-disconnect'),
+	discordVoiceGetState: () => ipcRenderer.invoke('discord-voice-state-get'),
+	discordVoiceSendPcm: (buffer: ArrayBuffer) => ipcRenderer.send('discord-voice-send-pcm', buffer),
+	onDiscordVoiceState: (callback: (state: unknown) => void): (() => void) => {
+		const handler = (_event: Electron.IpcRendererEvent, state: unknown) => callback(state);
+		ipcRenderer.on('discord-voice-state', handler);
+		return () => ipcRenderer.removeListener('discord-voice-state', handler);
+	},
+	onDiscordVoiceRecvPcm: (callback: (frame: {userId: string; buffer: ArrayBuffer}) => void): (() => void) => {
+		const handler = (_event: Electron.IpcRendererEvent, frame: {userId: string; buffer: ArrayBuffer}) =>
+			callback(frame);
+		ipcRenderer.on('discord-voice-recv-pcm', handler);
+		return () => ipcRenderer.removeListener('discord-voice-recv-pcm', handler);
+	},
 	readThemeLocalFiles: (paths: Array<string>) => ipcRenderer.invoke('theme-local-files-read', paths),
 	clearThemeLocalFiles: () => ipcRenderer.invoke('theme-local-files-clear'),
 	importThemeDirectory: () => ipcRenderer.invoke('theme-directory-import'),

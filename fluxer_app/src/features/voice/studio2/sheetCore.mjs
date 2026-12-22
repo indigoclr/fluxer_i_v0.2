@@ -257,9 +257,11 @@ export function dedupeAudioDevices(devices) {
 		list.filter((d) => d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications').map((d) => d.kind),
 	);
 	const seen = new Set();
-	return list.filter((d) => {
+	return list.filter((d, index) => {
 		if ((d.deviceId === 'default' || d.deviceId === 'communications') && kindsWithReal.has(d.kind)) return false;
-		const key = `${d.kind}:${d.deviceId ?? ''}`;
+		// Empty deviceId (pre-permission enumeration) must not collapse
+		// distinct devices into one entry per kind.
+		const key = d.deviceId ? `${d.kind}:${d.deviceId}` : `${d.kind}:empty:${index}`;
 		if (seen.has(key)) return false;
 		seen.add(key);
 		return true;

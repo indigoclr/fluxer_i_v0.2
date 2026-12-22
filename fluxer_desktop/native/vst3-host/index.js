@@ -62,6 +62,7 @@ module.exports = {
 	openEditor: binding ? binding.openEditor : null,
 	closeEditor: binding ? binding.closeEditor : null,
 	getState: binding ? binding.getState : null,
+	restartFlags: binding ? binding.restartFlags : null,
 	dispose: binding ? binding.dispose : null,
 	loadError,
 };
