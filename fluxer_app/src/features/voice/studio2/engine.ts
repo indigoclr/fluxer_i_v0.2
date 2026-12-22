@@ -18,6 +18,7 @@ import {
 	acquireVoiceInputContext,
 	type VoiceInputContextLease,
 } from '@app/features/voice/engine/VoiceInputAudioContext';
+import {getProtectedLocalStorage} from '@app/features/platform/state/ProtectedWebStorage';
 import {getElectronAPI} from '@app/features/ui/utils/NativeUtils';
 import VoiceSettings from '@app/features/voice/state/VoiceSettings';
 import {captureAppAudioStream, captureSystemAudioStream} from '@app/features/voice/utils/AppAudioCapture';
@@ -70,6 +71,22 @@ export const STUDIO_PROFILE_STORAGE_KEY = 'studio2-profile-v1';
 // failure prunes the disposable debug log and retries once, and any
 // remaining failure is recorded on lastStudioProfileWriteError so the
 // facade can surface it in the panel warning line.
+//
+// Storage backend (build32 NG, the actual root cause): PROD builds delete
+// the window localStorage property (ProtectedWebStorage.installBrowserStorageAccess-
+// Protection) and the whole codebase reads storage through the captured
+// getProtectedLocalStorage() backend. This module used the window property directly,
+// directly, so in the shipped build every profile read returned {} and
+// every write threw into the catches below: plugin params, tracks and VST
+// slot/state never persisted and refreshPluginParams re-read defaults
+// (knobs inaudible, popup reopened at defaults, an inserted iGATE stayed
+// at threshold -40dB/range -inf and gated the mic to silence). Dev and
+// virtual runs keep the window property, so it only failed on real builds.
+function studioStorage(): Storage {
+	const storage = getProtectedLocalStorage();
+	if (!storage) throw new Error('設定ストレージを利用できません');
+	return storage;
+}
 export type StudioProfile = Record<string, unknown>;
 export const STUDIO_PROFILE_QUARANTINE_KEY = 'studio2-profile-v1-corrupt-backup';
 // Disposable debug log (debugLogger.ts owns the key): pruned first when
@@ -79,8 +96,8 @@ export let lastStudioProfileWriteError: string | null = null;
 
 function quarantineCorruptStudioProfile(raw: string): void {
 	try {
-		if (!window.localStorage.getItem(STUDIO_PROFILE_QUARANTINE_KEY)) {
-			window.localStorage.setItem(STUDIO_PROFILE_QUARANTINE_KEY, raw);
+		if (!studioStorage().getItem(STUDIO_PROFILE_QUARANTINE_KEY)) {
+			studioStorage().setItem(STUDIO_PROFILE_QUARANTINE_KEY, raw);
 		}
 	} catch {
 		// Quarantine is best-effort; recovery of the live profile wins.
@@ -89,7 +106,7 @@ function quarantineCorruptStudioProfile(raw: string): void {
 
 export function loadStudioProfile(): StudioProfile {
 	try {
-		const raw = window.localStorage.getItem(STUDIO_PROFILE_STORAGE_KEY);
+		const raw = studioStorage().getItem(STUDIO_PROFILE_STORAGE_KEY);
 		if (!raw) return {};
 		const parsed = JSON.parse(raw) as unknown;
 		return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as StudioProfile) : {};
@@ -100,7 +117,7 @@ export function loadStudioProfile(): StudioProfile {
 export function updateStudioProfile(mutator: (profile: StudioProfile) => void): boolean {
 	let profile: StudioProfile = {};
 	try {
-		const raw = window.localStorage.getItem(STUDIO_PROFILE_STORAGE_KEY);
+		const raw = studioStorage().getItem(STUDIO_PROFILE_STORAGE_KEY);
 		if (raw) {
 			try {
 				const parsed = JSON.parse(raw) as unknown;
@@ -123,13 +140,13 @@ export function updateStudioProfile(mutator: (profile: StudioProfile) => void): 
 	}
 	const serialized = JSON.stringify(profile);
 	try {
-		window.localStorage.setItem(STUDIO_PROFILE_STORAGE_KEY, serialized);
+		studioStorage().setItem(STUDIO_PROFILE_STORAGE_KEY, serialized);
 	} catch {
 		// Quota: the debug log is disposable, the profile is not. Prune
 		// it and retry the exact same write once.
 		try {
-			window.localStorage.removeItem(DEBUG_LOG_STORAGE_KEY);
-			window.localStorage.setItem(STUDIO_PROFILE_STORAGE_KEY, serialized);
+			studioStorage().removeItem(DEBUG_LOG_STORAGE_KEY);
+			studioStorage().setItem(STUDIO_PROFILE_STORAGE_KEY, serialized);
 		} catch (error) {
 			lastStudioProfileWriteError = `設定を保存できません: ${error instanceof Error ? error.message : String(error)}`;
 			return false;
@@ -385,7 +402,9 @@ const defaultTrack = (id: string, kind: EngineTrackConfig['kind']): EngineTrackC
 	panRight: 50,
 	inserts: Array.from({length: 10}, () => ({plugin: 'なし', bypassed: false})),
 	sends: emptySends(),
-	inputSource: kind === 'fixed-mono' ? 'マイク（モノラル）' : kind === 'extra-stereo' ? 'アプリ音声（ステレオ）' : kind === 'bus' ? 'センド受信' : 'ミックスバス',
+	// Extra input defaults to ─ (未選択, io build32): no source is
+	// connected until the user picks input/output/app audio.
+	inputSource: kind === 'fixed-mono' ? 'マイク（モノラル）' : kind === 'extra-stereo' ? '─' : kind === 'bus' ? 'センド受信' : 'ミックスバス',
 	outputDest: kind === 'master' ? 'Master OUT' : 'Master',
 });
 
@@ -953,10 +972,32 @@ export class StudioMixerGraph {
 				outputChannelCount: [runtime.channels],
 				processorOptions: {channels: runtime.channels},
 			});
+			let blocksSinceRestartPoll = 0;
 			worklet.port.onmessage = (event: MessageEvent) => {
 				const data = event.data as {type: string; seq?: number; channels: number; buffer: ArrayBuffer};
 				if (data.type !== 'block') return;
 				const seq = data.seq ?? 0;
+				// restartComponent(kReloadComponent|kIoChanged): the plugin
+				// asks to be re-instantiated, e.g. after authorization
+				// completes in its editor. Poll on the block path (popup may
+				// be closed) and retry: dispose saves state first, rebuild
+				// re-instantiates, so the authorized state takes effect
+				// without reassigning the slot by hand.
+				if (runtime.instanceId !== null && ++blocksSinceRestartPoll >= 128) {
+					blocksSinceRestartPoll = 0;
+					const instanceId = runtime.instanceId;
+					void api
+						.vstRestartFlags?.({instanceId})
+						.then((flags) => {
+							const RESTART_RELOAD_MASK = 0b11;
+							if ((flags & RESTART_RELOAD_MASK) !== 0 && this.vstInserts.get(key) === runtime) {
+								this.retryVstInsert(key.split('.')[0], Number(key.split('.')[1]));
+							}
+						})
+						.catch(() => {
+							/* older host without restartFlags: manual retry remains */
+						});
+				}
 				if (runtime.instanceId === null || runtime.status === 'error') {
 					worklet.port.postMessage({type: 'processed', seq, buffer: data.buffer}, [data.buffer]);
 					return;
@@ -1406,8 +1447,8 @@ export function getLiveStudioMixer(): {graph: StudioMixerGraph; mode: StudioMixe
 export interface InputSourceState {
 	trackId: string;
 	source: string | null;
-	// 'unconnected' is explicit: the extra track's default app-audio
-	// source needs a user pick, so it must never look connected-but-silent.
+	// 'unconnected' covers the extra track's ─ (未選択) default and any
+	// selected-but-not-yet-connected source.
 	state: 'connected' | 'unconnected';
 	reason: string | null;
 }
@@ -1616,6 +1657,14 @@ class StudioEngineFacade {
 		// reapplies it when the graph is built.
 		this.desiredInputSources.set(kind, source);
 		const live = getLiveStudioMixer();
+		if (source === '─') {
+			// 未選択: actually disconnect the track input (and cancel any
+			// pending app-audio pick so its late completion cannot attach).
+			this.appAudioConnectGeneration++;
+			const trackId = kind === 'fixed-mono' ? 'fixed-mono' : 'extra-stereo';
+			this.stopInputStream(trackId);
+			return;
+		}
 		if (!live) return;
 		if (source === 'アプリ音声（ステレオ）') return this.connectAppAudio();
 		if (kind === 'fixed-mono' && source === 'マイク（モノラル）') {
@@ -1644,10 +1693,13 @@ class StudioEngineFacade {
 			});
 		} else {
 			// Separate-output loopback: armed system capture via
-			// AppAudioCapture. The enumerateDevices audiooutput id is not a
-			// WASAPI endpoint id, so it cannot narrow the loopback; the
-			// armed capture follows the system output routing.
-			stream = await captureSystemAudioStream();
+			// AppAudioCapture, narrowed to the selected playback endpoint.
+			// The IN selector now emits native endpoint ids ('default' is
+			// the default-output sentinel); legacy enumerateDevices hash
+			// ids saved by older builds cannot narrow the loopback, so
+			// they fall back to all outputs instead of arming a bogus id.
+			const endpointId = m[2] === 'default' || m[2].startsWith('{') ? m[2] : null;
+			stream = await captureSystemAudioStream(null, endpointId ? [endpointId] : undefined);
 		}
 		this.attachInputStream(trackId, stream);
 	}
@@ -1659,9 +1711,8 @@ class StudioEngineFacade {
 		this.syncInputStreamsToLiveGraph();
 	}
 
-	// Connection state per input track. The extra track defaults to
-	// app audio, which needs a user pick: until then it reports
-	// 'unconnected' with the reason instead of silent-by-default.
+	// Connection state per input track (debug/diagnostics; the panel
+	// shows no unconnected warning, io build32).
 	inputSourceState(trackId: string): InputSourceState {
 		const cfg = this.lastConfigs.find((c) => c.id === trackId);
 		const source = (cfg && this.desiredInputSources.get(cfg.kind)) ?? cfg?.inputSource ?? null;
@@ -1676,10 +1727,9 @@ class StudioEngineFacade {
 			trackId,
 			source,
 			state: 'unconnected',
-			reason:
-				source === 'アプリ音声（ステレオ）'
-					? 'アプリ音声が未選択です（IN選択でアプリを選ぶと接続されます）'
-					: '入力ソースが未接続です',
+			// ─ is an intentional unselected state, never a warning
+			// (io build32: 追加入力未接続警告を除去).
+			reason: source === '─' ? null : '入力ソースが未接続です',
 		};
 	}
 

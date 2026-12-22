@@ -75,7 +75,12 @@ import {useMediaDevices} from '@app/features/voice/hooks/useMediaDevices';
 import ActiveScreenShareSource from '@app/features/voice/state/ActiveScreenShareSource';
 import VoiceSettings, {type ScreenshareResolution} from '@app/features/voice/state/VoiceSettings';
 import {filterRoutableLinuxAudioSources} from '@app/features/voice/utils/LinuxAudioSourceRules';
-import {getNativeAudioAvailabilityCached} from '@app/features/voice/utils/NativeAudioCaptureBridge';
+import {
+	getActiveWindowsDesktopAudioEndpoints,
+	getNativeAudioAvailabilityCached,
+	reconfigureWindowsDesktopAudioEndpoints,
+	refreshWindowsPlaybackDeviceListing,
+} from '@app/features/voice/utils/NativeAudioCaptureBridge';
 import {isScreenShareAudioCaptureError} from '@app/features/voice/utils/ScreenShareAudioCaptureError';
 import {
 	formatScreenShareAudioSummary,
@@ -915,7 +920,7 @@ const ScreenSharePickerModalLoadedContent = observer(
 		mode = 'start',
 	}: ScreenSharePickerModalLoadedContentProps) => {
 		const {i18n} = useLingui();
-		const {inputDevices, outputDevices, videoDevices} = useMediaDevices({
+		const {inputDevices, videoDevices} = useMediaDevices({
 			autoRefresh: activeTab === 'devices' || activeTab === 'audio',
 			requestPermissions: false,
 		});
@@ -1295,24 +1300,65 @@ const ScreenSharePickerModalLoadedContent = observer(
 		}, [activeTab, handleStartSelection, pendingSelectionId, selectedDeviceId]);
 		const [soundSourceKind, setSoundSourceKind] = useState<'input' | 'output' | 'app'>('output');
 		const [soundInputId, setSoundInputId] = useState('');
-		const [soundOutputId, setSoundOutputId] = useState('');
+		// 共有出力 choices are native playback endpoints (WASAPI ids), not
+		// enumerateDevices hashes: only endpoint ids narrow the loopback.
+		// While sharing (mode 'switch') the current live endpoint is shown.
+		const [soundOutputId, setSoundOutputId] = useState(
+			() => getActiveWindowsDesktopAudioEndpoints()?.[0] ?? '',
+		);
+		const [playbackDevices, setPlaybackDevices] = useState<
+			Awaited<ReturnType<typeof refreshWindowsPlaybackDeviceListing>>
+		>([]);
+		useEffect(() => {
+			if (activeTab !== 'audio') return;
+			let cancelled = false;
+			void refreshWindowsPlaybackDeviceListing().then((listed) => {
+				if (!cancelled) setPlaybackDevices(listed);
+			});
+			return () => {
+				cancelled = true;
+			};
+		}, [activeTab]);
 		const [soundAppSourceId, setSoundAppSourceId] = useState('');
 		const [soundPending, setSoundPending] = useState(false);
-		const handleSoundOnlyStart = useCallback(async () => {
-			if (soundPending) return;
-			setSoundPending(true);
-			try {
-				const didStart = await startConfiguredSoundOnlyShare({
-					sourceKind: soundSourceKind,
-					audioDeviceId: soundSourceKind === 'input' ? soundInputId || undefined : undefined,
-					outputDeviceId: soundSourceKind === 'output' ? soundOutputId || undefined : undefined,
-					appSourceId: soundSourceKind === 'app' ? soundAppSourceId || undefined : undefined,
-				});
-				if (didStart) ModalCommands.pop();
-			} finally {
-				setSoundPending(false);
-			}
-		}, [soundAppSourceId, soundInputId, soundOutputId, soundPending, soundSourceKind]);
+		const handleSoundOnlyStart = useCallback(
+			async (outputOverride?: string) => {
+				if (soundPending) return;
+				setSoundPending(true);
+				try {
+					const outputId = outputOverride ?? soundOutputId;
+					const didStart = await startConfiguredSoundOnlyShare({
+						sourceKind: soundSourceKind,
+						audioDeviceId: soundSourceKind === 'input' ? soundInputId || undefined : undefined,
+						outputDeviceId: soundSourceKind === 'output' ? outputId || undefined : undefined,
+						appSourceId: soundSourceKind === 'app' ? soundAppSourceId || undefined : undefined,
+					});
+					if (didStart) ModalCommands.pop();
+				} finally {
+					setSoundPending(false);
+				}
+			},
+			[soundAppSourceId, soundInputId, soundOutputId, soundPending, soundSourceKind],
+		);
+		// 音声共有中に出力選択を変更 (io build32): in switch mode a new
+		// 共有出力 applies to the live capture immediately via endpoint
+		// reconfiguration; when the live bridge cannot reconfigure (it was
+		// started for all outputs), restart the sound-only share with the
+		// new selection so the change always takes effect.
+		const handleSoundOutputChange = useCallback(
+			async (nextOutputId: string) => {
+				setSoundOutputId(nextOutputId);
+				setSoundSourceKind('output');
+				if (mode !== 'switch') return;
+				const result = await reconfigureWindowsDesktopAudioEndpoints(
+					nextOutputId ? [nextOutputId] : ['default'],
+				);
+				if (result === 'unsupported') {
+					await handleSoundOnlyStart(nextOutputId);
+				}
+			},
+			[handleSoundOnlyStart, mode],
+		);
 		const handleSettingsClick = useCallback(
 			(event: ReactMouseEvent<HTMLButtonElement>) => {
 				ContextMenuCommands.openAboveElementBottomRight(event, () => (
@@ -1481,9 +1527,10 @@ const ScreenSharePickerModalLoadedContent = observer(
 					</label>
 					<label style={{display: 'flex', flexDirection: 'column', gap: 6}}>
 						共有出力
-						<select style={soundSelectStyle} aria-label="共有出力" value={soundOutputId} onChange={(e) => {setSoundOutputId(e.target.value); setSoundSourceKind('output');}} data-flx="voice.screen-share-picker-modal.audio-only.output">
-							<option value="">システム既定の出力（ループバック）</option>
-							{outputDevices.filter((d) => d.deviceId).map((d) => (<option key={d.deviceId} value={d.deviceId}>{d.label || '出力デバイス'}</option>))}
+						<select style={soundSelectStyle} aria-label="共有出力" value={soundOutputId} onChange={(e) => void handleSoundOutputChange(e.target.value)} data-flx="voice.screen-share-picker-modal.audio-only.output">
+							<option value="">全出力（システム音声）</option>
+							<option value="default">既定の出力（ループバック）</option>
+							{playbackDevices.filter((d) => !d.isDefault).map((d) => (<option key={d.id} value={d.id}>{d.name || d.id}</option>))}
 						</select>
 					</label>
 					<label style={{display: 'flex', flexDirection: 'column', gap: 6}}>
@@ -1501,7 +1548,7 @@ const ScreenSharePickerModalLoadedContent = observer(
 						))}
 					</div>
 					<Button disabled={soundPending} submitting={soundPending} onClick={() => void handleSoundOnlyStart()} data-flx="voice.screen-share-picker-modal.audio-only.start">
-						音声共有を開始
+						{mode === 'switch' ? '共有を変更' : '音声共有を開始'}
 					</Button>
 				</div>
 			);

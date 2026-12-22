@@ -9,7 +9,7 @@ export interface DiscordMentionLookup {
 export type DiscordInlineNode =
 	| {type: 'text'; text: string}
 	| {type: 'code'; text: string}
-	| {type: 'mention'; kind: 'user' | 'channel' | 'role' | 'command' | 'everyone'; label: string}
+	| {type: 'mention'; kind: 'user' | 'channel' | 'role' | 'command' | 'everyone'; id?: string; label: string}
 	| {type: 'emoji'; name: string; id: string; animated: boolean}
 	| {type: 'link'; label: string; url: string}
 	| {type: 'timestamp'; unix: number; style: string}
@@ -120,3 +120,30 @@ export function applyReactionToggle(
 	emojiName: string,
 	selfReacted: boolean,
 ): Array<DiscordReaction>;
+
+export function discordThreadListPaths(guildId: string, channelId: string): Array<string>;
+
+export interface DiscordThreadLike {
+	id: string;
+	parent_id?: string | null;
+	last_message_id?: string | null;
+	thread_metadata?: {archived?: boolean};
+}
+
+export function mergeDiscordThreads<T extends DiscordThreadLike>(
+	activeThreads: Array<T> | null | undefined,
+	archivedThreads: Array<T> | null | undefined,
+	parentChannelId: string,
+): Array<T>;
+
+export interface DiscordChannelLink {
+	guildId: string | null;
+	channelId: string;
+	messageId: string | null;
+}
+
+export function parseDiscordChannelLink(url: string): DiscordChannelLink | null;
+
+export function shouldShowDiscordTokenEntry(guildCount: number, token: string, authFailed?: boolean): boolean;
+
+export function isDiscordAuthFailure(error: unknown): boolean;

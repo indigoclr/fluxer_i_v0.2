@@ -6,6 +6,7 @@ import {createPortal} from 'react-dom';
 import {getElectronAPI} from '@app/features/ui/utils/NativeUtils';
 import * as VoiceSettingsCommands from '@app/features/voice/commands/VoiceSettingsCommands';
 import VoiceSettings from '@app/features/voice/state/VoiceSettings';
+import {refreshWindowsPlaybackDeviceListing} from '@app/features/voice/utils/NativeAudioCaptureBridge';
 import {
 	emptySendSlot,
 	emptySends,
@@ -135,7 +136,9 @@ const defaultTracks = (): Array<TrackState> => [
 		id: 'extra-stereo',
 		name: '追加入力',
 		kind: 'extra-stereo',
-		inputSource: 'アプリ音声（ステレオ）',
+		// ─ = 未選択 (io build32): nothing is connected until the user picks
+		// an input/output/app source; no unconnected warning is shown.
+		inputSource: '─',
 		outputDest: 'Master',
 		inserts: emptyInserts(),
 		sends: emptySends(),
@@ -192,7 +195,7 @@ const defaultTracks = (): Array<TrackState> => [
 
 const INPUT_SOURCES: Record<TrackState['kind'], Array<string>> = {
 	'fixed-mono': ['マイク（モノラル）'],
-	'extra-stereo': ['アプリ音声（ステレオ）'],
+	'extra-stereo': ['─', 'アプリ音声（ステレオ）'],
 	bus: ['センド受信'],
 	master: ['ミックスバス'],
 };
@@ -627,9 +630,6 @@ interface TrackStripProps {
 	// safetyValveState); release calls manualResetSafetyValve.
 	safetyTripped?: boolean;
 	onReleaseSafety?: () => void;
-	// Engine inputSourceState reason when this input track has no source
-	// connected (extra input before an app pick); null when connected.
-	inputUnconnectedReason?: string | null;
 	onClearPeakHold?: () => void;
 	onClearAllPeakHolds?: () => void;
 	track: TrackState;
@@ -655,7 +655,6 @@ const TrackStrip: React.FC<TrackStripProps> = ({
 	onClearClip,
 	safetyTripped = false,
 	onReleaseSafety,
-	inputUnconnectedReason = null,
 	onClearPeakHold,
 	onClearAllPeakHolds,
 }) => {
@@ -676,6 +675,22 @@ const TrackStrip: React.FC<TrackStripProps> = ({
 	const [pluginPopup, setPluginPopup] = useState<number | null>(null);
 	const [vstCatalog, setVstCatalog] = useState<Array<VstCatalogEntry>>([]);
 	const audioDevices = useAudioDevices();
+	// Extra-track output loopback choices are native playback endpoints
+	// (WASAPI ids), not enumerateDevices hashes: only endpoint ids can
+	// narrow the armed system capture to the selected output.
+	const [playbackDevices, setPlaybackDevices] = useState<
+		Awaited<ReturnType<typeof refreshWindowsPlaybackDeviceListing>>
+	>([]);
+	useEffect(() => {
+		if (track.kind !== 'extra-stereo') return;
+		let cancelled = false;
+		void refreshWindowsPlaybackDeviceListing().then((listed) => {
+			if (!cancelled) setPlaybackDevices(listed);
+		});
+		return () => {
+			cancelled = true;
+		};
+	}, [track.kind]);
 	const [sendMenu, setSendMenu] = useState<{index: number; anchor: MenuAnchor} | null>(null);
 	const [sendWindow, setSendWindow] = useState<number | null>(null);
 	const [insertSearch, setInsertSearch] = useState('');
@@ -1151,8 +1166,25 @@ const TrackStrip: React.FC<TrackStripProps> = ({
 				)}
 			</div>
 
-			{/* I/O (reference 50px, IN/OUT tags) */}
-			<div style={{...sectionStyle, height: 50}} data-flx={`voice.studio2.strip.${track.id}.io`}>
+			{/* I/O (IN/OUT tags). The app-audio picker button sits full-width
+			    above the IN selector (io build32) instead of beside it, so it
+			    never compresses the selector in the 120px strip; other strips
+			    reserve the same row height to keep sections aligned. */}
+			<div style={{...sectionStyle, height: 72}} data-flx={`voice.studio2.strip.${track.id}.io`}>
+				{track.kind === 'extra-stereo' ? (
+					<button
+						type="button"
+						aria-label={`${track.name} アプリ音声を選択`}
+						title="アプリ音声を選択"
+						onClick={() => { set({inputSource: 'アプリ音声（ステレオ）'}); onRequestAppAudio?.(); }}
+						style={{display: 'block', width: '100%', height: 20, marginBottom: 2, padding: '0 4px', border: 'none', borderRadius: 2, background: '#3a3a3d', color: '#e2e2e2', fontSize: 10, cursor: 'pointer', whiteSpace: 'nowrap'}}
+						data-flx={`voice.studio2.strip.${track.id}.input.app-picker`}
+					>
+						アプリ選択
+					</button>
+				) : (
+					<div aria-hidden style={{height: 20, marginBottom: 2}} />
+				)}
 				<div style={{display: 'flex', gap: 2, alignItems: 'center', height: 20}}>
 					<span style={{...labelStyle, width: 26, flex: 'none'}}>IN</span>
 					<select
@@ -1185,27 +1217,16 @@ const TrackStrip: React.FC<TrackStripProps> = ({
 						)}
 						{track.kind === 'extra-stereo' && (
 							<optgroup label="出力デバイス（ループバック）">
-								{audioDevices.filter((d) => d.kind === 'audiooutput').map((d) => (
-									<option key={d.value} value={d.value}>{d.label}</option>
+								<option value="device:audiooutput:default">既定の出力</option>
+								{playbackDevices.filter((d) => !d.isDefault).map((d) => (
+									<option key={d.id} value={`device:audiooutput:${d.id}`}>{d.name || d.id}</option>
 								))}
 							</optgroup>
 						)}
-						{track.inputSource.startsWith('device:') && !audioDevices.some((d) => d.value === track.inputSource) && (
+						{track.inputSource.startsWith('device:') && track.inputSource !== 'device:audiooutput:default' && !audioDevices.some((d) => d.value === track.inputSource) && !playbackDevices.some((d) => `device:audiooutput:${d.id}` === track.inputSource) && (
 							<option value={track.inputSource}>保存済みデバイス（未検出）</option>
 						)}
 					</select>
-					{track.kind === 'extra-stereo' && (
-						<button
-							type="button"
-							aria-label={`${track.name} アプリ音声を選択`}
-							title="アプリ音声を選択"
-							onClick={() => { set({inputSource: 'アプリ音声（ステレオ）'}); onRequestAppAudio?.(); }}
-							style={{flex: 'none', height: 20, padding: '0 4px', border: 'none', borderRadius: 2, background: '#3a3a3d', color: '#e2e2e2', fontSize: 10, cursor: 'pointer', whiteSpace: 'nowrap'}}
-							data-flx={`voice.studio2.strip.${track.id}.input.app-picker`}
-						>
-							アプリ選択
-						</button>
-					)}
 				</div>
 				<div style={{display: 'flex', gap: 2, alignItems: 'center', height: 20, marginTop: 1}}>
 					<span style={{...labelStyle, width: 26, flex: 'none'}}>OUT</span>
@@ -1415,11 +1436,6 @@ const TrackStrip: React.FC<TrackStripProps> = ({
 				<span style={{color: '#9c9c9c'}}>dB</span>
 			</div>
 
-			{inputUnconnectedReason ? (
-				<div title={inputUnconnectedReason} style={{display: 'flex', alignItems: 'center', height: 22, background: '#4a3a14', borderRadius: 2, padding: '0 4px'}} data-flx={`voice.studio2.strip.${track.id}.input-unconnected`}>
-					<span style={{flex: 1, fontSize: 9, fontWeight: 700, color: '#ffd97a'}}>入力未接続</span>
-				</div>
-			) : null}
 			{safetyTripped ? (
 				<div style={{display: 'flex', alignItems: 'center', gap: 4, height: 22, background: '#5a1d1a', borderRadius: 2, padding: '0 4px'}} data-flx={`voice.studio2.strip.${track.id}.safety-valve`}>
 					<span style={{flex: 1, fontSize: 9, fontWeight: 700, color: '#ffb3ab'}}>安全弁作動中</span>
@@ -1817,6 +1833,7 @@ const PluginPopup: React.FC<{
 	});
 	const [metrics, setMetrics] = useState({inputDb: -Infinity, outputDb: -Infinity, reductionDb: 0});
 	const [clipLatched, setClipLatched] = useState(false);
+	const [saveError, setSaveError] = useState<string | null>(null);
 	useEscapeLayer(true, onClose);
 	// Dynamic behaviour fixed at 30FPS (same interval as strip meters):
 	// graph cursor, IN/OUT meters and GR all read the actual DSP taps.
@@ -1837,10 +1854,15 @@ const PluginPopup: React.FC<{
 		setValues((prev) => ({...prev, [key]: value}));
 		// Persist through the shared profile updater so the Discord token
 		// and track state are never clobbered; refresh DSP immediately.
-		updateStudioProfile((profile) => {
+		// A failed save must be visible here: showing the edited value
+		// while the profile (and DSP refresh) kept the old one is how
+		// build32 knobs looked saved, sounded unchanged, and reverted on
+		// reopen with no error anywhere.
+		const saved = updateStudioProfile((profile) => {
 			const current = (profile.pluginParams as Record<string, number> | undefined) ?? {};
 			profile.pluginParams = {...current, [key]: value};
 		});
+		setSaveError(saved ? null : (studioEngine.profileWriteError() ?? '設定を保存できません'));
 		studioEngine.refreshPluginParams();
 	};
 	const setParam = (id: string, value: number) => {
@@ -2045,6 +2067,11 @@ const PluginPopup: React.FC<{
 						style={{border: 'none', background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: 16}}
 						data-flx="voice.studio2.plugin-popup.close">✕</button>
 				</div>
+				{saveError ? (
+					<div style={{color: '#e57373', fontSize: 12, marginBottom: 8}} data-flx="voice.studio2.plugin-popup.save-error">
+						パラメータを保存できませんでした: {saveError}（閉じると元の値に戻ります）
+					</div>
+				) : null}
 				{isVst ? (
 					<VstPopupBody track={track} slot={slot} index={index} onSlotChange={onSlotChange} />
 				) : isEq ? (
@@ -2488,11 +2515,6 @@ export const StudioPanel: React.FC = () => {
 						onClearClip={() => setClipLatches((prev) => ({...prev, [track.id]: false}))}
 						safetyTripped={safetyState[track.id]?.muted === true}
 						onReleaseSafety={() => studioEngine.manualResetSafetyValve(track.id)}
-						inputUnconnectedReason={(() => {
-						if (track.kind !== 'fixed-mono' && track.kind !== 'extra-stereo') return null;
-						const state = studioEngine.inputSourceState(track.id);
-						return state.state === 'unconnected' ? state.reason : null;
-					})()}
 						onClearPeakHold={() => setPeakHolds((prev) => ({...prev, [track.id]: {left: -Infinity, right: -Infinity}}))}
 						onClearAllPeakHolds={() => setPeakHolds(Object.fromEntries(tracks.map((t) => [t.id, {left: -Infinity, right: -Infinity}]))) }
 						key={track.id}

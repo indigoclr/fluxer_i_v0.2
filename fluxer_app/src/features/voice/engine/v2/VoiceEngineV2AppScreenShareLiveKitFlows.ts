@@ -446,10 +446,19 @@ export class VoiceEngineV2AppScreenShareLiveKitFlows {
 			// (source intent + native arm). Bare getDisplayMedia here got
 			// cancelled by the picker hook / returned video only, and
 			// stopping its video track would kill the native audio bridge.
+			// 共有出力: narrow the loopback to the selected playback
+			// endpoint. Previously outputDeviceId was dropped here, so the
+			// output selection never took effect (io build32). Only native
+			// endpoint ids ('default' sentinel or WASAPI id) can narrow;
+			// legacy enumerateDevices hash ids fall back to all outputs.
+			const endpointId =
+				soundOnly.outputDeviceId === 'default' || soundOnly.outputDeviceId?.startsWith('{')
+					? soundOnly.outputDeviceId
+					: undefined;
 			const displayStream =
 				soundOnly.sourceKind === 'app'
 					? await captureAppAudioStream(soundOnly.appSourceId)
-					: await captureSystemAudioStream();
+					: await captureSystemAudioStream(null, endpointId ? [endpointId] : undefined);
 			const loopbackTrack = displayStream.getAudioTracks()[0];
 			if (!loopbackTrack) {
 				throw new Error('共有出力/アプリ音声を取得できませんでした（音声共有を有効にして選択してください）');

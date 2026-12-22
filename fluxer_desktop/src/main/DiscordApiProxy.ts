@@ -54,14 +54,22 @@ export function registerDiscordApiHandlers(): void {
 		const token = normalizeDiscordToken(req.token);
 		if (!token) {
 			// Never send `Bot ` (empty) and surface Discord's 401 as if
-			// the token were invalid; 未入力 is the actual cause.
-			return {status: 401, body: {message: 'ボットトークンが未入力です'}};
+			// the token were invalid; 未入力 is the actual cause, and it
+			// is not a 401 (the renderer distinguishes 未入力 from 無効).
+			return {status: 400, body: {message: 'ボットトークンが未入力です'}};
 		}
 		const allowed = ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'];
 		const method = allowed.includes(req.method ?? '') ? (req.method as string) : 'GET';
 		const res = await fetch(`https://discord.com/api/v10${req.path}`, {
 			method,
-			headers: {Authorization: `Bot ${token}`, 'Content-Type': 'application/json'},
+			headers: {
+				Authorization: `Bot ${token}`,
+				'Content-Type': 'application/json',
+				// Discord requires a bot User-Agent; the default Electron
+				// UA is not a valid bot identity (08資料: Authorization +
+				// User-Agent).
+				'User-Agent': 'DiscordBot (https://github.com/indigoclr/fluxer_i_v0.2, 0.2)',
+			},
 			// PUT carries a body too (ban delete_message_seconds); dropping
 			// it silently changed the request Discord received.
 			body: method === 'POST' || method === 'PATCH' || method === 'PUT' ? req.body : undefined,

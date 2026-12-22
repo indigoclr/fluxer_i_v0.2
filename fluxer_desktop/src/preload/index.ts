@@ -516,6 +516,7 @@ const api: ElectronAPI = {
 	vstOpenEditor: (args: {instanceId: number; title: string}) => ipcRenderer.invoke('vst3-open-editor', args),
 	vstCloseEditor: (args: {instanceId: number}) => ipcRenderer.invoke('vst3-close-editor', args),
 	vstGetState: (args: {instanceId: number}) => ipcRenderer.invoke('vst3-get-state', args),
+	vstRestartFlags: (args: {instanceId: number}) => ipcRenderer.invoke('vst3-restart-flags', args),
 	vstDispose: (args: {instanceId: number}) => ipcRenderer.invoke('vst3-dispose', args),
 	discordApiRequest: (req: {path: string; method?: string; token: string; body?: string}) =>
 		ipcRenderer.invoke('discord-api-request', req),

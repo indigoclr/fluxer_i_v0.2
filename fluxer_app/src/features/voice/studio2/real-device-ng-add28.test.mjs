@@ -31,9 +31,9 @@ test('panel safety display is wired to the engine API, not a local shell', () =>
 	assert.match(engine, /handlePublishRegistered\(\): void \{\s*this\.attachSafetyForwarding\(\)/, 'publish registration re-attaches forwarding');
 });
 
-test('extra input unconnected displayed; 48k warning goes to debug log not top bar (io build31)', () => {
-	assert.match(panel, /studioEngine\.inputSourceState\(track\.id\)/, 'reads engine connection state');
-	assert.match(panel, /input-unconnected/, 'unconnected badge rendered');
+test('extra input unconnected warning removed (io build32); 48k warning goes to debug log not top bar', () => {
+	assert.doesNotMatch(panel, /input-unconnected/, 'no unconnected badge (build32で除去)');
+	assert.doesNotMatch(panel, /入力未接続/, 'no unconnected warning text');
 	assert.doesNotMatch(panel, /sample-rate-warning/, '上部システム情報は削除（警告はlastError経由でデバッグログへ）');
 });
 

@@ -54,7 +54,7 @@ import {
 import {StatusTypes} from '@fluxer/constants/src/StatusConstants';
 import {msg} from '@lingui/core/macro';
 import {useLingui} from '@lingui/react/macro';
-import {GearIcon, MicrophoneIcon, SpeakerHighIcon, SpeakerSlashIcon} from '@phosphor-icons/react';
+import {GearIcon, SpeakerHighIcon, SpeakerSlashIcon} from '@phosphor-icons/react';
 import {clsx} from 'clsx';
 import {observer} from 'mobx-react-lite';
 import type React from 'react';
@@ -64,6 +64,32 @@ const UserAreaPopout = createNamedLoadableComponent<Record<string, never>>({
 	displayName: 'UserAreaPopout',
 	load: async () => (await import('@app/features/app/components/floating/UserAreaPopout')).UserAreaPopout,
 });
+
+// PTT index-finger icon (io build32: マイク形でなく人差し指). Hand-drawn:
+// index finger extended upward (pressing), middle/ring/pinky curled,
+// thumb across the palm. Not a microphone silhouette.
+const PttFingerIcon: React.FC<{className?: string; 'data-flx'?: string}> = ({className, 'data-flx': dataFlx}) => (
+	<svg
+		viewBox="0 0 24 24"
+		width="1em"
+		height="1em"
+		fill="currentColor"
+		aria-hidden="true"
+		focusable="false"
+		className={className}
+		style={{verticalAlign: '-0.12em', flex: 'none'}}
+		data-flx={dataFlx}
+	>
+		<path d="M9.2 21.6v-7.1c0-.7-.2-1.3-.7-1.9L6.2 9.4c-.5-.7-.4-1.6.3-2.1.6-.5 1.5-.4 2 .2l1.7 1.9V4.1c0-1.1.9-2 2-2s2 .9 2 2v5.4c.5-.6 1.3-.9 2-.6.8.3 1.2 1.1 1.1 1.9.6-.3 1.4-.2 1.9.3.5.6.7 1.4.4 2.1l-1 3.4c-.7 2.7-3.1 4.6-5.9 4.6H9.2Z" />
+		<path
+			d="M14.2 11.4v2.1M17.3 11.7v2"
+			fill="none"
+			stroke="var(--background-secondary, #2b2d31)"
+			strokeWidth="1.1"
+			strokeLinecap="round"
+		/>
+	</svg>
+);
 
 const USER_CONTROLS_DESCRIPTOR = msg({
 	message: 'User controls',
@@ -373,7 +399,7 @@ const UserAreaInner = observer(
 										onContextMenu={handleMicContextMenu}
 										data-flx="app.user-area.ptt-button"
 									>
-										<MicrophoneIcon weight="fill" className={styles.controlIcon} data-flx="app.user-area.user-area-inner.control-icon.ptt" />
+										<PttFingerIcon className={styles.controlIcon} data-flx="app.user-area.user-area-inner.control-icon.ptt" />
 										PTT
 									</button>
 								</div>
@@ -550,7 +576,8 @@ const MobileStudioEntries = observer(() => {
 					onClick={() => { Keybind.toggleTransmitMode(); recordDebugAction('モバイル: PTT有効/無効切替'); }}
 					data-flx="app.user-area.mobile-studio-entries.ptt"
 				>
-					PTT{pttEnabled ? '有効' : '無効'}
+					<PttFingerIcon data-flx="app.user-area.mobile-studio-entries.ptt-icon" />
+				PTT{pttEnabled ? '有効' : '無効'}
 				</button>
 			</nav>
 			{mixerOpen && <StudioMixerOverlay onClose={() => setMixerOpen(false)} data-flx="app.user-area.mobile-mixer-overlay" />}

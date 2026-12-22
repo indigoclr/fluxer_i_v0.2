@@ -557,6 +557,11 @@ pub fn instantiate(args: InstantiateArgs) -> Result<Vst3InstanceInfo> {
     }
     let component = ComPtr(component_ptr);
     let comp_vt = unsafe { component_vtable(&component) };
+    // Documented order: createInstance -> setIoMode -> initialize.
+    // kAdvanced (1) is the DAW mode; without it some shells initialize
+    // in a restricted mode where licence/editor behaviour differs.
+    // A refusal is not fatal by itself: initialize decides.
+    unsafe { ((*comp_vt).set_io_mode)(component.0, 1) };
     let result = unsafe { ((*comp_vt).initialize)(component.0, factory.host as *mut c_void) };
     if result != K_RESULT_OK {
         return Err(Error::from_reason(format!(
@@ -885,10 +890,14 @@ pub fn process_block(instance_id: u32, channels: i32, interleaved: Buffer) -> Re
         )));
     }
     // Latency may change via restartComponent(kLatencyChanged=1<<3).
+    // Clear only the bit handled here: wiping all flags discarded a
+    // pending kReloadComponent/kIoChanged request (the plugin asking to
+    // be re-instantiated after authorization completes in its editor),
+    // leaving it in the unauthorized state until manual reassignment.
     let restart = *instance.restart_flags.lock().unwrap();
     if restart & (1 << 3) != 0 {
         instance.latency_samples = unsafe { ((*proc_vt).get_latency_samples)(instance.processor.0) };
-        *instance.restart_flags.lock().unwrap() = 0;
+        *instance.restart_flags.lock().unwrap() &= !(1 << 3);
     }
     let mut output = vec![0f32; frames * channels];
     let main_out = instance.output_channels.max(0) as usize;
@@ -1050,6 +1059,24 @@ pub fn get_state(instance_id: u32) -> Result<Vst3State> {
         component_state,
         controller_state,
     })
+}
+
+/// Pending restartComponent flags, read-and-clear. kReloadComponent
+/// (1<<0) / kIoChanged (1<<1) mean the plugin must be re-instantiated —
+/// this is how a plugin reports that authorization completed in its
+/// editor. The renderer polls this and retries the insert (dispose saves
+/// state first, rebuild re-instantiates) instead of leaving the plugin
+/// unauthorized until the slot is reassigned by hand.
+#[napi(js_name = "restartFlags")]
+pub fn restart_flags(instance_id: u32) -> Result<i32> {
+    let guard = registry().lock().unwrap();
+    let instance = guard
+        .get(&instance_id)
+        .ok_or_else(|| Error::from_reason("VSTインスタンスがありません".to_string()))?;
+    let mut flags = instance.restart_flags.lock().unwrap();
+    let pending = *flags;
+    *flags = 0;
+    Ok(pending)
 }
 
 #[napi(js_name = "dispose")]

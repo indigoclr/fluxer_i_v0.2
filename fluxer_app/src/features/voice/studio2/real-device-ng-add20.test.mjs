@@ -81,9 +81,13 @@ test('message notation: markdown, line breaks, mentions, emoji, code, quote, spo
 	// Quote and heading and list follow Discord/Fluxer notation.
 	const misc = parseDiscordMarkdown('# 見出し\n> 引用\n- 項目', lookup);
 	assert.deepEqual(misc.map((b) => b.type), ['heading', 'quote', 'listItem']);
-	// Unknown mention IDs never leak raw IDs into the UI.
-	const unknown = JSON.stringify(parseDiscordMarkdown('<@999> <#888>', lookup));
-	assert.doesNotMatch(unknown, /999|888/);
+	// Unknown mention IDs never leak raw IDs into the displayed label.
+	// (build32: the node carries the id internally so <#id> can be
+	// clicked through; it is never rendered.)
+	const unknown = parseDiscordMarkdown('<@999> <#888>', lookup);
+	for (const node of unknown[0].children) {
+		if (node.type === 'mention') assert.doesNotMatch(node.label, /999|888/);
+	}
 	// Links keep their label.
 	assert.match(JSON.stringify(parseDiscordMarkdown('[公式](https://example.com)', lookup)), /"type":"link"/);
 });

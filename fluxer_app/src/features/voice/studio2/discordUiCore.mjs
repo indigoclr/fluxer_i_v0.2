@@ -207,13 +207,16 @@ function parseInline(text, lookup) {
 				nodes.push({type: 'timestamp', unix: Number(m[1]), style: m[2] ?? 'f'});
 				break;
 			case 'mentionUser':
-				nodes.push({type: 'mention', kind: 'user', label: `@${lookup.users.get(m[1]) ?? '不明なユーザー'}`});
+				nodes.push({type: 'mention', kind: 'user', label: `@${lookup.users.get(m[1]) ?? '不明なユーザー'}`, id: m[1]});
 				break;
 			case 'mentionChannel':
-				nodes.push({type: 'mention', kind: 'channel', label: `#${lookup.channels.get(m[1]) ?? '不明なチャンネル'}`});
+				// Keep the id: dropping it made <#id> a dead label that
+				// could not be clicked through to the channel (build32 NG).
+				// The label still shows the display name only.
+				nodes.push({type: 'mention', kind: 'channel', label: `#${lookup.channels.get(m[1]) ?? '不明なチャンネル'}`, id: m[1]});
 				break;
 			case 'mentionRole':
-				nodes.push({type: 'mention', kind: 'role', label: `@${lookup.roles.get(m[1]) ?? '不明なロール'}`});
+				nodes.push({type: 'mention', kind: 'role', label: `@${lookup.roles.get(m[1]) ?? '不明なロール'}`, id: m[1]});
 				break;
 			case 'mentionCommand':
 				nodes.push({type: 'mention', kind: 'command', label: `/${m[1]}`});
@@ -449,4 +452,68 @@ export function applyReactionToggle(reactions, emojiName, selfReacted) {
 	if (index < 0) return [...list, {emoji: {name: emojiName}, count: 1, me: true}];
 	list[index] = {...list[index], count: list[index].count + 1, me: true};
 	return list;
+}
+
+/**
+ * Forum/media thread listing needs BOTH endpoints: active threads alone
+ * (the old code) structurally hid every auto-archived (期限切れ) post.
+ * Archived public threads live under the forum channel itself.
+ */
+export function discordThreadListPaths(guildId, channelId) {
+	return [`/guilds/${guildId}/threads/active`, `/channels/${channelId}/threads/archived/public?limit=100`];
+}
+
+/**
+ * Merge active + archived thread lists for one forum channel: parent
+ * filter, dedupe by id with the active copy winning (it carries the
+ * live state), newest activity first (last_message_id is a snowflake,
+ * so numeric order is time order).
+ */
+export function mergeDiscordThreads(activeThreads, archivedThreads, parentChannelId) {
+	const byId = new Map();
+	for (const thread of archivedThreads ?? []) {
+		if (thread && thread.parent_id === parentChannelId) byId.set(thread.id, thread);
+	}
+	for (const thread of activeThreads ?? []) {
+		if (thread && thread.parent_id === parentChannelId) byId.set(thread.id, thread);
+	}
+	return [...byId.values()].sort((a, b) => {
+		const aId = BigInt(a.last_message_id ?? a.id ?? '0');
+		const bId = BigInt(b.last_message_id ?? b.id ?? '0');
+		return aId < bId ? 1 : aId > bId ? -1 : 0;
+	});
+}
+
+/**
+ * A discord.com/channels/<guild>/<channel>[/<message>] URL pasted in
+ * chat is an internal navigation target, not an external link.
+ * @me (DM) yields guildId null. Non-Discord URLs return null.
+ */
+export function parseDiscordChannelLink(url) {
+	const match =
+		/^https?:\/\/(?:canary\.|ptb\.)?discord(?:app)?\.com\/channels\/(@me|\d+)\/(\d+)(?:\/(\d+))?\/?(?:[?#].*)?$/.exec(
+			String(url ?? ''),
+		);
+	if (!match) return null;
+	return {
+		guildId: match[1] === '@me' ? null : match[1],
+		channelId: match[2],
+		messageId: match[3] ?? null,
+	};
+}
+
+/**
+ * Token entry visibility: the old rule (only when no guilds) trapped
+ * the user when a restored session showed guilds but the token was
+ * gone — surface logged-in, every API call 未入力, and no way to
+ * re-enter the token (build32 NG).
+ */
+export function shouldShowDiscordTokenEntry(guildCount, token, authFailed = false) {
+	return guildCount === 0 || authFailed || !normalizeDiscordToken(token);
+}
+
+/** 401 / 未入力 are auth failures that must surface, never poll-silence. */
+export function isDiscordAuthFailure(error) {
+	const message = error instanceof Error ? error.message : String(error ?? '');
+	return /Discord API 401\b/.test(message) || message.includes('ボットトークンが未入力');
 }

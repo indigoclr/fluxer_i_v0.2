@@ -58,6 +58,7 @@ interface Vst3HostModule {
 		componentState: string | null;
 		controllerState: string | null;
 	}) | null;
+	restartFlags: ((instanceId: number) => number) | null;
 	dispose: ((instanceId: number) => boolean) | null;
 }
 
@@ -239,6 +240,10 @@ export function registerVst3ScanHandlers(): void {
 	ipcMain.handle('vst3-get-state', async (_event, args: {instanceId: number}) => {
 		const host = loadHost();
 		return host.getState!(assertInstanceId(args?.instanceId));
+	});
+	ipcMain.handle('vst3-restart-flags', async (_event, args: {instanceId: number}) => {
+		const host = loadHost();
+		return host.restartFlags ? host.restartFlags(assertInstanceId(args?.instanceId)) : 0;
 	});
 	ipcMain.handle('vst3-dispose', async (_event, args: {instanceId: number}) => {
 		const host = loadHost();

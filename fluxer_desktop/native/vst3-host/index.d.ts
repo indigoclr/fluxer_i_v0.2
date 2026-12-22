@@ -39,5 +39,6 @@ export declare const closeEditor: ((instanceId: number) => boolean) | null;
 export declare const getState:
 	| ((instanceId: number) => {componentState: string | null; controllerState: string | null})
 	| null;
+export declare const restartFlags: ((instanceId: number) => number) | null;
 export declare const dispose: ((instanceId: number) => boolean) | null;
 export declare const loadError: Error | null;

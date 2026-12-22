@@ -6,6 +6,18 @@
 // closed (spec: 閉じている間の記録も必要), persisted in localStorage
 // (v1 long-term), capped, secret-masked at record time, and pushed to
 // subscribers so the open panel updates without polling-only refresh.
+//
+// Storage goes through getProtectedLocalStorage(): PROD builds delete
+// the window localStorage property (ProtectedWebStorage), so direct
+// access silently recorded nothing in the shipped build (build32 NG).
+
+import {getProtectedLocalStorage} from '@app/features/platform/state/ProtectedWebStorage';
+
+function debugStorage(): Storage {
+	const storage = getProtectedLocalStorage();
+	if (!storage) throw new Error('設定ストレージを利用できません');
+	return storage;
+}
 
 export const DEBUG_LOG_STORAGE_KEY = 'studio2-debug-log-v1';
 export const MAX_DEBUG_LOG_ENTRIES = 500;
@@ -37,7 +49,7 @@ export function getLastDebugError(): string | null {
 
 export function loadDebugActionLog(): Array<string> {
 	try {
-		const raw = window.localStorage.getItem(DEBUG_LOG_STORAGE_KEY);
+		const raw = debugStorage().getItem(DEBUG_LOG_STORAGE_KEY);
 		if (!raw) return [];
 		const parsed = JSON.parse(raw) as unknown;
 		return Array.isArray(parsed) ? parsed.filter((entry): entry is string => typeof entry === 'string') : [];
@@ -61,7 +73,7 @@ export function recordDebugAction(action: string): void {
 	try {
 		const entry = maskSecrets(`${new Date().toISOString()} ${action}`);
 		const next = [...loadDebugActionLog(), entry].slice(-MAX_DEBUG_LOG_ENTRIES);
-		window.localStorage.setItem(DEBUG_LOG_STORAGE_KEY, JSON.stringify(next));
+		debugStorage().setItem(DEBUG_LOG_STORAGE_KEY, JSON.stringify(next));
 	} catch {
 		/* storage full/unavailable: recording must not break the action */
 	}
@@ -76,7 +88,7 @@ export function recordDebugError(action: string, error: unknown): void {
 
 export function clearDebugActionLog(): void {
 	try {
-		window.localStorage.removeItem(DEBUG_LOG_STORAGE_KEY);
+		debugStorage().removeItem(DEBUG_LOG_STORAGE_KEY);
 	} catch {}
 	lastError = null;
 	notify();

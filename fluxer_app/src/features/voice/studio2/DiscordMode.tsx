@@ -30,11 +30,16 @@ import {
 	clampDiscordSidebarWidth,
 	dedupeDmUsers,
 	discordMessageLink,
+	discordThreadListPaths,
 	formatDiscordTimestamp,
 	groupMembersByHoistRole,
+	isDiscordAuthFailure,
+	mergeDiscordThreads,
 	messageActionsFor,
 	normalizeDiscordToken,
+	parseDiscordChannelLink,
 	parseDiscordMarkdown,
+	shouldShowDiscordTokenEntry,
 	type DiscordBlock,
 	type DiscordDmUser,
 	type DiscordInlineNode,
@@ -100,6 +105,9 @@ interface Channel {
 	type: number;
 	position?: number;
 	parent_id?: string | null;
+	guild_id?: string;
+	thread_metadata?: {archived?: boolean; archive_timestamp?: string};
+	last_message_id?: string | null;
 	topic?: string | null;
 	rate_limit_per_user?: number;
 }
@@ -174,12 +182,24 @@ const userDisplayName = (u: DiscordUser): string => u.global_name || u.username;
 
 // Discord channel types shown in the list. Dropping category/stage/
 // forum/media made those channels simply inaccessible.
-const CHANNEL_TYPE = {TEXT: 0, VOICE: 2, CATEGORY: 4, ANNOUNCEMENT: 5, STAGE: 13, FORUM: 15, MEDIA: 16} as const;
+const CHANNEL_TYPE = {
+	TEXT: 0,
+	VOICE: 2,
+	CATEGORY: 4,
+	ANNOUNCEMENT: 5,
+	PUBLIC_THREAD: 11,
+	PRIVATE_THREAD: 12,
+	STAGE: 13,
+	FORUM: 15,
+	MEDIA: 16,
+} as const;
 const LISTED_CHANNEL_TYPES: ReadonlySet<number> = new Set(Object.values(CHANNEL_TYPE));
 const isVoiceLikeType = (type: number): boolean => type === CHANNEL_TYPE.VOICE || type === CHANNEL_TYPE.STAGE;
 const isForumLikeType = (type: number): boolean => type === CHANNEL_TYPE.FORUM || type === CHANNEL_TYPE.MEDIA;
+const isThreadType = (type: number): boolean =>
+	type === CHANNEL_TYPE.PUBLIC_THREAD || type === CHANNEL_TYPE.PRIVATE_THREAD;
 const channelGlyph = (type: number): string =>
-	isVoiceLikeType(type) ? '🔊 ' : isForumLikeType(type) ? '💬 ' : '# ';
+	isVoiceLikeType(type) ? '🔊 ' : isForumLikeType(type) || isThreadType(type) ? '💬 ' : '# ';
 
 type DiscordView =
 	| {kind: 'chat'}
@@ -269,7 +289,13 @@ const SpoilerSpan: React.FC<{children: React.ReactNode}> = ({children}) => {
 	);
 };
 
-function renderInline(nodes: Array<DiscordInlineNode>, keyPrefix: string): Array<React.ReactNode> {
+type ChannelLinkHandler = (channelId: string, guildId: string | null) => void;
+
+function renderInline(
+	nodes: Array<DiscordInlineNode>,
+	keyPrefix: string,
+	onChannelLink?: ChannelLinkHandler,
+): Array<React.ReactNode> {
 	return nodes.map((node, i) => {
 		const key = `${keyPrefix}-${i}`;
 		switch (node.type) {
@@ -282,6 +308,22 @@ function renderInline(nodes: Array<DiscordInlineNode>, keyPrefix: string): Array
 					</code>
 				);
 			case 'mention':
+				// <#id> is a navigation target (build32 NG: 踏めない).
+				// Display name only; the id rides along for the click.
+				if (node.kind === 'channel' && node.id && onChannelLink) {
+					const channelId = node.id;
+					return (
+						<button
+							key={key}
+							type="button"
+							onClick={() => onChannelLink(channelId, null)}
+							style={{background: 'var(--markup-mention-fill)', color: 'var(--text-link)', borderRadius: 3, padding: '0 2px', fontWeight: 500, border: 'none', cursor: 'pointer', font: 'inherit'}}
+							data-flx="discord.mode.chat.channel-link"
+						>
+							{node.label}
+						</button>
+					);
+				}
 				return (
 					<span key={key} style={{background: 'var(--markup-mention-fill)', color: 'var(--text-link)', borderRadius: 3, padding: '0 2px', fontWeight: 500}} data-flx="discord.mode.chat.mention">
 						{node.label}
@@ -309,29 +351,53 @@ function renderInline(nodes: Array<DiscordInlineNode>, keyPrefix: string): Array
 						{formatDiscordTimestamp(node.unix, node.style)}
 					</span>
 				);
-			case 'link':
+			case 'link': {
+				// discord.com/channels/... is internal navigation, not an
+				// external page (build32 NG: 別チャンネルリンクが踏めない).
+				const channelLink = parseDiscordChannelLink(node.url);
+				if (channelLink && onChannelLink) {
+					return (
+						<a
+							key={key}
+							href={node.url}
+							onClick={(e) => {
+								e.preventDefault();
+								onChannelLink(channelLink.channelId, channelLink.guildId);
+							}}
+							style={{color: 'var(--text-link)', cursor: 'pointer'}}
+							data-flx="discord.mode.chat.channel-url-link"
+						>
+							{node.label}
+						</a>
+					);
+				}
 				return (
 					<a key={key} href={node.url} target="_blank" rel="noreferrer" style={{color: 'var(--text-link)'}}>
 						{node.label}
 					</a>
 				);
+			}
 			case 'bold':
-				return <strong key={key}>{renderInline(node.children, key)}</strong>;
+				return <strong key={key}>{renderInline(node.children, key, onChannelLink)}</strong>;
 			case 'italic':
-				return <em key={key}>{renderInline(node.children, key)}</em>;
+				return <em key={key}>{renderInline(node.children, key, onChannelLink)}</em>;
 			case 'underline':
-				return <u key={key}>{renderInline(node.children, key)}</u>;
+				return <u key={key}>{renderInline(node.children, key, onChannelLink)}</u>;
 			case 'strike':
-				return <s key={key}>{renderInline(node.children, key)}</s>;
+				return <s key={key}>{renderInline(node.children, key, onChannelLink)}</s>;
 			case 'spoiler':
-				return <SpoilerSpan key={key}>{renderInline(node.children, key)}</SpoilerSpan>;
+				return <SpoilerSpan key={key}>{renderInline(node.children, key, onChannelLink)}</SpoilerSpan>;
 			default:
 				return null;
 		}
 	});
 }
 
-function renderBlocks(blocks: Array<DiscordBlock>, keyPrefix: string): Array<React.ReactNode> {
+function renderBlocks(
+	blocks: Array<DiscordBlock>,
+	keyPrefix: string,
+	onChannelLink?: ChannelLinkHandler,
+): Array<React.ReactNode> {
 	return blocks.map((block, i) => {
 		const key = `${keyPrefix}-b${i}`;
 		switch (block.type) {
@@ -344,37 +410,37 @@ function renderBlocks(blocks: Array<DiscordBlock>, keyPrefix: string): Array<Rea
 			case 'heading':
 				return (
 					<div key={key} style={{fontWeight: 800, fontSize: block.level === 1 ? 20 : block.level === 2 ? 17 : 15, margin: '6px 0 2px'}}>
-						{renderInline(block.children, key)}
+						{renderInline(block.children, key, onChannelLink)}
 					</div>
 				);
 			case 'quote':
 				return (
 					<div key={key} style={{borderLeft: '4px solid var(--interactive-muted)', borderRadius: 4, paddingLeft: 12, margin: '2px 0', color: 'var(--text-chat-muted)', whiteSpace: 'pre-wrap'}}>
-						{renderInline(block.children, key)}
+						{renderInline(block.children, key, onChannelLink)}
 					</div>
 				);
 			case 'listItem':
 				return (
 					<div key={key} style={{paddingLeft: 20 + block.depth * 16, textIndent: -14}}>
-						• {renderInline(block.children, key)}
+						• {renderInline(block.children, key, onChannelLink)}
 					</div>
 				);
 			case 'orderedListItem':
 				return (
 					<div key={key} style={{paddingLeft: 24 + block.depth * 16, textIndent: -18}}>
-						{block.index}. {renderInline(block.children, key)}
+						{block.index}. {renderInline(block.children, key, onChannelLink)}
 					</div>
 				);
 			case 'subtext':
 				return (
 					<div key={key} style={{fontSize: 12, color: 'var(--text-chat-muted)', lineHeight: 1.4}}>
-						{renderInline(block.children, key)}
+						{renderInline(block.children, key, onChannelLink)}
 					</div>
 				);
 			default:
 				return (
 					<div key={key} style={{minHeight: '1em', overflowWrap: 'anywhere'}}>
-						{renderInline(block.children, key)}
+						{renderInline(block.children, key, onChannelLink)}
 					</div>
 				);
 		}
@@ -388,7 +454,7 @@ const formatTimestamp = (iso?: string): string => {
 	return new Intl.DateTimeFormat('ja-JP', {month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit'}).format(date);
 };
 
-const EmbedView: React.FC<{embed: Embed; lookup: DiscordMentionLookup}> = ({embed, lookup}) => {
+const EmbedView: React.FC<{embed: Embed; lookup: DiscordMentionLookup; onChannelLink?: ChannelLinkHandler}> = ({embed, lookup, onChannelLink}) => {
 	const color = embed.color ? `#${embed.color.toString(16).padStart(6, '0')}` : 'var(--background-modifier-accent)';
 	return (
 		<div
@@ -409,13 +475,13 @@ const EmbedView: React.FC<{embed: Embed; lookup: DiscordMentionLookup}> = ({embe
 				) : (
 					<div style={{fontWeight: 700, marginTop: 4}}>{embed.title}</div>
 				))}
-			{embed.description && <div style={{marginTop: 4, fontSize: 14}}>{renderBlocks(parseDiscordMarkdown(embed.description, lookup), 'embed-desc')}</div>}
+			{embed.description && <div style={{marginTop: 4, fontSize: 14}}>{renderBlocks(parseDiscordMarkdown(embed.description, lookup), 'embed-desc', onChannelLink)}</div>}
 			{embed.fields && embed.fields.length > 0 && (
 				<div style={{display: 'flex', flexWrap: 'wrap', gap: 12, marginTop: 8}}>
 					{embed.fields.map((field, i) => (
 						<div key={i} style={{flex: field.inline ? '1 1 140px' : '1 1 100%', minWidth: 0}}>
 							<div style={{fontSize: 13, fontWeight: 700}}>{field.name}</div>
-							<div style={{fontSize: 14}}>{renderBlocks(parseDiscordMarkdown(field.value, lookup), `embed-field-${i}`)}</div>
+							<div style={{fontSize: 14}}>{renderBlocks(parseDiscordMarkdown(field.value, lookup), `embed-field-${i}`, onChannelLink)}</div>
 						</div>
 					))}
 				</div>
@@ -442,6 +508,39 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 		const tokenRef = useRef(token);
 		const tokenSaveFailedRef = useRef(false);
 		const [sidebarWidth, setSidebarWidth] = useState(() => loadDiscordSettings().sidebarWidth);
+		// Mixer split (io追加): StudioMixerOverlay shrinks the Fluxer
+		// app container, but this screen is a body portal fixed to
+		// bottom:0, so the mixer covered it as an overlay. Track the
+		// mixer element height and inset this screen's bottom edge by
+		// the same amount: one shared split boundary that follows the
+		// ratio drag, the saved ratio and close, exactly as Fluxer.
+		const [mixerHeight, setMixerHeight] = useState(0);
+		// Auth failure (401/未入力) reopens the token entry even while
+		// guilds are on screen; cleared by a successful connect.
+		const [tokenAuthFailed, setTokenAuthFailed] = useState(false);
+		useEffect(() => {
+			let observer: ResizeObserver | null = null;
+			const attach = () => {
+				const mixer = document.querySelector('[data-flx="voice.studio2.mixer-overlay"]');
+				if (!mixer) {
+					setMixerHeight(0);
+					return;
+				}
+				setMixerHeight(mixer.getBoundingClientRect().height);
+				observer?.disconnect();
+				observer = new ResizeObserver(() => {
+					setMixerHeight(mixer.getBoundingClientRect().height);
+				});
+				observer.observe(mixer);
+			};
+			attach();
+			const mutations = new MutationObserver(attach);
+			mutations.observe(document.body, {childList: true});
+			return () => {
+				observer?.disconnect();
+				mutations.disconnect();
+			};
+		}, []);
 		const sidebarWidthRef = useRef(sidebarWidth);
 		sidebarWidthRef.current = sidebarWidth;
 		const [guilds, setGuilds] = useState(() => discordSession.guilds);
@@ -547,8 +646,19 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 		// this surface to 未ログイン without reopening.
 		useEffect(
 			() =>
-				subscribeStudioSettings(() => {
+				subscribeStudioSettings((detail) => {
 					const next = loadSavedToken();
+					// An unrelated settings change (sidebar width, profile
+					// write from another surface) whose saved token reads
+					// empty — e.g. the token save failed on quota — must
+					// never wipe the token already typed/connected here:
+					// that left the surface logged in while every API call
+					// read 未入力 (build32 NG). Only an explicit deletion
+					// clears it.
+					if (!next && normalizeDiscordToken(tokenRef.current) && !detail?.discordTokenDeleted) {
+						setSidebarWidth(loadDiscordSettings().sidebarWidth);
+						return;
+					}
 					tokenRef.current = next;
 					setSidebarWidth(loadDiscordSettings().sidebarWidth);
 					setTokenState((prev) => (normalizeDiscordToken(prev) === next ? prev : next));
@@ -661,16 +771,26 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 			try {
 				setStatus('接続中…');
 				const me = (await discordApi(effectiveToken, '/users/@me')) as DiscordUser;
-				const list = (await api('/users/@me/guilds')) as Array<Guild>;
+				const list = (await discordApi(effectiveToken, '/users/@me/guilds')) as Array<Guild>;
 				if (!isCurrentSeq(seq)) return;
 				discordSession.selfId = me.id;
 				discordSession.selfUser = me;
 				setSelfUser(me);
 				discordSession.connected = true;
+				setTokenAuthFailed(false);
 				// Proven-valid token: persist it even if its shape is
 				// unusual (force overrides the partial-edit guard).
-				saveDiscordToken(effectiveToken, {force: true});
-				tokenSaveFailedRef.current = false;
+				// The result is the persistence proof: ignoring it and
+				// clearing the failure flag reported 接続済み while the
+				// token never reached storage, so the next launch had
+				// no token (build32 NG).
+				tokenSaveFailedRef.current = !saveDiscordToken(effectiveToken, {force: true});
+				if (tokenSaveFailedRef.current) {
+					recordDebugError(
+						'Discordモード トークン保存',
+						new Error('接続できたトークンを保存できませんでした（次回起動時に保持されません）'),
+					);
+				}
 				recordDebugAction(`Discordモード: 接続 ${userDisplayName(me)} サーバー${list.length}件`);
 				setGuilds(list);
 				// フレンド欄: DM可能ユーザー一覧は全サーバー分を集約し、
@@ -688,7 +808,11 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 				const aggregated = dedupeDmUsers(guildMembers, me.id);
 				setDmUsers(aggregated);
 				setDmConversations((conversations ?? []).filter((c) => c.type === 1));
-				setStatus(`接続済み: サーバー${list.length}件・DM可能ユーザー${aggregated.length}人`);
+				setStatus(
+					tokenSaveFailedRef.current
+						? `接続済み: サーバー${list.length}件（警告: トークンを保存できませんでした。次回起動時に保持されません）`
+						: `接続済み: サーバー${list.length}件・DM可能ユーザー${aggregated.length}人`,
+				);
 				if (list[0] && !discordSession.homeSelected) await loadGuild(list[0].id);
 			} catch (e) {
 				if (isCurrentSeq(seq)) {
@@ -702,7 +826,27 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 			// ログイン保持: a live session restores as-is; only a fresh
 			// (never connected / disconnected) open auto-connects with the
 			// saved token, never asking for it again.
-			if (loadSavedToken() && !discordSession.connected) void connect();
+			if (loadSavedToken() && !discordSession.connected) {
+				void connect();
+			} else if (discordSession.connected) {
+				// Restored surface (時間経過後の再オープン): the guilds on
+				// screen prove nothing about the token. Revalidate it so
+				// a lost/invalid token surfaces as 未入力/401 with the
+				// token entry shown, instead of a logged-in-looking
+				// screen where history and channel moves all fail
+				// (build32 NG). Transient failures keep the session.
+				const token = currentToken();
+				if (!token) {
+					setStatus('ボットトークンが未入力です（下の入力欄から再入力してください）');
+				} else {
+					void discordApi(token, '/users/@me').catch((e: unknown) => {
+						if (isDiscordAuthFailure(e)) {
+							setTokenAuthFailed(true);
+							setStatus(`接続が切れています: ${e instanceof Error ? e.message : String(e)}（トークンを再入力してください）`);
+						}
+					});
+				}
+			}
 			// eslint-disable-next-line react-hooks/exhaustive-deps
 		}, []);
 
@@ -722,17 +866,26 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 			if (isForumLikeType(c.type)) {
 				setView({kind: 'threads', forumName: c.name, threads: []});
 				setStatus(`「${c.name}」のスレッドを取得中…`);
-				try {
-					const result = (await api(`/guilds/${guildId}/threads/active`)) as {threads?: Array<Channel>};
-					if (!isCurrentSeq(seq)) return;
-					const threads = (result.threads ?? []).filter((t) => t.parent_id === c.id);
-					setView({kind: 'threads', forumName: c.name, threads});
-					setStatus(`「${c.name}」: スレッド${threads.length}件`);
-				} catch (e) {
-					if (isCurrentSeq(seq)) {
-						setStatus(`スレッド取得失敗: ${e instanceof Error ? e.message : String(e)}`);
-					}
+				// Active threads alone hid every auto-archived (期限切れ)
+				// forum post (build32 NG). Fetch both; one source failing
+				// (e.g. archived 403) still shows the other.
+				const [activePath, archivedPath] = discordThreadListPaths(guildId, c.id);
+				const [active, archived] = await Promise.all([
+					api(activePath).catch((e: unknown) => e),
+					api(archivedPath).catch((e: unknown) => e),
+				]);
+				if (!isCurrentSeq(seq)) return;
+				const activeThreads =
+					active instanceof Error ? [] : ((active as {threads?: Array<Channel>}).threads ?? []);
+				const archivedThreads =
+					archived instanceof Error ? [] : ((archived as {threads?: Array<Channel>}).threads ?? []);
+				if (active instanceof Error && archived instanceof Error) {
+					setStatus(`スレッド取得失敗: ${active.message}`);
+					return;
 				}
+				const threads = mergeDiscordThreads(activeThreads, archivedThreads, c.id);
+				setView({kind: 'threads', forumName: c.name, threads});
+				setStatus(`「${c.name}」: スレッド${threads.length}件（アーカイブ済み含む）`);
 				return;
 			}
 			setView({kind: 'chat'});
@@ -746,6 +899,36 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 					setStatus(`履歴取得失敗: ${e instanceof Error ? e.message : String(e)}`);
 				}
 			}
+		};
+
+		// Chat channel links (<#id> / discord.com/channels/...): the
+		// target may be a thread or a channel of another guild that is
+		// not in the current list, so fetch it by id and open it through
+		// the same openChannel path as the channel list (build32 NG).
+		const openChannelById = async (channelId: string, linkGuildId: string | null) => {
+			const known = channels.find((c) => c.id === channelId);
+			if (known && (!linkGuildId || linkGuildId === guildId)) {
+				await openChannel(known);
+				return;
+			}
+			try {
+				const target = (await api(`/channels/${channelId}`)) as Channel;
+				const targetGuildId = target.guild_id ?? linkGuildId;
+				if (targetGuildId && targetGuildId !== guildId) {
+					if (!guilds.some((g) => g.id === targetGuildId)) {
+						setStatus('リンク先チャンネルのサーバーへ参加していません');
+						return;
+					}
+					await loadGuild(targetGuildId);
+				}
+				await openChannel(target);
+			} catch (e) {
+				setStatus(`チャンネル遷移失敗: ${e instanceof Error ? e.message : String(e)}`);
+				recordDebugError('Discordモード チャンネル遷移', e);
+			}
+		};
+		const onChannelLink = (channelId: string, linkGuildId: string | null) => {
+			void openChannelById(channelId, linkGuildId);
 		};
 
 		// DM欄クリックでDMチャットへ遷移する: create/open the DM channel via
@@ -975,7 +1158,16 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 			const timer = window.setInterval(() => {
 				void api(`/channels/${channelId}/messages?limit=50`)
 					.then((list) => setMessages(list as Array<Message>))
-					.catch(() => { /* transient poll failure: keep current view */ });
+					.catch((e: unknown) => {
+						// Transient failures keep the current view, but an auth
+						// failure (401/未入力) must surface: silent polling left
+						// a logged-in-looking screen that could no longer read
+						// history or move channels (build32 NG).
+						if (isDiscordAuthFailure(e)) {
+							setTokenAuthFailed(true);
+							setStatus(`接続が切れています: ${e instanceof Error ? e.message : String(e)}（トークンを再入力してください）`);
+						}
+					});
 			}, 5000);
 			return () => window.clearInterval(timer);
 		}, [api, channelId, token, view.kind]);
@@ -1268,7 +1460,7 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 			<div
 				role="dialog"
 				aria-label="Discordモード"
-				style={{position: 'fixed', top: 'var(--native-titlebar-height, 32px)', left: 0, right: 0, bottom: 0, zIndex: STUDIO_Z.discord, display: 'flex', background: 'var(--background-secondary)', color: 'var(--text-primary)'}}
+				style={{position: 'fixed', top: 'var(--native-titlebar-height, 32px)', left: 0, right: 0, bottom: mixerHeight, zIndex: STUDIO_Z.discord, display: 'flex', background: 'var(--background-secondary)', color: 'var(--text-primary)'}}
 				onClick={() => setMenu(null)}
 				data-flx="discord.mode"
 			>
@@ -1451,18 +1643,15 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 						) : (
 							<span style={{flex: 1, overflow: 'hidden', whiteSpace: 'nowrap', fontWeight: 600}}>Discordモード（未ログイン）</span>
 						)}
-						{guilds.length > 0 && (
-							<>
-								<button type="button" aria-label="再接続" title="再接続" onClick={() => void connect()} style={{border: 'none', background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: 13, fontWeight: 700}} data-flx="discord.mode.user-panel.reconnect">
-									再接続
-								</button>
-								<button type="button" aria-label="切断" title="切断" onClick={disconnect} style={{border: 'none', background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: 13, fontWeight: 700}} data-flx="discord.mode.user-panel.disconnect">
-									切断
-								</button>
-							</>
-						)}
-						<button type="button" aria-label="ミキサー" title="ミキサー" onClick={() => onOpenMixer?.()} style={{border: 'none', background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: 13, fontWeight: 700}} data-flx="discord.mode.user-panel.mixer">
-							ミキサー
+						<button type="button" aria-label="ミキサー" title="ミキサー" onClick={() => onOpenMixer?.()} style={{border: 'none', background: 'transparent', color: 'inherit', cursor: 'pointer', display: 'flex', alignItems: 'center', padding: 4}} data-flx="discord.mode.user-panel.mixer">
+							<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" data-flx="discord.mode.user-panel.mixer-icon">
+								<line x1="6" y1="3" x2="6" y2="21" />
+								<line x1="12" y1="3" x2="12" y2="21" />
+								<line x1="18" y1="3" x2="18" y2="21" />
+								<rect x="3.5" y="7" width="5" height="3" rx="1" fill="currentColor" stroke="none" />
+								<rect x="9.5" y="13" width="5" height="3" rx="1" fill="currentColor" stroke="none" />
+								<rect x="15.5" y="5" width="5" height="3" rx="1" fill="currentColor" stroke="none" />
+							</svg>
 						</button>
 						<button type="button" aria-label="Discord設定" title="Discord設定" onClick={onOpenSettings} style={{border: 'none', background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: 16}} data-flx="discord.mode.user-panel.settings">
 							⚙
@@ -1523,14 +1712,29 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 								{channel.topic}
 							</span>
 						)}
-						<span style={{color: 'var(--text-chat-muted)', fontSize: 13, overflow: 'hidden', whiteSpace: 'nowrap', marginLeft: 'auto'}}>{status}</span>
+						{/* 右上ステータス表記は削除し、再接続・切断をここへ配置 (io build32) */}
+						<span style={{marginLeft: 'auto', display: 'flex', gap: 4, flex: 'none'}} data-flx="discord.mode.header.actions">
+							{guilds.length > 0 && (
+								<>
+									<button type="button" aria-label="再接続" title="再接続" onClick={() => void connect()} style={{border: 'none', background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: 13, fontWeight: 700, padding: '4px 8px'}} data-flx="discord.mode.header.reconnect">
+										再接続
+									</button>
+									<button type="button" aria-label="切断" title="切断" onClick={disconnect} style={{border: 'none', background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: 13, fontWeight: 700, padding: '4px 8px'}} data-flx="discord.mode.header.disconnect">
+										切断
+									</button>
+								</>
+							)}
+						</span>
 					</div>
-					{guilds.length === 0 && (
-						<div style={{display: 'flex', gap: 8, padding: 16, alignItems: 'center'}}>
+					{shouldShowDiscordTokenEntry(guilds.length, currentToken(), tokenAuthFailed) && (
+						<div style={{display: 'flex', flexDirection: 'column', gap: 8, padding: 16}} data-flx="discord.mode.token-entry">
+							<div style={{color: 'var(--text-chat-muted)', fontSize: 13}} role="status">{status}</div>
+							<div style={{display: 'flex', gap: 8, alignItems: 'center'}}>
 							<input type="password" aria-label="ボットトークン" placeholder="ボットトークン（保存され、Discord設定と共有）" value={token} autoComplete="off" onChange={(e) => setToken(e.target.value)} style={{flex: 1, minHeight: 40, padding: '8px 12px', borderRadius: 8, border: '1px solid var(--background-modifier-accent)', background: 'var(--background-textarea)', color: 'inherit'}} />
 							<button type="button" disabled={!currentToken()} onClick={() => void connect()} style={{minHeight: 40, padding: '8px 16px', borderRadius: 8, border: 'none', cursor: 'pointer', background: 'var(--brand-primary)', color: 'var(--text-on-brand-primary)', fontWeight: 700}}>
-								接続
-							</button>
+									接続
+								</button>
+							</div>
 						</div>
 					)}
 					{view.kind === 'call' ? (
@@ -1599,7 +1803,7 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 									style={{textAlign: 'left', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--background-modifier-accent)', background: 'var(--background-secondary-lighter)', color: 'inherit', cursor: 'pointer', fontWeight: 600}}
 									data-flx="discord.mode.threads.thread"
 								>
-									💬 {t.name}
+									💬 {t.name}{t.thread_metadata?.archived ? '（アーカイブ済み）' : ''}
 								</button>
 							))}
 							{view.threads.length === 0 && (
@@ -1712,7 +1916,7 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 														</div>
 													</div>
 												) : (
-													m.content && <div style={{lineHeight: 1.45}}>{renderBlocks(parseDiscordMarkdown(m.content, mentionLookup), m.id)}</div>
+													m.content && <div style={{lineHeight: 1.45}}>{renderBlocks(parseDiscordMarkdown(m.content, mentionLookup), m.id, onChannelLink)}</div>
 												)}
 												{m.edited_timestamp && (
 													<span style={{fontSize: 11, color: 'var(--text-chat-muted)'}} title={m.edited_timestamp}>(編集済み)</span>
@@ -1742,7 +1946,7 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 												)}
 												{!((m.flags ?? 0) & 4) &&
 													(m.embeds ?? []).map((embed, i) => (
-														<EmbedView key={i} embed={embed} lookup={mentionLookup} />
+														<EmbedView key={i} embed={embed} lookup={mentionLookup} onChannelLink={onChannelLink} />
 													))}
 												{(m.sticker_items ?? []).map((sticker) => (
 													<div key={sticker.id} style={{color: 'var(--text-chat-muted)', fontSize: 13, marginTop: 4}}>

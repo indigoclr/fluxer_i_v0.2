@@ -78,7 +78,11 @@ test('Discord mode: personal memo, every channel type, forum threads', () => {
 	for (const t of ['TEXT: 0', 'VOICE: 2', 'CATEGORY: 4', 'ANNOUNCEMENT: 5', 'STAGE: 13', 'FORUM: 15', 'MEDIA: 16']) {
 		assert.ok(mode.includes(t), t);
 	}
-	assert.match(mode, /threads\/active/);
+	// build32: active + archived(期限切れ) both, via discordUiCore paths.
+	assert.match(mode, /discordThreadListPaths\(guildId, c\.id\)/);
+	const core = read('fluxer_app/src/features/voice/studio2/discordUiCore.mjs');
+	assert.match(core, /threads\/active/);
+	assert.match(core, /threads\/archived\/public/);
 	assert.match(mode, /discord\.mode\.channels\.category/);
 });
 
@@ -100,9 +104,13 @@ test('Discord mode: race guard, IME-safe send, clamped context menu, token row o
 	assert.match(mode, /isCurrentSeq\(seq\)/);
 	assert.match(mode, /!e\.nativeEvent\.isComposing/);
 	assert.match(mode, /window\.innerWidth - 196/);
-	assert.match(mode, /guilds\.length === 0 && \(/);
-	assert.match(mode, /discord\.mode\.user-panel\.reconnect/);
-	assert.match(mode, /discord\.mode\.user-panel\.disconnect/);
+	// build32 io: token entry also when guilds show but token is
+	// missing/invalid; reconnect/disconnect moved to the header right
+	// end (status notation removed), not the profile panel.
+	assert.match(mode, /shouldShowDiscordTokenEntry\(guilds\.length, currentToken\(\), tokenAuthFailed\)/);
+	assert.match(mode, /discord\.mode\.header\.reconnect/);
+	assert.match(mode, /discord\.mode\.header\.disconnect/);
+	assert.doesNotMatch(mode, /discord\.mode\.user-panel\.reconnect/);
 });
 
 test('Fluxer home button never routes to a stale DM; not-found views offer recovery', () => {

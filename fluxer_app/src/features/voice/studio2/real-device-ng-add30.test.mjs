@@ -228,11 +228,11 @@ test('(4) existing notation still parses (no regression)', () => {
 	assert.deepEqual(firstChildren('**太字** と <@111> と <#222> と <@&333>'), [
 		{type: 'bold', children: [{type: 'text', text: '太字'}]},
 		{type: 'text', text: ' と '},
-		{type: 'mention', kind: 'user', label: '@io'},
+		{type: 'mention', kind: 'user', label: '@io', id: '111'},
 		{type: 'text', text: ' と '},
-		{type: 'mention', kind: 'channel', label: '#general'},
+		{type: 'mention', kind: 'channel', label: '#general', id: '222'},
 		{type: 'text', text: ' と '},
-		{type: 'mention', kind: 'role', label: '@Admin'},
+		{type: 'mention', kind: 'role', label: '@Admin', id: '333'},
 	]);
 	assert.equal(parseDiscordMarkdown('# 見出し', lookup)[0].type, 'heading');
 	assert.equal(parseDiscordMarkdown('> 引用', lookup)[0].type, 'quote');

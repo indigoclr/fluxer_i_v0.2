@@ -7,6 +7,7 @@ import {
 	normalizeDiscordToken,
 	type DiscordTokenDiagnostics,
 } from './discordUiCore.mjs';
+import {getProtectedLocalStorage} from '@app/features/platform/state/ProtectedWebStorage';
 import {loadStudioProfile, updateStudioProfile} from './engine';
 
 // Single home for Discord-mode settings inside the studio profile.
@@ -28,6 +29,27 @@ import {loadStudioProfile, updateStudioProfile} from './engine';
 // kept working and the next open auto-connected with the partial value
 // and got 401. The only override is force, used after a connect that
 // just proved the token works.
+//
+// Token persistence (build32 NG: token gone on the second launch, and
+// after time passed the surface stayed logged in while every API call
+// read 未入力): the shipped build deletes window.localStorage
+// (ProtectedWebStorage.installBrowserStorageAccessProtection, PROD
+// only), so every profile read/write through window.localStorage
+// silently failed there while the in-session token kept the surface
+// logged in. All token storage therefore goes through
+// getProtectedLocalStorage(), never window.localStorage. The token
+// also used to live only inside the studio profile JSON, which
+// carries tracks / plugin params / VST state and can grow past the
+// storage quota — then profile writes fail and the token silently
+// never persisted, while connect() ignored the save result and
+// reported 接続済み. The token now has its own small
+// dedicated key, written first and verified by read-back; the profile
+// copy is kept best-effort for backward compatibility. A present but
+// empty dedicated key is a deletion tombstone, so a stale profile copy
+// can never resurrect a deleted token. Explicit deletion is flagged
+// in the change event so listeners can tell it apart from an unrelated
+// settings change whose saved token merely reads empty (save failure),
+// which must never wipe a token the user just typed.
 
 export interface DiscordSettings {
 	botToken: string;
@@ -35,6 +57,10 @@ export interface DiscordSettings {
 }
 
 const PROFILE_STORAGE_KEY = 'studio2-profile-v1';
+export const DISCORD_TOKEN_STORAGE_KEY = 'studio2-discord-token-v1';
+// Disposable debug log (debugLogger.ts owns the key): pruned first when
+// storage quota blocks the token write, never the token itself.
+const DEBUG_LOG_STORAGE_KEY = 'studio2-debug-log-v1';
 const SETTINGS_EVENT = 'studio2-settings-changed';
 export const LEGACY_DEAD_DISCORD_KEYS = [
 	'botDisplayName',
@@ -42,6 +68,11 @@ export const LEGACY_DEAD_DISCORD_KEYS = [
 	'dmSameServerOnly',
 	'receiveFollowOutputDevice',
 ] as const;
+
+export interface StudioSettingsChange {
+	/** True only for an explicit token deletion (not a save failure). */
+	discordTokenDeleted?: boolean;
+}
 
 function stripDeadKeys(discord: Record<string, unknown>): Record<string, unknown> {
 	const next = {...discord};
@@ -54,12 +85,68 @@ function rawDiscord(): Record<string, unknown> {
 	return parsed.discord ?? {};
 }
 
+/**
+ * Dedicated-key token: a string (possibly the empty deletion
+ * tombstone) when the key exists, null when it was never written and
+ * the legacy profile copy is the only source.
+ */
+function dedicatedToken(): string | null {
+	try {
+		return getProtectedLocalStorage()?.getItem(DISCORD_TOKEN_STORAGE_KEY) ?? null;
+	} catch {
+		return null;
+	}
+}
+
+/** Write the dedicated key and verify by reading it back. */
+function writeDedicatedToken(normalized: string): boolean {
+	const attempt = (): boolean => {
+		try {
+			const storage = getProtectedLocalStorage();
+			if (!storage) return false;
+			storage.setItem(DISCORD_TOKEN_STORAGE_KEY, normalized);
+		} catch {
+			return false;
+		}
+		const readBack = dedicatedToken();
+		if (readBack === null || readBack !== normalized) return false;
+		return true;
+	};
+	if (attempt()) return true;
+	// Quota: the debug log is disposable, the token is not. Prune it
+	// and retry the exact same write once (same rule as the profile).
+	try {
+		getProtectedLocalStorage()?.removeItem(DEBUG_LOG_STORAGE_KEY);
+	} catch {
+		/* best effort */
+	}
+	return attempt();
+}
+
+function savedToken(): string {
+	const dedicated = dedicatedToken();
+	if (dedicated !== null) return normalizeDiscordToken(dedicated);
+	const discord = rawDiscord();
+	return normalizeDiscordToken(typeof discord.botToken === 'string' ? discord.botToken : '');
+}
+
 export function loadDiscordSettings(): DiscordSettings {
 	const discord = rawDiscord();
-	const rawToken = typeof discord.botToken === 'string' ? discord.botToken : '';
+	const dedicated = dedicatedToken();
+	let rawToken = '';
+	if (dedicated !== null) rawToken = dedicated;
+	else if (typeof discord.botToken === 'string') rawToken = discord.botToken;
 	const botToken = normalizeDiscordToken(rawToken);
 	const hasDeadKeys = LEGACY_DEAD_DISCORD_KEYS.some((key) => key in discord);
-	if (hasDeadKeys || botToken !== rawToken) {
+	if (dedicated === null && botToken) {
+		// One-time migration: legacy profile-only token moves to the
+		// dedicated key so a later profile write failure cannot lose it.
+		writeDedicatedToken(botToken);
+	} else if (dedicated !== null && dedicated !== botToken) {
+		// Self-heal a contaminated dedicated value (prefix/quotes).
+		writeDedicatedToken(botToken);
+	}
+	if (hasDeadKeys || (dedicated === null && botToken !== rawToken)) {
 		// Self-heal silently (no notify: load runs during render, and the
 		// value every surface reads is already the normalized one).
 		updateStudioProfile((profile) => {
@@ -77,13 +164,15 @@ export function loadDiscordSettings(): DiscordSettings {
 
 /** Length/prefix diagnostics of the raw saved value; never the value. */
 export function loadDiscordTokenDiagnostics(): DiscordTokenDiagnostics {
+	const dedicated = dedicatedToken();
+	if (dedicated !== null) return discordTokenDiagnostics(dedicated);
 	const discord = rawDiscord();
 	return discordTokenDiagnostics(typeof discord.botToken === 'string' ? discord.botToken : '');
 }
 
-function notifyStudioSettingsChanged(): void {
+function notifyStudioSettingsChanged(change?: StudioSettingsChange): void {
 	try {
-		window.dispatchEvent(new Event(SETTINGS_EVENT));
+		window.dispatchEvent(new CustomEvent<StudioSettingsChange>(SETTINGS_EVENT, {detail: change ?? {}}));
 	} catch {
 		/* non-browser context */
 	}
@@ -97,12 +186,13 @@ export function saveDiscordToken(token: string, options?: {force?: boolean}): bo
 		// of persisting the fragment (the 401-on-second-open cause).
 		// With no valid saved token yet, fall through and store what was
 		// pasted so a first-time token still persists.
-		const existing = normalizeDiscordToken(
-			typeof rawDiscord().botToken === 'string' ? (rawDiscord().botToken as string) : '',
-		);
-		if (isDiscordTokenShapeValid(existing)) return true;
+		if (isDiscordTokenShapeValid(savedToken())) return true;
 	}
-	const saved = updateStudioProfile((profile) => {
+	// Dedicated key first, verified by read-back: this boolean is the
+	// persistence proof callers must not ignore. The profile copy is
+	// best-effort backward compatibility and never gates the result.
+	const saved = writeDedicatedToken(normalized);
+	updateStudioProfile((profile) => {
 		profile.discord = {...stripDeadKeys((profile.discord as Record<string, unknown>) ?? {}), botToken: normalized};
 	});
 	if (saved) notifyStudioSettingsChanged();
@@ -111,10 +201,13 @@ export function saveDiscordToken(token: string, options?: {force?: boolean}): bo
 
 /** Explicit token deletion: clears the saved token everywhere at once. */
 export function deleteDiscordToken(): boolean {
-	const saved = updateStudioProfile((profile) => {
+	// Empty dedicated value = tombstone: load must not fall back to a
+	// stale profile copy and resurrect the deleted token.
+	const saved = writeDedicatedToken('');
+	updateStudioProfile((profile) => {
 		profile.discord = {...stripDeadKeys((profile.discord as Record<string, unknown>) ?? {}), botToken: ''};
 	});
-	if (saved) notifyStudioSettingsChanged();
+	if (saved) notifyStudioSettingsChanged({discordTokenDeleted: true});
 	return saved;
 }
 
@@ -130,10 +223,18 @@ export function saveDiscordSidebarWidth(width: number): boolean {
 	return saved;
 }
 
-export function subscribeStudioSettings(listener: () => void): () => void {
-	const onEvent = () => listener();
+export function subscribeStudioSettings(listener: (change?: StudioSettingsChange) => void): () => void {
+	const onEvent = (event: Event) => {
+		listener((event as CustomEvent<StudioSettingsChange>).detail ?? {});
+	};
 	const onStorage = (event: StorageEvent) => {
-		if (event.key === null || event.key === PROFILE_STORAGE_KEY) listener();
+		if (event.key === DISCORD_TOKEN_STORAGE_KEY) {
+			// Cross-tab: the tombstone (empty value) is an explicit
+			// deletion; a removed key is not.
+			listener({discordTokenDeleted: event.newValue === ''});
+		} else if (event.key === null || event.key === PROFILE_STORAGE_KEY) {
+			listener({});
+		}
 	};
 	window.addEventListener(SETTINGS_EVENT, onEvent);
 	window.addEventListener('storage', onStorage);

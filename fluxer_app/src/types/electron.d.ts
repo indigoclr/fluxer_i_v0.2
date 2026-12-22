@@ -297,6 +297,7 @@ export interface ElectronAPI {
 	vstOpenEditor?(args: {instanceId: number; title: string}): Promise<boolean>;
 	vstCloseEditor?(args: {instanceId: number}): Promise<boolean>;
 	vstGetState?(args: {instanceId: number}): Promise<{componentState: string | null; controllerState: string | null}>;
+	vstRestartFlags?(args: {instanceId: number}): Promise<number>;
 	vstDispose?(args: {instanceId: number}): Promise<boolean>;
 	discordApiRequest?(req: {path: string; method?: string; token: string; body?: string}): Promise<{status: number; body: unknown}>;
 	readThemeLocalFiles?(paths: Array<string>): Promise<Array<ThemeLocalFileReadResult>>;
