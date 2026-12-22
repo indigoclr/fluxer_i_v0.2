@@ -375,6 +375,19 @@ export class DiscordVoiceSession {
 	private gatewaySeq: number | null = null;
 	private gatewayHeartbeat: ReturnType<typeof setInterval> | null = null;
 	private gatewayReady = false;
+	private gatewayPromise: Promise<void> | null = null;
+	// Monotonic voice-attempt generation (build35: connected/error
+	// alternation + move-dead). Every join/move/leave/server-restart
+	// bumps it; async completions, timers and stale sockets captured
+	// under an older generation must never touch current state.
+	private voiceGeneration = 0;
+	private joinPromise: Promise<DiscordVoiceState> | null = null;
+	private joinTargetKey: string | null = null;
+	private selfVoiceSessionId: string | null = null;
+	private activeServerKey: string | null = null;
+	private selectProtocolSent = false;
+	private readyHandled = false;
+	private moveRecoveryTimer: ReturnType<typeof setTimeout> | null = null;
 	private selfId: string | null = null;
 	private gatewaySessionId: string | null = null;
 
@@ -469,8 +482,22 @@ export class DiscordVoiceSession {
 		const token = normalizeDiscordToken(args.token);
 		if (!token) throw new Error('ボットトークンが未入力です');
 		if (!args.guildId || !args.channelId) throw new Error('サーバー/チャンネルが指定されていません');
+		const targetKey = `${args.guildId}:${args.channelId}`;
+		// Idempotent re-join: clicking the joined channel (or a state
+		// push racing the click) must not tear down a live transport.
+		if (this.phase === 'connected' && this.joinTargetKey === targetKey && token === this.token) {
+			return this.state();
+		}
+		// Single-flight: concurrent joins to the same target share one
+		// handshake instead of overwriting joinResolve and orphaning
+		// the first caller (which then reported a spurious error).
+		if (this.phase === 'joining' && this.joinPromise && this.joinTargetKey === targetKey && token === this.token) {
+			return this.joinPromise;
+		}
 		// Token change invalidates the old gateway session entirely.
 		if (this.gateway && token !== this.token) this.teardownGateway();
+		const generation = ++this.voiceGeneration;
+		this.joinTargetKey = targetKey;
 		this.token = token;
 		this.guildId = args.guildId;
 		this.channelId = args.channelId;
@@ -479,16 +506,29 @@ export class DiscordVoiceSession {
 		this.error = null;
 		this.phase = 'joining';
 		this.pushState();
-		try {
-			await this.ensureGateway();
-			await this.requestVoiceJoin();
-			return this.state();
-		} catch (e) {
-			this.phase = 'error';
-			this.error = e instanceof Error ? e.message : String(e);
-			this.pushState();
-			throw e;
-		}
+		const promise = (async (): Promise<DiscordVoiceState> => {
+			try {
+				await this.ensureGateway();
+				if (generation !== this.voiceGeneration) throw new Error('ボイス参加が新しい参加要求に置き換えられました');
+				await this.requestVoiceJoin(generation);
+				return this.state();
+			} catch (e) {
+				// A superseded attempt must not stamp error over the
+				// newer attempt that replaced it.
+				if (generation === this.voiceGeneration) {
+					this.phase = 'error';
+					this.error = e instanceof Error ? e.message : String(e);
+					this.pushState();
+				}
+				throw e;
+			} finally {
+				if (this.joinPromise === promise) {
+					this.joinPromise = null;
+				}
+			}
+		})();
+		this.joinPromise = promise;
+		return promise;
 	}
 
 	async connectGateway(sender: Pick<WebContents, 'send' | 'isDestroyed'>, args: {token: string; guildId?: string}): Promise<DiscordVoiceState> {
@@ -504,6 +544,9 @@ export class DiscordVoiceSession {
 	}
 
 	async leave(): Promise<DiscordVoiceState> {
+		this.voiceGeneration++;
+		this.joinTargetKey = null;
+		this.failJoin(new Error('ボイスチャンネルから退出しました'));
 		this.sendGateway(4, {guild_id: this.guildId, channel_id: null, self_mute: false, self_deaf: false});
 		this.teardownVoice();
 		this.phase = 'idle';
@@ -529,6 +572,9 @@ export class DiscordVoiceSession {
 	}
 
 	disconnect(): DiscordVoiceState {
+		this.voiceGeneration++;
+		this.joinTargetKey = null;
+		this.failJoin(new Error('Discordボイスを切断しました'));
 		this.teardownVoice();
 		this.teardownGateway();
 		this.phase = 'idle';
@@ -543,7 +589,11 @@ export class DiscordVoiceSession {
 
 	private ensureGateway(): Promise<void> {
 		if (this.gateway && this.gatewayReady) return Promise.resolve();
-		return new Promise((resolve, reject) => {
+		// Single-flight: a second caller while connecting must share
+		// this socket. Creating another gateway session split the
+		// voice session_id across sessions and invalidated joins.
+		if (this.gatewayPromise) return this.gatewayPromise;
+		const promise = new Promise<void>((resolve, reject) => {
 			const ws = new WebSocket(this.gatewayUrl);
 			this.gateway = ws;
 			let settled = false;
@@ -554,6 +604,7 @@ export class DiscordVoiceSession {
 				}
 			}, JOIN_TIMEOUT_MS);
 			ws.addEventListener('message', (event) => {
+				if (this.gateway !== ws) return; // stale gateway session
 				let payload: Json;
 				try {
 					payload = JSON.parse(String(event.data)) as Json;
@@ -566,7 +617,9 @@ export class DiscordVoiceSession {
 				if (op === 10) {
 					const interval = Number(d.heartbeat_interval) || 41250;
 					if (this.gatewayHeartbeat) clearInterval(this.gatewayHeartbeat);
-					this.gatewayHeartbeat = setInterval(() => this.sendGateway(1, this.gatewaySeq), interval);
+					this.gatewayHeartbeat = setInterval(() => {
+						if (this.gateway === ws) this.sendGateway(1, this.gatewaySeq);
+					}, interval);
 					this.sendGateway(2, {
 						token: this.token,
 						intents: INTENTS,
@@ -619,6 +672,7 @@ export class DiscordVoiceSession {
 						),
 					);
 				} else if (this.phase === 'connected' || this.phase === 'joining') {
+					this.voiceGeneration++;
 					this.phase = 'error';
 					this.error = `Discordゲートウェイが切断されました (code ${event.code})`;
 					this.teardownVoice();
@@ -626,6 +680,7 @@ export class DiscordVoiceSession {
 				}
 			});
 			ws.addEventListener('error', () => {
+				if (this.gateway !== ws) return;
 				if (!settled) {
 					settled = true;
 					clearTimeout(timer);
@@ -633,6 +688,12 @@ export class DiscordVoiceSession {
 				}
 			});
 		});
+		this.gatewayPromise = promise;
+		const clear = () => {
+			if (this.gatewayPromise === promise) this.gatewayPromise = null;
+		};
+		promise.then(clear, clear);
+		return promise;
 	}
 
 	private sendGateway(op: number, d: unknown): void {
@@ -659,30 +720,42 @@ export class DiscordVoiceSession {
 			speaking: this.speakingUsers.has(userId),
 		});
 		if (userId === this.selfId) {
-			if (channelId === null && this.phase === 'connected') {
+			if (typeof d.session_id === 'string' && d.session_id) this.selfVoiceSessionId = d.session_id;
+			if (channelId === null && (this.phase === 'connected' || this.phase === 'joining')) {
 				// Moved out / disconnected by a moderator.
+				this.voiceGeneration++;
+				this.joinTargetKey = null;
+				this.failJoin(new Error('ボイスチャンネルから切断されました'));
 				this.teardownVoice();
 				this.phase = 'idle';
 				this.channelId = null;
 				this.error = 'ボイスチャンネルから切断されました';
-			} else if (channelId && channelId !== this.channelId && this.phase === 'connected') {
-				// Moderator move within the guild: a fresh VOICE_SERVER_UPDATE
-				// (new token) follows; adopt the channel and re-handshake.
+			} else if (
+				channelId &&
+				channelId !== this.channelId &&
+				(this.phase === 'connected' || this.phase === 'joining')
+			) {
+				// Move (moderator or own click racing the gateway echo):
+				// adopt the channel and rebuild TX/RX from scratch. A
+				// VOICE_SERVER_UPDATE that arrived first is kept in
+				// pendingServer and consumed now with the NEW channel
+				// (consuming it earlier reinit'd DAVE for the old
+				// channel and the later move event killed the fresh
+				// transport, leaving TX dead until manual rejoin).
+				const generation = ++this.voiceGeneration;
 				this.channelId = channelId;
+				this.joinTargetKey = this.guildId ? `${this.guildId}:${channelId}` : null;
 				this.phase = 'joining';
-				this.pendingSessionId = String(d.session_id ?? '') || null;
-				// Do not drop a VOICE_SERVER_UPDATE that arrived first;
-				// dropping it left audio dead until manual rejoin.
+				this.error = null;
+				this.pendingSessionId = this.selfVoiceSessionId;
 				this.teardownVoiceTransport();
 				this.maybeStartVoiceWs();
-				// Recovery: if handshake stalls, re-request join (the
-				// manual rejoin that fixed it on device, automated).
-				setTimeout(() => {
-					if (this.phase === 'joining' && this.channelId === channelId) {
-						void this.requestVoiceJoin().catch(() => {});
-					}
-				}, 6000);
-			} else if (typeof d.session_id === 'string' && d.session_id) {
+				this.armMoveRecovery(generation, channelId);
+			} else if (this.phase === 'joining' && typeof d.session_id === 'string' && d.session_id) {
+				// Only a joining attempt consumes the session half; a
+				// connected session must not re-arm maybeStartVoiceWs
+				// (that is what let duplicate server updates restart
+				// a healthy transport and alternate connected/error).
 				this.pendingSessionId = d.session_id;
 				this.maybeStartVoiceWs();
 			}
@@ -690,22 +763,67 @@ export class DiscordVoiceSession {
 		this.pushState();
 	}
 
+	// If a move's server half never arrives (same voice server), the
+	// manual rejoin that fixed it on device, automated exactly once
+	// for this generation. A handshake already in flight is left
+	// alone instead of being torn down by the recovery itself.
+	private armMoveRecovery(generation: number, channelId: string): void {
+		if (this.moveRecoveryTimer) clearTimeout(this.moveRecoveryTimer);
+		this.moveRecoveryTimer = setTimeout(() => {
+			this.moveRecoveryTimer = null;
+			if (generation !== this.voiceGeneration) return;
+			if (this.phase !== 'joining' || this.channelId !== channelId) return;
+			if (this.voiceWs) return; // handshake in flight; join timer bounds it
+			void this.requestVoiceJoin(generation).catch((e: unknown) => {
+				if (generation !== this.voiceGeneration) return;
+				this.phase = 'error';
+				this.error = e instanceof Error ? e.message : String(e);
+				this.pushState();
+			});
+		}, 6000);
+	}
+
 	private onVoiceServerUpdate(d: Json): void {
 		if (String(d.guild_id ?? '') !== this.guildId) return;
 		const endpoint = typeof d.endpoint === 'string' ? d.endpoint : null;
 		if (!endpoint) return; // endpoint null = server migrating; wait for the next update
-		this.pendingServer = {token: String(d.token ?? ''), endpoint};
+		const server = {token: String(d.token ?? ''), endpoint};
+		const serverKey = `${endpoint}:${server.token}`;
+		// Duplicate update for the transport already running/starting:
+		// ignore. Restarting on it tore down a healthy connection,
+		// whose replacement then errored, alternating connected and
+		// 接続できません (build35, 4 connects / 4 errors).
+		if (serverKey === this.activeServerKey && this.phase !== 'error' && this.phase !== 'idle') return;
+		if (this.phase === 'connected') {
+			// Genuine server migration/move with a fresh token while
+			// connected: rebuild once, reusing our voice session_id.
+			const generation = ++this.voiceGeneration;
+			this.phase = 'joining';
+			this.error = null;
+			this.pendingSessionId = this.selfVoiceSessionId;
+			this.pendingServer = server;
+			this.teardownVoiceTransport();
+			this.maybeStartVoiceWs();
+			if (this.channelId) this.armMoveRecovery(generation, this.channelId);
+			this.pushState();
+			return;
+		}
+		if (this.phase !== 'joining') return;
+		this.pendingServer = server;
 		this.maybeStartVoiceWs();
 	}
 
-	private requestVoiceJoin(): Promise<void> {
+	private requestVoiceJoin(generation: number): Promise<void> {
 		return new Promise((resolve, reject) => {
+			// Supersede any previous waiter instead of orphaning it.
+			this.failJoin(new Error('ボイス参加が新しい参加要求に置き換えられました'));
 			this.joinResolve = resolve;
 			this.joinReject = reject;
 			this.pendingSessionId = null;
 			this.pendingServer = null;
 			if (this.joinTimer) clearTimeout(this.joinTimer);
 			this.joinTimer = setTimeout(() => {
+				if (generation !== this.voiceGeneration) return;
 				this.failJoin(
 					new Error(
 						'ボイス参加がタイムアウトしました（チャンネル満員、接続権限不足、またはサーバー移行中の可能性があります）',
@@ -745,7 +863,11 @@ export class DiscordVoiceSession {
 		if (!this.pendingSessionId || !this.pendingServer || !this.guildId || !this.channelId || !this.selfId) return;
 		const {token, endpoint} = this.pendingServer;
 		const sessionId = this.pendingSessionId;
+		// Consume BOTH halves. Leaving pendingSessionId armed let any
+		// later VOICE_SERVER_UPDATE restart a connected transport.
 		this.pendingServer = null;
+		this.pendingSessionId = null;
+		this.activeServerKey = `${endpoint}:${token}`;
 		this.startVoiceWs(endpoint, token, sessionId);
 	}
 
@@ -753,11 +875,14 @@ export class DiscordVoiceSession {
 
 	private startVoiceWs(endpoint: string, token: string, sessionId: string): void {
 		this.teardownVoiceTransport();
+		this.selectProtocolSent = false;
+		this.readyHandled = false;
 		const davey = loadDavey();
 		const ws = new WebSocket(this.voiceUrlForEndpoint(endpoint));
 		this.voiceWs = ws;
 		ws.binaryType = 'arraybuffer';
 		ws.addEventListener('message', (event) => {
+			if (this.voiceWs !== ws) return; // stale voice socket
 			if (typeof event.data === 'string') {
 				let payload: Json;
 				try {
@@ -784,6 +909,7 @@ export class DiscordVoiceSession {
 				// 4014 = disconnected/moved: gateway events drive the
 				// rejoin; anything else is a real drop.
 				if (event.code !== 4014) {
+					this.voiceGeneration++;
 					this.phase = 'error';
 					this.error = this.voiceCloseReason(event.code);
 					this.teardownVoiceTransport();
@@ -792,7 +918,13 @@ export class DiscordVoiceSession {
 			this.pushState();
 		});
 		ws.addEventListener('error', () => {
-			if (this.phase === 'joining') this.failJoin(new Error('Discordボイスサーバーへ接続できません'));
+			if (this.voiceWs !== ws) return; // stale socket must not fail the current join
+			if (this.phase === 'joining') {
+				this.failJoin(new Error('Discordボイスサーバーへ接続できません'));
+				this.phase = 'error';
+				this.error = 'Discordボイスサーバーへ接続できません';
+				this.pushState();
+			}
 		});
 	}
 
@@ -847,7 +979,10 @@ export class DiscordVoiceSession {
 				break;
 			}
 			case 2: {
-				// Ready
+				// Ready (once per socket; a duplicate overwrote the UDP
+				// socket and leaked the previous one still receiving)
+				if (this.readyHandled) break;
+				this.readyHandled = true;
 				this.ssrc = Number(d.ssrc) >>> 0;
 				const modes = Array.isArray(d.modes) ? (d.modes as Array<string>) : [];
 				this.mode = pickTransportMode(modes);
@@ -862,7 +997,8 @@ export class DiscordVoiceSession {
 				break;
 			}
 			case 4: {
-				// Session Description
+				// Session Description (once per join attempt)
+				if (this.phase !== 'joining') break;
 				this.mode = String(d.mode ?? this.mode);
 				const key = d.secret_key as Array<number> | undefined;
 				this.secretKey = key ? Buffer.from(key) : null;
@@ -875,6 +1011,17 @@ export class DiscordVoiceSession {
 				} else if (this.dave) {
 					this.dave.reset();
 					this.dave.setPassthroughMode(true);
+				}
+				// Fresh SSRC/session: reset TX sequence, nonce and the
+				// Opus encoder so a move never continues the old
+				// channel's stream state into the new one.
+				this.rtpSeq = randomInt(0, 0xffff);
+				this.rtpTimestamp = randomInt(0, 0xffffffff);
+				this.nonceCounter = 0;
+				this.speaking = false;
+				if (this.encoder) {
+					this.encoder.delete();
+					this.encoder = null;
 				}
 				this.phase = 'connected';
 				this.error = null;
@@ -1017,14 +1164,27 @@ export class DiscordVoiceSession {
 	// ---- UDP / RTP ----
 
 	private openUdp(ip: string, port: number): void {
+		if (this.udp) {
+			try {
+				this.udp.close();
+			} catch {
+				/* already closed */
+			}
+			this.udp = null;
+		}
 		this.udpRemote = {address: ip, port};
 		const socket = this.createUdpSocket();
 		this.udp = socket;
-		socket.on('message', (msg) => this.onUdpMessage(msg));
+		socket.on('message', (msg) => {
+			if (this.udp !== socket) return; // stale UDP socket (pre-move)
+			this.onUdpMessage(msg);
+		});
 		socket.on('error', () => {
+			if (this.udp !== socket) return;
 			if (this.phase === 'joining') this.failJoin(new Error('DiscordボイスUDPでエラーが発生しました'));
 		});
 		socket.send(buildIpDiscoveryPacket(this.ssrc), port, ip, (error) => {
+			if (this.udp !== socket) return;
 			if (error && this.phase === 'joining') {
 				this.failJoin(new Error(`DiscordボイスUDP送信に失敗しました: ${error.message}`));
 				this.phase = 'error';
@@ -1039,17 +1199,21 @@ export class DiscordVoiceSession {
 			// IP discovery response (before Session Description).
 			const discovered = parseIpDiscoveryResponse(msg);
 			if (!discovered || !this.mode) return;
+			if (this.selectProtocolSent) return; // Select Protocol exactly once
+			this.selectProtocolSent = true;
 			this.sendVoiceJson(1, {
 				protocol: 'udp',
 				data: {address: discovered.address, port: discovered.port, mode: this.mode},
 			});
 			if (this.udpKeepalive) clearInterval(this.udpKeepalive);
 			let counter = 0;
+			const keepaliveSocket = this.udp;
+			const keepaliveRemote = this.udpRemote;
 			this.udpKeepalive = setInterval(() => {
-				if (!this.udp || !this.udpRemote) return;
+				if (!keepaliveSocket || this.udp !== keepaliveSocket || !keepaliveRemote) return;
 				const keepalive = Buffer.alloc(8);
 				keepalive.writeUInt32LE(counter++ >>> 0, 0);
-				this.udp.send(keepalive, this.udpRemote.port, this.udpRemote.address);
+				keepaliveSocket.send(keepalive, keepaliveRemote.port, keepaliveRemote.address);
 			}, 5000);
 			return;
 		}
@@ -1080,8 +1244,12 @@ export class DiscordVoiceSession {
 	private armReceiveTimer(userId: string): void {
 		const buffer = this.receiveBuffers.get(userId);
 		if (!buffer?.hasGap || this.receiveTimers.has(userId)) return;
+		const generation = this.voiceGeneration;
 		const timer = setTimeout(() => {
 			this.receiveTimers.delete(userId);
+			// Stop condition: a timer armed before a move/leave must
+			// not emit PLC into the new session (receive loop).
+			if (generation !== this.voiceGeneration || this.phase !== 'connected') return;
 			const buf = this.receiveBuffers.get(userId);
 			if (!buf) return;
 			this.emitReceiveActions(userId, buf.flushExpired(Date.now()));
@@ -1228,6 +1396,8 @@ export class DiscordVoiceSession {
 	// ---- teardown ----
 
 	private teardownVoiceTransport(): void {
+		if (this.moveRecoveryTimer) clearTimeout(this.moveRecoveryTimer);
+		this.moveRecoveryTimer = null;
 		if (this.voiceHeartbeat) clearInterval(this.voiceHeartbeat);
 		this.voiceHeartbeat = null;
 		if (this.udpKeepalive) clearInterval(this.udpKeepalive);
@@ -1268,6 +1438,9 @@ export class DiscordVoiceSession {
 	}
 
 	private teardownVoice(): void {
+		this.activeServerKey = null;
+		this.pendingSessionId = null;
+		this.pendingServer = null;
 		this.teardownVoiceTransport();
 		if (this.encoder) {
 			this.encoder.delete();
@@ -1290,6 +1463,7 @@ export class DiscordVoiceSession {
 			this.gateway = null;
 		}
 		this.gatewayReady = false;
+		this.gatewayPromise = null;
 		this.voiceStates.clear();
 	}
 }

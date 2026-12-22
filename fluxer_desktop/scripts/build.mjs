@@ -92,6 +92,7 @@ const electronExternals = [
 	'@fluxer/hardware-encoder',
 	'@fluxer/webauthn',
 	'@fluxer/vst3-host',
+	'@fluxer/win-asio-input',
 	'@snazzah/davey',
 	'opusscript',
 	'hunspell-asm',
@@ -414,6 +415,10 @@ function expectedNativeRuntimeArtifactsForArch(platform, arch) {
 			label: '@fluxer/win-process-loopback',
 			relativePath: `win-process-loopback.${tag}.node`,
 		});
+		artifacts.push({
+			label: '@fluxer/win-asio-input',
+			relativePath: `win-asio-input.${tag}.node`,
+		});
 		addWinGameCaptureRuntimeArtifacts(artifacts, tag);
 		artifacts.push({
 			label: '@fluxer/win-clipboard',
@@ -614,6 +619,10 @@ function buildNativeAddons() {
 		buildNativeAddon({
 			label: '@fluxer/win-process-loopback',
 			dirName: 'win-process-loopback',
+		});
+		buildNativeAddon({
+			label: '@fluxer/win-asio-input',
+			dirName: 'win-asio-input',
 		});
 		buildNativeAddon({
 			label: '@fluxer/win-clipboard',

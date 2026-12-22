@@ -112,7 +112,7 @@ test('プレビュー孤児解消: ensurePreview冪等・publish登録でpreview
 
 test('固定モノ二重入力解消: 置換時に旧捕捉停止・単一所有', () => {
 	assert.match(engine, /attachInputStream\('fixed-mono', mic\)/, 'preview mic owned by inputStreams');
-	assert.match(engine, /private attachInputStream[\s\S]{0,400}this\.stopInputStream\(trackId\)/, 'replace stops old capture');
+	assert.match(engine, /private attachInputStream[\s\S]{0,1600}this\.stopInputStream\(trackId\)/, 'replace stops old capture');
 	assert.doesNotMatch(engine, /this\.streams\.push\(mic\)/, 'no second unowned mic stream list');
 });
 

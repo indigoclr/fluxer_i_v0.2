@@ -509,7 +509,7 @@ const api: ElectronAPI = {
 	desktopAppRelaunch: (): Promise<void> => ipcRenderer.invoke('desktop-app-relaunch'),
 	pickThemeLocalFiles: () => ipcRenderer.invoke('theme-local-files-pick'),
 	scanVst3Plugins: () => ipcRenderer.invoke('vst3-scan-plugins'),
-	vstInstantiate: (args: {path: string; classId: string; channels: number; sampleRate?: number; componentState?: string | null; controllerState?: string | null}) =>
+	vstInstantiate: (args: {path: string; classId: string; channels: number; sampleRate?: number; componentState?: string; controllerState?: string}) =>
 		ipcRenderer.invoke('vst3-instantiate', args),
 	vstProcess: (args: {instanceId: number; channels: number; buffer: ArrayBuffer}) =>
 		ipcRenderer.invoke('vst3-process', args),
@@ -518,6 +518,26 @@ const api: ElectronAPI = {
 	vstGetState: (args: {instanceId: number}) => ipcRenderer.invoke('vst3-get-state', args),
 	vstRestartFlags: (args: {instanceId: number}) => ipcRenderer.invoke('vst3-restart-flags', args),
 	vstDispose: (args: {instanceId: number}) => ipcRenderer.invoke('vst3-dispose', args),
+	listAsioDrivers: () => ipcRenderer.invoke('asio-list-drivers'),
+	startAsioInput: (args: {driverId: string}) => ipcRenderer.invoke('asio-start-input', args),
+	stopAsioInput: (args: {sessionId: number}) => ipcRenderer.invoke('asio-stop-input', args),
+	getAsioStats: (args: {sessionId: number}) => ipcRenderer.invoke('asio-get-stats', args),
+	onAsioInputFrame: (
+		callback: (frame: {sessionId: number; sampleRate: 48000; channels: 2; samples: ArrayBuffer}) => void,
+	): (() => void) => {
+		const handler = (
+			_event: Electron.IpcRendererEvent,
+			frame: {sessionId: number; sampleRate: 48000; channels: 2; samples: ArrayBuffer},
+		) => callback(frame);
+		ipcRenderer.on('asio-input:frame', handler);
+		return () => ipcRenderer.removeListener('asio-input:frame', handler);
+	},
+	onAsioInputError: (callback: (error: {sessionId: number; message: string}) => void): (() => void) => {
+		const handler = (_event: Electron.IpcRendererEvent, error: {sessionId: number; message: string}) =>
+			callback(error);
+		ipcRenderer.on('asio-input:error', handler);
+		return () => ipcRenderer.removeListener('asio-input:error', handler);
+	},
 	discordApiRequest: (req: {path: string; method?: string; token: string; body?: string}) =>
 		ipcRenderer.invoke('discord-api-request', req),
 	discordVoiceJoin: (args: {token: string; guildId: string; channelId: string; selfMute?: boolean; selfDeaf?: boolean}) =>

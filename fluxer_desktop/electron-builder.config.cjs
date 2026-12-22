@@ -169,6 +169,7 @@ const fluxerNativePackages = [
 	'@fluxer/mac-tcc',
 	'@fluxer/macos-input-hook',
 	'@fluxer/win-process-loopback',
+	'@fluxer/win-asio-input',
 	'@fluxer/win-game-capture',
 	'@fluxer/win-clipboard',
 	'@fluxer/win-shell',
@@ -200,6 +201,7 @@ const fluxerNativePackagesByPlatform = {
 	],
 	win32: [
 		'@fluxer/win-process-loopback',
+		'@fluxer/win-asio-input',
 		'@fluxer/win-game-capture',
 		'@fluxer/win-clipboard',
 		'@fluxer/win-shell',
@@ -260,6 +262,10 @@ const nativeRuntimeFilePatterns = [
 	'node_modules/@fluxer/win-process-loopback/binding.js',
 	'node_modules/@fluxer/win-process-loopback/loader-diagnostics.cjs',
 	'node_modules/@fluxer/win-process-loopback/*.node',
+	'node_modules/@fluxer/win-asio-input/package.json',
+	'node_modules/@fluxer/win-asio-input/index.js',
+	'node_modules/@fluxer/win-asio-input/loader-diagnostics.cjs',
+	'node_modules/@fluxer/win-asio-input/*.node',
 	'node_modules/@fluxer/win-game-capture/package.json',
 	'node_modules/@fluxer/win-game-capture/index.js',
 	'node_modules/@fluxer/win-game-capture/loader-diagnostics.cjs',
@@ -342,6 +348,7 @@ const nativeRuntimeFilePatterns = [
 	'node_modules/.pnpm/@fluxer+*/node_modules/@fluxer/*/loader-diagnostics.cjs',
 	'node_modules/.pnpm/@fluxer+*/node_modules/@fluxer/*/pure.cjs',
 	'node_modules/.pnpm/@fluxer+win-process-loopback@*/node_modules/@fluxer/win-process-loopback/*.node',
+	'node_modules/.pnpm/@fluxer+win-asio-input@*/node_modules/@fluxer/win-asio-input/*.node',
 	...winGameCaptureTargetArchs.map(
 		(arch) =>
 			`node_modules/.pnpm/@fluxer+win-game-capture@*/node_modules/@fluxer/win-game-capture/win-game-capture.win32-${arch}-msvc.node`,
@@ -602,6 +609,10 @@ function expectedNativeRuntimeArtifactsForArch(platform, arch) {
 		artifacts.push({
 			packageName: '@fluxer/win-process-loopback',
 			relativePath: `win-process-loopback.${tag}.node`,
+		});
+		artifacts.push({
+			packageName: '@fluxer/win-asio-input',
+			relativePath: `win-asio-input.${tag}.node`,
 		});
 		addWindowsGameCaptureArtifacts(artifacts, tag);
 		artifacts.push({
@@ -1791,6 +1802,7 @@ module.exports = {
 			'**/*.node',
 			'dist/renderer/**/*',
 			'node_modules/@fluxer/win-process-loopback/*.node',
+			'node_modules/@fluxer/win-asio-input/*.node',
 			...winGameCaptureTargetArchs.map(
 				(arch) => `node_modules/@fluxer/win-game-capture/win-game-capture.win32-${arch}-msvc.node`,
 			),
@@ -1816,6 +1828,7 @@ module.exports = {
 			'node_modules/@fluxer/gateway-socket/*.node',
 			'node_modules/@fluxer/vst3-host/*.node',
 			'node_modules/.pnpm/@fluxer+win-process-loopback@*/node_modules/@fluxer/win-process-loopback/*.node',
+			'node_modules/.pnpm/@fluxer+win-asio-input@*/node_modules/@fluxer/win-asio-input/*.node',
 			...winGameCaptureTargetArchs.map(
 				(arch) =>
 					`node_modules/.pnpm/@fluxer+win-game-capture@*/node_modules/@fluxer/win-game-capture/win-game-capture.win32-${arch}-msvc.node`,

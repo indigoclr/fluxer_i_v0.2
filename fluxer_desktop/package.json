@@ -57,6 +57,7 @@
 		"@fluxer/system-hunspell": "file:./native/system-hunspell",
 		"@fluxer/vst3-host": "file:./native/vst3-host",
 		"@fluxer/webauthn": "file:./native/webauthn",
+		"@fluxer/win-asio-input": "file:./native/win-asio-input",
 		"@fluxer/win-clipboard": "file:./native/win-clipboard",
 		"@fluxer/win-game-capture": "file:./native/win-game-capture",
 		"@fluxer/win-process-loopback": "file:./native/win-process-loopback",

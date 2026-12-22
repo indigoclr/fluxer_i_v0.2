@@ -3373,6 +3373,7 @@ const WINDOWS_NATIVE_ADDON_STEMS: &[&str] = &[
     "hardware-encoder",
     "webauthn",
     "win-process-loopback",
+    "win-asio-input",
     "win-clipboard",
     "win-shell",
     "windows-input-hook",

@@ -17,9 +17,12 @@ test('sanitize: empty device id dropped, fixed alias normalized to default mic',
 	assert.match(engine, /\? 'マイク（モノラル）'/);
 });
 
-test('ensurePreview: saved device considered, failure falls back to default mic', () => {
-	assert.match(engine, /configs\.find\(\(c\) => c\.kind === 'fixed-mono'\)\?\.inputSource/);
-	assert.match(engine, /fall back to the default mic/);
+test('ensurePreview: owner device considered, failure never falls back to default mic', () => {
+	// build35: fixed device owner is VoiceSettings inputDeviceId,
+	// not the saved profile copy.
+	assert.match(engine, /fixedMonoSourceForDeviceId\(VoiceSettings\.getInputDeviceId\(\)\)/);
+	assert.match(engine, /既定フォールバックなし/);
+	assert.doesNotMatch(engine, /fall back to the default mic/);
 	assert.match(engine, /retryMissingDeviceInputs\(configs\)/);
 });
 

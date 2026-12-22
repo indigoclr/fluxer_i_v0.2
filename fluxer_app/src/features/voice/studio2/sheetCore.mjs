@@ -297,3 +297,19 @@ export function createSharedStore(initial, onChange) {
 		},
 	};
 }
+
+// Fixed-mono input device single owner (io build35): VoiceSettings
+// inputDeviceId owns the device (same precedent as inputVolume); the
+// mixer IN selector is a view of it. 'default'/'communications' aliases
+// are the default mic; any other id is that exact audioinput device.
+export function fixedMonoSourceForDeviceId(deviceId) {
+	if (!deviceId || deviceId === 'default' || deviceId === 'communications') return 'マイク（モノラル）';
+	return `device:audioinput:${deviceId}`;
+}
+
+export function deviceIdForFixedMonoSource(source) {
+	if (source === 'マイク（モノラル）') return 'default';
+	const match = /^device:audioinput:(.+)$/.exec(typeof source === 'string' ? source : '');
+	if (!match) return null;
+	return match[1] === 'communications' ? 'default' : match[1];
+}

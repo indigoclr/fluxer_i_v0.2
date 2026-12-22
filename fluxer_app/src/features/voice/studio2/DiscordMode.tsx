@@ -47,12 +47,25 @@ import {
 	type DiscordMentionLookup,
 } from './discordUiCore.mjs';
 import {
+	SPEAKER_MUTE_EXPLANATION,
+	SPEAKER_MUTE_LABEL,
+	USER_VOLUME_MAX_PERCENT,
+	USER_VOLUME_MIN_PERCENT,
+	selfSpeakerMuteButtonLabel,
+	serverSpeakerMuteMenuLabel,
+	speakerMuteBadgeLabel,
+	userVolumeOf,
+} from './callUiCore.mjs';
+import {
 	connectDiscordVoiceGateway,
 	disconnectDiscordVoice,
+	getDiscordUserVolumes,
 	getDiscordVoiceState,
 	joinDiscordVoice,
 	leaveDiscordVoice,
+	setDiscordUserVolume,
 	setDiscordVoiceSelfState,
+	subscribeDiscordUserVolumes,
 	subscribeDiscordVoice,
 	type DiscordVoiceState,
 } from './discordVoice';
@@ -1178,6 +1191,10 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 		const [status, setStatus] = useState(() => discordSession.status);
 		const [voiceState, setVoiceState] = useState<DiscordVoiceState>(() => getDiscordVoiceState());
 		useEffect(() => subscribeDiscordVoice(setVoiceState), []);
+		// Per-user receive volume (percent by Discord user id); the gain
+		// itself lives in discordVoice.ts, this only mirrors it for sliders.
+		const [userVolumes, setUserVolumes] = useState<Record<string, number>>(() => getDiscordUserVolumes());
+		useEffect(() => subscribeDiscordUserVolumes(setUserVolumes), []);
 		const [homeSelected, setHomeSelected] = useState(() => discordSession.homeSelected);
 		const [dmUsers, setDmUsers] = useState(() => discordSession.dmUsers);
 		const [dmConversations, setDmConversations] = useState(() => discordSession.dmConversations);
@@ -1503,6 +1520,10 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 				const currentVoice = getDiscordVoiceState();
 				if (currentVoice.phase === 'connected' && currentVoice.channelId === c.id && currentVoice.guildId === gid) {
 					setStatus(`通話「${c.name}」に参加中（Discordボイス接続済み）`);
+					return;
+				}
+				if (currentVoice.phase === 'joining' && currentVoice.channelId === c.id && currentVoice.guildId === gid) {
+					setStatus(`通話「${c.name}」へ参加中…`);
 					return;
 				}
 				setStatus(`通話「${c.name}」へ参加中…`);
@@ -1957,9 +1978,9 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 						refreshGuild),
 				},
 				{
-					label: m.deaf ? 'サーバー聞き取り不可を解除' : 'サーバー聞き取り不可',
+					label: serverSpeakerMuteMenuLabel(Boolean(m.deaf)),
 					run: () =>
-						void runAdmin(`「${name}」のサーバー聞き取り不可を${m.deaf ? '解除' : '有効化'}`, () =>
+						void runAdmin(`「${name}」のサーバースピーカーミュートを${m.deaf ? '解除' : '有効化'}`, () =>
 							setMemberServerDeafen(currentToken(), gid, m.user.id, !m.deaf),
 						refreshGuild),
 				},
@@ -2288,7 +2309,7 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 												<span style={{width: 8, height: 8, borderRadius: '50%', flex: 'none', background: vm.speaking ? 'var(--status-online, #23a55a)' : 'transparent', boxShadow: vm.speaking ? '0 0 0 2px var(--status-online, #23a55a)' : 'none'}} />
 												{member ? avatarImg(member.user, 20) : selfUser && vm.userId === voiceState.selfId ? avatarImg(selfUser, 20) : null}
 												<span style={{overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis'}}>{label}</span>
-												{(vm.selfMute || vm.mute) && <span aria-label="ミュート">🔇</span>}{(vm.selfDeaf || vm.deaf) && <span aria-label="デフン">🎧</span>}{vm.selfVideo && <span aria-label="ビデオ">📹</span>}{vm.selfStream && <span aria-label="画面共有">🖥</span>}
+												{(vm.selfMute || vm.mute) && <span aria-label="ミュート">🔇</span>}{(vm.selfDeaf || vm.deaf) && <span aria-label={SPEAKER_MUTE_LABEL} title={SPEAKER_MUTE_EXPLANATION}>🎧</span>}{vm.selfVideo && <span aria-label="ビデオ">📹</span>}{vm.selfStream && <span aria-label="画面共有">🖥</span>}
 											</button>); })}
 										</div>
 									),
@@ -2306,7 +2327,7 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 									<span style={{display: 'block', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', fontWeight: 600}}>{userDisplayName(selfUser)}</span>
 									<span style={{display: 'block', fontSize: 11, color: 'var(--text-chat-muted)'}} data-flx="discord.mode.user-panel.voice-state">
 									{voiceState.phase === 'connected'
-										? `Discordボイス: 接続済み${voiceState.selfMute ? '（ミュート）' : ''}${voiceState.selfDeaf ? '（デフン）' : ''}`
+										? `Discordボイス: 接続済み${voiceState.selfMute ? '（ミュート）' : ''}${voiceState.selfDeaf ? '（スピーカーミュート中）' : ''}`
 										: voiceState.phase === 'joining'
 											? 'Discordボイス: 参加中…'
 											: voiceState.phase === 'error'
@@ -2417,44 +2438,49 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 					)}
 					{view.kind === 'call' ? (
 						<div style={{flex: 1, overflowY: 'auto', padding: 24, display: 'flex', flexDirection: 'column', gap: 16, background: 'var(--background-secondary)'}} data-flx="discord.mode.call-panel">
-							<strong style={{fontSize: 20}}>通話: {view.channelName}</strong>
-							<div style={{color: 'var(--text-chat-muted)', fontSize: 13}} data-flx="discord.mode.call-panel.voice-state">
-								{voiceState.phase === 'connected' && voiceState.channelId === view.channelId
-									? `Discordボイス: 接続済み（送信はMaster OUTのみ、受信は標準再生デバイス、DAVE E2EE ${voiceState.daveReady ? '有効' : '鍵交換中'}）。メンバーは右欄からDM・移動・サーバーミュートを操作できます。`
-									: voiceState.phase === 'joining'
-										? 'Discordボイス: 参加中…（ゲートウェイ→ボイスサーバー→UDPの順に接続しています）'
-										: voiceState.phase === 'error'
-											? `Discordボイス参加失敗: ${voiceState.error ?? '不明なエラー'}`
-											: 'Discordボイス: 未接続（チャンネルをクリックすると参加します）'}
-							</div>
-							<div style={{display: 'flex', gap: 8, flexWrap: 'wrap'}} data-flx="discord.mode.call-panel.voice-controls">
-								<button type="button" aria-pressed={voiceState.selfMute} onClick={() => void setDiscordVoiceSelfState({selfMute: !voiceState.selfMute})} style={{minHeight: 44, padding: '8px 16px', borderRadius: 999, border: '1px solid var(--background-modifier-accent)', cursor: 'pointer', background: voiceState.selfMute ? 'var(--status-danger)' : 'var(--background-secondary-lighter)', color: voiceState.selfMute ? 'var(--text-on-brand-primary)' : 'inherit', fontWeight: 700}} data-flx="discord.mode.call-panel.self-mute">
-									{voiceState.selfMute ? 'ミュート解除' : 'ミュート'}
-								</button>
-								<button type="button" aria-pressed={voiceState.selfDeaf} onClick={() => void setDiscordVoiceSelfState({selfDeaf: !voiceState.selfDeaf})} style={{minHeight: 44, padding: '8px 16px', borderRadius: 999, border: '1px solid var(--background-modifier-accent)', cursor: 'pointer', background: voiceState.selfDeaf ? 'var(--status-danger)' : 'var(--background-secondary-lighter)', color: voiceState.selfDeaf ? 'var(--text-on-brand-primary)' : 'inherit', fontWeight: 700}} data-flx="discord.mode.call-panel.self-deafen">
-									{voiceState.selfDeaf ? 'デフン解除' : 'デフン'}
-								</button>
-								<button type="button" disabled={voiceState.phase !== 'connected' && voiceState.phase !== 'joining'} onClick={() => { void leaveDiscordVoice(); setStatus('ボイスチャンネルから退出しました'); }} style={{minHeight: 44, padding: '8px 16px', borderRadius: 999, border: 'none', cursor: 'pointer', background: 'var(--status-danger)', color: 'var(--text-on-brand-primary)', fontWeight: 700}} data-flx="discord.mode.call-panel.leave-voice">
-									通話から退出
-								</button>
-							</div>
 							<div>
-								<div style={{fontSize: 12, fontWeight: 700, color: 'var(--text-chat-muted)', marginBottom: 8}}>ボイス参加中</div>
-								<div style={{display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(180px,1fr))', gap: 8}} data-flx="discord.mode.call-panel.voice-members">
+								<strong style={{fontSize: 20}}>🔊 {view.channelName}</strong>
+								<div style={{color: 'var(--text-chat-muted)', fontSize: 13, marginTop: 4}} data-flx="discord.mode.call-panel.voice-state">
+									{voiceState.phase === 'connected' && voiceState.channelId === view.channelId
+										? `Discordボイス: 接続済み（送信はMaster OUTのみ、受信は標準再生デバイス、DAVE E2EE ${voiceState.daveReady ? '有効' : '鍵交換中'}）`
+										: voiceState.phase === 'joining'
+											? 'Discordボイス: 参加中…（ゲートウェイ→ボイスサーバー→UDPの順に接続しています）'
+											: voiceState.phase === 'error'
+												? `Discordボイス参加失敗: ${voiceState.error ?? '不明なエラー'}`
+												: 'Discordボイス: 未接続（チャンネルをクリックすると参加します）'}
+								</div>
+							</div>
+							<div style={{flex: 1}}>
+								<div style={{display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(200px,1fr))', gap: 12, alignContent: 'start'}} data-flx="discord.mode.call-panel.voice-members">
 									{voiceState.members.filter((vm) => vm.channelId === view.channelId).map((vm) => {
 										const member = members.find((m) => m.user.id === vm.userId);
-										const label = member ? displayNameOf(member) : vm.userId === voiceState.selfId && selfUser ? userDisplayName(selfUser) : 'メンバー';
+										const isSelf = vm.userId === voiceState.selfId;
+										const label = member ? displayNameOf(member) : isSelf && selfUser ? userDisplayName(selfUser) : 'メンバー';
+										const percent = userVolumeOf(userVolumes, vm.userId);
 										return (
-											<button key={vm.userId} type="button" onClick={() => member && setProfile({user: member.user, member})} style={{display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 150, padding: 16, borderRadius: 12, border: vm.speaking ? '3px solid var(--status-online, #23a55a)' : '1px solid var(--background-modifier-accent)', background: 'var(--background-secondary-alt)', color: '#fff', cursor: 'pointer'}} data-flx="discord.mode.call-panel.voice-member">
-												{member ? avatarImg(member.user, 72) : selfUser && vm.userId === voiceState.selfId ? avatarImg(selfUser, 72) : null}
-												<span style={{fontWeight: 700}}>{label}</span>
-												{vm.mute ? '（サーバーミュート）' : vm.selfMute ? '（ミュート）' : ''}
-												{vm.deaf ? '（サーバーデフン）' : vm.selfDeaf ? '（デフン）' : ''}
-												{vm.speaking ? ' ●発話中' : ''}{(vm.selfVideo||vm.selfStream) ? ' 📹' : ''}
-											</button>
+											<div key={vm.userId} onContextMenu={(e) => member && context(e, memberMenuItems(member))} style={{display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 170, padding: 16, borderRadius: 12, border: vm.speaking ? '3px solid var(--status-online, #23a55a)' : '1px solid var(--background-modifier-accent)', background: 'var(--background-secondary-alt)', color: '#fff'}} data-flx="discord.mode.call-panel.voice-member">
+												<button type="button" aria-label={`${label} のプロフィール詳細`} onClick={() => member && setProfile({user: member.user, member})} style={{border: 'none', background: 'transparent', padding: 0, cursor: member ? 'pointer' : 'default'}} data-flx="discord.mode.call-panel.voice-member.avatar">
+													{member ? avatarImg(member.user, 72) : isSelf && selfUser ? avatarImg(selfUser, 72) : null}
+												</button>
+												<span style={{fontWeight: 700, textAlign: 'center'}}>
+													{label}{isSelf ? '（自分）' : ''}
+													{vm.mute ? '（サーバーミュート）' : vm.selfMute ? '（ミュート）' : ''}
+													{speakerMuteBadgeLabel(vm)}
+													{vm.speaking ? ' ●発話中' : ''}{(vm.selfVideo || vm.selfStream) ? ' 📹' : ''}
+												</span>
+												{!isSelf && (
+													<div style={{display: 'flex', alignItems: 'center', gap: 6, width: '100%'}} data-flx="discord.mode.call-panel.voice-member.volume">
+														<button type="button" aria-label={percent === 0 ? `${label} の音量を戻す` : `${label} をミュート`} title={percent === 0 ? '音量を100%に戻す' : 'このユーザーの声だけ聞こえなくする'} onClick={() => setDiscordUserVolume(vm.userId, percent === 0 ? 100 : 0)} style={{border: 'none', background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: 15, padding: 2}} data-flx="discord.mode.call-panel.voice-member.volume-mute">
+															{percent === 0 ? '🔇' : '🔊'}
+														</button>
+														<input type="range" aria-label={`${label} の音量`} min={USER_VOLUME_MIN_PERCENT} max={USER_VOLUME_MAX_PERCENT} step={1} value={percent} onChange={(e) => setDiscordUserVolume(vm.userId, Number(e.target.value))} style={{flex: 1, minWidth: 0}} data-flx="discord.mode.call-panel.voice-member.volume-slider" />
+														<span style={{fontSize: 12, minWidth: 40, textAlign: 'right'}}>{percent}%</span>
+													</div>
+												)}
+											</div>
 										);
 									})}
-									{voiceState.members.length === 0 && <span style={{color: 'var(--text-chat-muted)', fontSize: 13}}>参加者はまだ表示されていません</span>}
+									{voiceState.members.filter((vm) => vm.channelId === view.channelId).length === 0 && <span style={{color: 'var(--text-chat-muted)', fontSize: 13}}>参加者はまだ表示されていません</span>}
 								</div>
 							</div>
 							<div
@@ -2468,25 +2494,39 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 										? '未共有（通話中）'
 										: '未共有（通話に参加してから共有できます）'}
 							</div>
-							<div style={{display: 'flex', gap: 8, flexWrap: 'wrap'}}>
-								<button type="button" onClick={() => void startScreenShare()} style={{minHeight: 44, padding: '8px 16px', borderRadius: 8, border: 'none', cursor: 'pointer', background: 'var(--brand-primary)', color: 'var(--text-on-brand-primary)', fontWeight: 700}} data-flx="discord.mode.call-panel.screen-share">
-									画面共有を開始（ソース選択）
+							{/* Fluxer call-screen shape: one centered control bar
+							    under the tiles (mute / speaker-mute / share /
+							    leave), not scattered button rows. */}
+							<div style={{display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center'}} data-flx="discord.mode.call-panel.voice-controls">
+								<button type="button" aria-pressed={voiceState.selfMute} title="自分の声の送信を止める" onClick={() => void setDiscordVoiceSelfState({selfMute: !voiceState.selfMute})} style={{minHeight: 44, padding: '8px 16px', borderRadius: 999, border: '1px solid var(--background-modifier-accent)', cursor: 'pointer', background: voiceState.selfMute ? 'var(--status-danger)' : 'var(--background-secondary-lighter)', color: voiceState.selfMute ? 'var(--text-on-brand-primary)' : 'inherit', fontWeight: 700}} data-flx="discord.mode.call-panel.self-mute">
+									{voiceState.selfMute ? '🔇 ミュート解除' : '🎤 ミュート'}
 								</button>
-								<button type="button" onClick={() => void startAudioShare()} style={{minHeight: 44, padding: '8px 16px', borderRadius: 8, border: '1px solid var(--background-modifier-accent)', cursor: 'pointer', background: 'var(--background-secondary-lighter)', color: 'inherit', fontWeight: 700}} data-flx="discord.mode.call-panel.audio-share">
-									音声共有を開始（別枠）
+								<button type="button" aria-pressed={voiceState.selfDeaf} title={SPEAKER_MUTE_EXPLANATION} onClick={() => void setDiscordVoiceSelfState({selfDeaf: !voiceState.selfDeaf})} style={{minHeight: 44, padding: '8px 16px', borderRadius: 999, border: '1px solid var(--background-modifier-accent)', cursor: 'pointer', background: voiceState.selfDeaf ? 'var(--status-danger)' : 'var(--background-secondary-lighter)', color: voiceState.selfDeaf ? 'var(--text-on-brand-primary)' : 'inherit', fontWeight: 700}} data-flx="discord.mode.call-panel.self-deafen">
+									🎧 {selfSpeakerMuteButtonLabel(voiceState.selfDeaf)}
 								</button>
-								<button type="button" disabled={!isSharing} onClick={() => void stopShare()} style={{minHeight: 44, padding: '8px 16px', borderRadius: 8, border: '1px solid var(--background-modifier-accent)', cursor: isSharing ? 'pointer' : 'default', background: 'transparent', color: 'inherit', fontWeight: 700}} data-flx="discord.mode.call-panel.stop-share">
-									共有を停止
+								<button type="button" onClick={() => void startScreenShare()} style={{minHeight: 44, padding: '8px 16px', borderRadius: 999, border: 'none', cursor: 'pointer', background: 'var(--brand-primary)', color: 'var(--text-on-brand-primary)', fontWeight: 700}} data-flx="discord.mode.call-panel.screen-share">
+									画面共有
 								</button>
-								<button type="button" onClick={() => setView({kind: 'chat'})} style={{minHeight: 44, padding: '8px 16px', borderRadius: 8, border: '1px solid var(--background-modifier-accent)', cursor: 'pointer', background: 'transparent', color: 'inherit', fontWeight: 700}} data-flx="discord.mode.call-panel.back-to-chat">
+								<button type="button" title="音声だけを共有する（相手側は黒画面にSound Only表示）" onClick={() => void startAudioShare()} style={{minHeight: 44, padding: '8px 16px', borderRadius: 999, border: '1px solid var(--background-modifier-accent)', cursor: 'pointer', background: 'var(--background-secondary-lighter)', color: 'inherit', fontWeight: 700}} data-flx="discord.mode.call-panel.audio-share">
+									音声共有
+								</button>
+								{isSharing && (
+									<button type="button" onClick={() => void stopShare()} style={{minHeight: 44, padding: '8px 16px', borderRadius: 999, border: '1px solid var(--background-modifier-accent)', cursor: 'pointer', background: 'transparent', color: 'inherit', fontWeight: 700}} data-flx="discord.mode.call-panel.stop-share">
+										共有を停止
+									</button>
+								)}
+								<button type="button" onClick={() => setView({kind: 'chat'})} style={{minHeight: 44, padding: '8px 16px', borderRadius: 999, border: '1px solid var(--background-modifier-accent)', cursor: 'pointer', background: 'transparent', color: 'inherit', fontWeight: 700}} data-flx="discord.mode.call-panel.back-to-chat">
 									チャットに戻る
+								</button>
+								<button type="button" disabled={voiceState.phase !== 'connected' && voiceState.phase !== 'joining'} onClick={() => { void leaveDiscordVoice(); setStatus('ボイスチャンネルから退出しました'); }} style={{minHeight: 44, padding: '8px 16px', borderRadius: 999, border: 'none', cursor: 'pointer', background: 'var(--status-danger)', color: 'var(--text-on-brand-primary)', fontWeight: 700}} data-flx="discord.mode.call-panel.leave-voice">
+									通話から退出
 								</button>
 							</div>
 							<div>
-								<div style={{fontSize: 12, fontWeight: 700, color: 'var(--text-chat-muted)', marginBottom: 8}}>メンバー（クリックでDM）</div>
+								<div style={{fontSize: 12, fontWeight: 700, color: 'var(--text-chat-muted)', marginBottom: 8}}>メンバー（クリックでDM、右クリックで操作）</div>
 								<div style={{display: 'flex', gap: 8, flexWrap: 'wrap'}}>
 									{members.slice(0, 24).map((m) => (
-										<button key={m.user.id} type="button" onClick={() => void openDm(m)} style={{display: 'flex', alignItems: 'center', gap: 6, padding: '6px 10px', borderRadius: 8, border: '1px solid var(--background-modifier-accent)', background: 'var(--background-secondary-lighter)', color: 'inherit', cursor: 'pointer'}} data-flx="discord.mode.call-panel.member">
+										<button key={m.user.id} type="button" onClick={() => void openDm(m)} onContextMenu={(e) => context(e, memberMenuItems(m))} style={{display: 'flex', alignItems: 'center', gap: 6, padding: '6px 10px', borderRadius: 8, border: '1px solid var(--background-modifier-accent)', background: 'var(--background-secondary-lighter)', color: 'inherit', cursor: 'pointer'}} data-flx="discord.mode.call-panel.member">
 											{avatarImg(m.user, 20)}
 											{displayNameOf(m)}
 										</button>

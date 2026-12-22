@@ -92,6 +92,7 @@ import {
 import {registerThemeLocalFileHandlers} from '@electron/main/ThemeLocalFiles';
 import {registerDiscordApiHandlers} from '@electron/main/DiscordApiProxy';
 import {registerDiscordVoiceHandlers} from '@electron/main/DiscordVoice';
+import {registerAsioInputHandlers} from '@electron/main/AsioInput';
 import {registerVst3ScanHandlers} from '@electron/main/Vst3Scan';
 import {downloadTrackedFile, registerTrackedDownloadsIpcHandlers} from '@electron/main/TrackedDownloads';
 import {
@@ -432,6 +433,7 @@ export function registerIpcHandlers(): void {
 	ipcMain.handle('desktop-app-relaunch', (): Promise<void> => restartApp());
 	registerThemeLocalFileHandlers(getMainWindow);
 	registerVst3ScanHandlers();
+	registerAsioInputHandlers();
 	registerDiscordApiHandlers();
 	registerDiscordVoiceHandlers();
 	ipcMain.handle('desktop-window-behavior-set', (_event, settings: unknown): DesktopWindowBehaviorSettings => {

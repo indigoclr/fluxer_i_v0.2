@@ -1,0 +1,1 @@
+{"cpu":["x64","arm64"],"description":"","files":["index.js","index.d.ts","loader-diagnostics.cjs","win-asio-input.win32-x64-msvc.node","win-asio-input.win32-arm64-msvc.node"],"license":"AGPL-3.0-or-later","main":"index.js","name":"@fluxer/win-asio-input","os":["win32"],"private":true,"types":"index.d.ts","version":"0.0.0"}

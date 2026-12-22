@@ -22,6 +22,7 @@ import {
 	studioEngine,
 	type SendSlotConfig,
 } from './engine';
+import {asioSourceOf, assessAsioSupport} from './callUiCore.mjs';
 import {dynTransferDb, eqResponseDb, matchVstRescanEntry, vstFailureGuidance} from './pluginUiCore.mjs';
 import {
 	clampSheetRatio,
@@ -29,6 +30,8 @@ import {
 	createEscapeStack,
 	createSharedStore,
 	dedupeAudioDevices,
+	deviceIdForFixedMonoSource,
+	fixedMonoSourceForDeviceId,
 	faderDbToFraction,
 	faderDragDb,
 	faderFractionToDb,
@@ -266,6 +269,11 @@ function loadTracks(): Array<TrackState> {
 		tracks.map((t) => ({
 			...t,
 			inputPreampPercent: resolveMicPreampPercent(t.kind, t.inputPreampPercent, VoiceSettings.getInputVolume()),
+			// Fixed-mono device: VoiceSettings inputDeviceId is the
+			// single owner (io build35); the strip is its view.
+			...(t.kind === 'fixed-mono'
+				? {inputSource: fixedMonoSourceForDeviceId(VoiceSettings.getInputDeviceId())}
+				: {}),
 		}));
 	try {
 		const parsed = loadStudioProfile() as {tracks?: unknown};
@@ -286,6 +294,9 @@ function loadTracks(): Array<TrackState> {
 				id: fallback.id,
 				kind: fallback.kind,
 				inputPreampPercent: resolveMicPreampPercent(fallback.kind, savedClean.inputPreampPercent, VoiceSettings.getInputVolume()),
+				...(fallback.kind === 'fixed-mono'
+					? {inputSource: fixedMonoSourceForDeviceId(VoiceSettings.getInputDeviceId())}
+					: {}),
 				inserts: emptyInserts().map((slot, i) => { const ins = Array.isArray(saved.inserts) ? saved.inserts[i] : undefined; return ins && typeof ins === 'object' && typeof ins.plugin === 'string' ? {...slot, ...ins, bypassed: typeof ins.bypassed === 'boolean' ? ins.bypassed : slot.bypassed} : slot; }),
 				// Legacy single-send keys (sendToBusDb/sendBypassBus) migrate
 				// to slot A inside normalizeSends; the current-shape filter
@@ -699,6 +710,38 @@ const TrackStrip: React.FC<TrackStripProps> = ({
 			cancelled = true;
 		};
 	}, [track.kind]);
+	// ASIO drivers for the extra-stereo IN selector: real native
+	// enumeration only. assessAsioSupport gates the list, so no
+	// drivers / non-Windows / missing native bridge shows no ASIO
+	// group at all instead of a fake choice.
+	const [asioDrivers, setAsioDrivers] = useState<Array<{id: string; name: string}>>([]);
+	useEffect(() => {
+		if (track.kind !== 'extra-stereo') return;
+		let cancelled = false;
+		const refresh = () => {
+			const api = getElectronAPI();
+			if (!api?.listAsioDrivers) {
+				if (!cancelled) setAsioDrivers([]);
+				return;
+			}
+			void api
+				.listAsioDrivers()
+				.then((listed) => {
+					if (cancelled) return;
+					const support = assessAsioSupport(listed);
+					setAsioDrivers(support.state === 'available' ? support.drivers : []);
+				})
+				.catch(() => {
+					if (!cancelled) setAsioDrivers([]);
+				});
+		};
+		refresh();
+		navigator.mediaDevices?.addEventListener?.('devicechange', refresh);
+		return () => {
+			cancelled = true;
+			navigator.mediaDevices?.removeEventListener?.('devicechange', refresh);
+		};
+	}, [track.kind]);
 	const [sendMenu, setSendMenu] = useState<{index: number; anchor: MenuAnchor} | null>(null);
 	const [sendWindow, setSendWindow] = useState<number | null>(null);
 	const [insertSearch, setInsertSearch] = useState('');
@@ -781,7 +824,7 @@ const TrackStrip: React.FC<TrackStripProps> = ({
 			>
 				<span style={labelStyle}>{KIND_LABEL[track.kind]}</span>
 				{isMaster ? (
-					<span style={{fontSize: 9, color: '#9c9c9c', fontVariantNumeric: 'tabular-nums'}} data-flx="voice.studio2.strip.master-latency">
+					<span style={{fontSize: 9, color: '#9c9c9c', fontVariantNumeric: 'tabular-nums', width: 82, textAlign: 'right', flex: 'none', whiteSpace: 'nowrap'}} data-flx="voice.studio2.strip.master-latency">
 						LATENCY {track.inserts.reduce((sum, sl, i) => sum + (!sl.bypassed && !sl.inactive && sl.plugin.startsWith('VST3') ? (studioEngine.vstInsertStatus(track.id, i)?.latencyMs ?? 0) : 0), 0).toFixed(1)}ms
 					</span>
 				) : null}
@@ -852,7 +895,7 @@ const TrackStrip: React.FC<TrackStripProps> = ({
 
 			{/* Inserts A-J (reference slot rows 18px) */}
 			<div
-				style={{...sectionStyle, height: 234}}
+				style={{...sectionStyle, height: 212}}
 				aria-label={`${track.name} インサート`}
 				data-flx={`voice.studio2.strip.${track.id}.inserts`}
 			>
@@ -1055,9 +1098,6 @@ const TrackStrip: React.FC<TrackStripProps> = ({
 					);
 				})}
 
-			{track.kind === 'extra-stereo' && (
-				<button type="button" aria-label={`${track.name} アプリ音声を選択`} title="アプリ音声を選択" onClick={() => { onRequestAppAudio?.(); }} style={{display:'block',width:'100%',height:20,marginTop:2,padding:'0 4px',border:'none',borderRadius:2,background:'#3a3a3d',color:'#e2e2e2',fontSize:10,cursor:'pointer',whiteSpace:'nowrap'}} data-flx={`voice.studio2.strip.${track.id}.input.app-picker`}>アプリ選択</button>
-			)}
 			</div>
 
 			{/* Sends A-E, PT grammar: empty slot click opens the assignment
@@ -1067,7 +1107,7 @@ const TrackStrip: React.FC<TrackStripProps> = ({
 			    New sends start silent (-60 dB) with the fader shown inline.
 			    Bus/Master strips cannot take sends (self-feedback guard). */}
 			<div
-				style={{...sectionStyle, height: 212}}
+				style={{...sectionStyle, height: 212, display: 'flex', flexDirection: 'column'}}
 				aria-label={`${track.name} センド`}
 				data-flx={`voice.studio2.strip.${track.id}.sends`}
 			>
@@ -1134,7 +1174,7 @@ const TrackStrip: React.FC<TrackStripProps> = ({
 									{assigned ? (
 										<>
 											<span style={{flex: 1, overflow: 'hidden', whiteSpace: 'nowrap'}}>Bus</span>
-											<span style={{fontVariantNumeric: 'tabular-nums', flex: 'none'}}>{formatDb(slot.levelDb)}</span>
+											<span style={{fontVariantNumeric: 'tabular-nums', flex: 'none', width: 52, textAlign: 'right', whiteSpace: 'nowrap'}}>{formatDb(slot.levelDb)}</span>
 											<span style={{flex: 'none', color: slot.preFader ? '#f5c518' : '#8f8f8f'}}>{slot.preFader ? 'pre' : 'post'}</span>
 											{slot.muted ? (
 												<span aria-hidden style={{flex: 'none', background: '#e08a1e', color: '#161616', borderRadius: 2, padding: '0 3px', fontWeight: 700}}>M</span>
@@ -1176,6 +1216,12 @@ const TrackStrip: React.FC<TrackStripProps> = ({
 						);
 					})
 				)}
+				{/* アプリ選択はセンド最下部 (io build35: インサート最下部から移動)。
+				    marginTop auto pins it to the section bottom so assigned
+				    send faders never move it (ガタつき防止). */}
+				{track.kind === 'extra-stereo' && (
+					<button type="button" aria-label={`${track.name} アプリ音声を選択`} title="アプリ音声を選択" onClick={() => { onRequestAppAudio?.(); }} style={{display:'block',width:'100%',height:20,marginTop:'auto',padding:'0 4px',border:'none',borderRadius:2,background:'#3a3a3d',color:'#e2e2e2',fontSize:10,cursor:'pointer',whiteSpace:'nowrap',flex:'none'}} data-flx={`voice.studio2.strip.${track.id}.input.app-picker`}>アプリ選択</button>
+				)}
 			</div>
 
 			{/* I/O (IN/OUT tags). The app-audio picker button sits full-width
@@ -1189,8 +1235,29 @@ const TrackStrip: React.FC<TrackStripProps> = ({
 					<select
 						aria-label={`${track.name} 入力`}
 						style={{...selectStyle, flex: 1, minWidth: 0}}
-						value={track.inputSource}
+						value={track.kind === 'fixed-mono' ? fixedMonoSourceForDeviceId(VoiceSettings.getInputDeviceId()) : track.inputSource}
 						onChange={(event) => {
+							if (track.kind === 'fixed-mono') {
+								// Single owner (io build35): write the same
+								// VoiceSettings inputDeviceId the Fluxer audio
+								// settings use. Preview capture follows via the
+								// engine subscription; during a call the voice
+								// processor switches its capture on this setting.
+								const deviceId = deviceIdForFixedMonoSource(event.target.value);
+								if (deviceId !== null) {
+									const unchanged = deviceId === VoiceSettings.getInputDeviceId();
+									VoiceSettingsCommands.update({inputDeviceId: deviceId});
+									set({inputSource: event.target.value});
+									// Reselecting the same device retries a
+									// failed capture (no settings change fires).
+									if (unchanged) {
+										void studioEngine.connectInputDevice(track.kind, event.target.value).catch((e: unknown) => {
+											studioEngine.lastError = `入力デバイス接続失敗: ${e instanceof Error ? e.message : String(e)}`;
+										});
+									}
+								}
+								return;
+							}
 							if (event.target.value === 'アプリ音声（ステレオ）') {
 								// Do not persist app-audio as the input source
 								// until a pick actually connects: cancelling
@@ -1230,6 +1297,13 @@ const TrackStrip: React.FC<TrackStripProps> = ({
 								))}
 							</optgroup>
 						)}
+						{track.kind === 'extra-stereo' && asioDrivers.length > 0 && (
+							<optgroup label="ASIO入力">
+								{asioDrivers.map((d) => (
+									<option key={d.id} value={asioSourceOf(d.id) ?? ''}>{d.name}</option>
+								))}
+							</optgroup>
+						)}
 						{track.kind === 'extra-stereo' && (
 							<optgroup label="出力デバイス（ループバック）">
 								<option value="device:audiooutput:default">既定の出力</option>
@@ -1238,8 +1312,8 @@ const TrackStrip: React.FC<TrackStripProps> = ({
 								))}
 							</optgroup>
 						)}
-						{track.inputSource.startsWith('device:') && track.inputSource !== 'device:audiooutput:default' && !audioDevices.some((d) => d.value === track.inputSource) && !playbackDevices.some((d) => `device:audiooutput:${d.id}` === track.inputSource) && (
-							<option value={track.inputSource}>保存済みデバイス（未検出）</option>
+						{track.inputSource.startsWith('device:') && track.inputSource !== 'device:audiooutput:default' && !audioDevices.some((d) => d.value === track.inputSource) && !playbackDevices.some((d) => `device:audiooutput:${d.id}` === track.inputSource) && !asioDrivers.some((d) => asioSourceOf(d.id) === track.inputSource) && (
+							<option value={track.inputSource}>{track.inputSource.startsWith('device:asio:') ? '保存済みASIOドライバ（未検出）' : '保存済みデバイス（未検出）'}</option>
 						)}
 					</select>
 				</div>
@@ -1333,7 +1407,7 @@ const TrackStrip: React.FC<TrackStripProps> = ({
 						style={{width: 8, height: 8, padding: 0, border: 'none', borderRadius: 2, background: clipLatched ? '#e5392e' : '#1b1b1d', cursor: 'pointer', flex: 'none'}}
 						data-flx={`voice.studio2.strip.${track.id}.meter-clip`}
 					/>
-					<span style={{fontSize: 8, lineHeight: 1, fontVariantNumeric: 'tabular-nums', color: clipLatched ? '#e5392e' : '#9c9c9c'}} data-flx={`voice.studio2.strip.${track.id}.peak-value`}>
+					<span style={{fontSize: 8, lineHeight: 1, fontVariantNumeric: 'tabular-nums', color: clipLatched ? '#e5392e' : '#9c9c9c', width: 32, textAlign: 'center', whiteSpace: 'nowrap'}} data-flx={`voice.studio2.strip.${track.id}.peak-value`}>
 						{Number.isFinite(Math.max(peakHold.left, peakHold.right)) ? Math.max(peakHold.left, peakHold.right).toFixed(1) : '—'}
 					</span>
 					{/* Stereo tracks meter L/R separately; fixed mono is one bar.
@@ -1596,55 +1670,55 @@ const TrackStrip: React.FC<TrackStripProps> = ({
 interface PluginParamDef {id: string; label: string; min: number; max: number; def: number; unit: string}
 const PLUGIN_PARAMS: Record<string, Array<PluginParamDef>> = {
 	iEQ: [
-		{id: 'inputGain', label: '入力ゲイン', min: -24, max: 24, def: 0, unit: 'dB'},
-		{id: 'polarity', label: '入力極性（0=正/1=反転）', min: 0, max: 1, def: 0, unit: ''},
-		{id: 's1on', label: 'バンド1 有効', min: 0, max: 1, def: 1, unit: ''},
-		{id: 's1type', label: 'バンド1 タイプ（0=HP/1=Peak/2=LP）', min: 0, max: 2, def: 0, unit: ''},
-		{id: 's1freq', label: 'バンド1 周波数', min: 20, max: 20000, def: 100, unit: 'Hz'},
-		{id: 's1gain', label: 'バンド1 ゲイン', min: -24, max: 24, def: 0, unit: 'dB'},
-		{id: 's1q', label: 'バンド1 Q', min: 0.1, max: 18, def: 1, unit: ''},
-		{id: 's2on', label: 'バンド2 有効', min: 0, max: 1, def: 1, unit: ''},
-		{id: 's2type', label: 'バンド2 タイプ（0=HP/1=Peak/2=LP）', min: 0, max: 2, def: 1, unit: ''},
-		{id: 's2freq', label: 'バンド2 周波数', min: 20, max: 20000, def: 1000, unit: 'Hz'},
-		{id: 's2gain', label: 'バンド2 ゲイン', min: -24, max: 24, def: 0, unit: 'dB'},
-		{id: 's2q', label: 'バンド2 Q', min: 0.1, max: 18, def: 1, unit: ''},
-		{id: 's3on', label: 'バンド3 有効', min: 0, max: 1, def: 1, unit: ''},
-		{id: 's3type', label: 'バンド3 タイプ（0=HP/1=Peak/2=LP）', min: 0, max: 2, def: 2, unit: ''},
-		{id: 's3freq', label: 'バンド3 周波数', min: 20, max: 20000, def: 8000, unit: 'Hz'},
-		{id: 's3gain', label: 'バンド3 ゲイン', min: -24, max: 24, def: 0, unit: 'dB'},
-		{id: 's3q', label: 'バンド3 Q', min: 0.1, max: 18, def: 1, unit: ''},
-		{id: 'outputGain', label: '出力ゲイン', min: -24, max: 24, def: 0, unit: 'dB'},
+		{id: 'inputGain', label: 'Input Gain', min: -24, max: 24, def: 0, unit: 'dB'},
+		{id: 'polarity', label: 'Polarity (0=Normal/1=Invert)', min: 0, max: 1, def: 0, unit: ''},
+		{id: 's1on', label: 'Band 1 On', min: 0, max: 1, def: 1, unit: ''},
+		{id: 's1type', label: 'Band 1 Type (0=HP/1=Peak/2=LP)', min: 0, max: 2, def: 0, unit: ''},
+		{id: 's1freq', label: 'Band 1 Freq', min: 20, max: 20000, def: 100, unit: 'Hz'},
+		{id: 's1gain', label: 'Band 1 Gain', min: -24, max: 24, def: 0, unit: 'dB'},
+		{id: 's1q', label: 'Band 1 Q', min: 0.1, max: 18, def: 1, unit: ''},
+		{id: 's2on', label: 'Band 2 On', min: 0, max: 1, def: 1, unit: ''},
+		{id: 's2type', label: 'Band 2 Type (0=HP/1=Peak/2=LP)', min: 0, max: 2, def: 1, unit: ''},
+		{id: 's2freq', label: 'Band 2 Freq', min: 20, max: 20000, def: 1000, unit: 'Hz'},
+		{id: 's2gain', label: 'Band 2 Gain', min: -24, max: 24, def: 0, unit: 'dB'},
+		{id: 's2q', label: 'Band 2 Q', min: 0.1, max: 18, def: 1, unit: ''},
+		{id: 's3on', label: 'Band 3 On', min: 0, max: 1, def: 1, unit: ''},
+		{id: 's3type', label: 'Band 3 Type (0=HP/1=Peak/2=LP)', min: 0, max: 2, def: 2, unit: ''},
+		{id: 's3freq', label: 'Band 3 Freq', min: 20, max: 20000, def: 8000, unit: 'Hz'},
+		{id: 's3gain', label: 'Band 3 Gain', min: -24, max: 24, def: 0, unit: 'dB'},
+		{id: 's3q', label: 'Band 3 Q', min: 0.1, max: 18, def: 1, unit: ''},
+		{id: 'outputGain', label: 'Output Gain', min: -24, max: 24, def: 0, unit: 'dB'},
 	],
 	iGATE: [
-		{id: 'inputGain', label: '入力ゲイン', min: -24, max: 24, def: 0, unit: 'dB'},
-		{id: 'polarity', label: '入力極性（0=正/1=反転）', min: 0, max: 1, def: 0, unit: ''},
-		{id: 'threshold', label: 'スレッショルド', min: -80, max: 0, def: -40, unit: 'dB'},
-		{id: 'range', label: 'レンジ（-∞まで）', min: -100, max: 0, def: -100, unit: 'dB'},
-		{id: 'knee', label: 'ニー', min: 0, max: 40, def: 0, unit: 'dB'},
-		{id: 'attack', label: 'アタック', min: 1, max: 500, def: 10, unit: 'ms'},
-		{id: 'release', label: 'リリース', min: 1, max: 2000, def: 200, unit: 'ms'},
-		{id: 'outputGain', label: '出力ゲイン', min: -24, max: 24, def: 0, unit: 'dB'},
+		{id: 'inputGain', label: 'Input Gain', min: -24, max: 24, def: 0, unit: 'dB'},
+		{id: 'polarity', label: 'Polarity (0=Normal/1=Invert)', min: 0, max: 1, def: 0, unit: ''},
+		{id: 'threshold', label: 'Threshold', min: -80, max: 0, def: -40, unit: 'dB'},
+		{id: 'range', label: 'Range', min: -100, max: 0, def: -100, unit: 'dB'},
+		{id: 'knee', label: 'Knee', min: 0, max: 40, def: 0, unit: 'dB'},
+		{id: 'attack', label: 'Attack', min: 1, max: 500, def: 10, unit: 'ms'},
+		{id: 'release', label: 'Release', min: 1, max: 2000, def: 200, unit: 'ms'},
+		{id: 'outputGain', label: 'Output Gain', min: -24, max: 24, def: 0, unit: 'dB'},
 	],
 	iCOMP: [
-		{id: 'inputGain', label: '入力ゲイン', min: -24, max: 24, def: 0, unit: 'dB'},
-		{id: 'polarity', label: '入力極性（0=正/1=反転）', min: 0, max: 1, def: 0, unit: ''},
-		{id: 'threshold', label: 'スレッショルド', min: -60, max: 0, def: -18, unit: 'dB'},
-		{id: 'ratio', label: 'レシオ', min: 1, max: 20, def: 3, unit: ':1'},
-		{id: 'knee', label: 'ニー', min: 0, max: 40, def: 18, unit: 'dB'},
-		{id: 'attack', label: 'アタック', min: 1, max: 500, def: 10, unit: 'ms'},
-		{id: 'release', label: 'リリース', min: 1, max: 2000, def: 200, unit: 'ms'},
-		{id: 'makeup', label: 'メイクアップゲイン', min: 0, max: 24, def: 0, unit: 'dB'},
-		{id: 'outputGain', label: '出力ゲイン', min: -24, max: 24, def: 0, unit: 'dB'},
+		{id: 'inputGain', label: 'Input Gain', min: -24, max: 24, def: 0, unit: 'dB'},
+		{id: 'polarity', label: 'Polarity (0=Normal/1=Invert)', min: 0, max: 1, def: 0, unit: ''},
+		{id: 'threshold', label: 'Threshold', min: -60, max: 0, def: -18, unit: 'dB'},
+		{id: 'ratio', label: 'Ratio', min: 1, max: 20, def: 3, unit: ':1'},
+		{id: 'knee', label: 'Knee', min: 0, max: 40, def: 18, unit: 'dB'},
+		{id: 'attack', label: 'Attack', min: 1, max: 500, def: 10, unit: 'ms'},
+		{id: 'release', label: 'Release', min: 1, max: 2000, def: 200, unit: 'ms'},
+		{id: 'makeup', label: 'Makeup Gain', min: 0, max: 24, def: 0, unit: 'dB'},
+		{id: 'outputGain', label: 'Output Gain', min: -24, max: 24, def: 0, unit: 'dB'},
 	],
 	iLIMIT: [
-		{id: 'inputGain', label: '入力ゲイン', min: -24, max: 24, def: 0, unit: 'dB'},
-		{id: 'polarity', label: '入力極性（0=正/1=反転）', min: 0, max: 1, def: 0, unit: ''},
-		{id: 'gain', label: 'ゲイン（-∞〜+48dB）', min: -60, max: 48, def: 0, unit: 'dB'},
-		{id: 'ceiling', label: 'シーリング', min: -24, max: 0, def: -1, unit: 'dB'},
-		{id: 'knee', label: 'ニー', min: 0, max: 40, def: 0, unit: 'dB'},
-		{id: 'attack', label: 'アタック', min: 0.01, max: 100, def: 1, unit: 'ms'},
-		{id: 'release', label: 'リリース', min: 1, max: 2000, def: 100, unit: 'ms'},
-		{id: 'outputGain', label: '出力ゲイン', min: -24, max: 24, def: 0, unit: 'dB'},
+		{id: 'inputGain', label: 'Input Gain', min: -24, max: 24, def: 0, unit: 'dB'},
+		{id: 'polarity', label: 'Polarity (0=Normal/1=Invert)', min: 0, max: 1, def: 0, unit: ''},
+		{id: 'gain', label: 'Gain', min: -60, max: 48, def: 0, unit: 'dB'},
+		{id: 'ceiling', label: 'Ceiling', min: -24, max: 0, def: -1, unit: 'dB'},
+		{id: 'knee', label: 'Knee', min: 0, max: 40, def: 0, unit: 'dB'},
+		{id: 'attack', label: 'Attack', min: 0.01, max: 100, def: 1, unit: 'ms'},
+		{id: 'release', label: 'Release', min: 1, max: 2000, def: 100, unit: 'ms'},
+		{id: 'outputGain', label: 'Output Gain', min: -24, max: 24, def: 0, unit: 'dB'},
 	],
 };
 
@@ -1774,22 +1848,24 @@ const PluginKnob: React.FC<{
 	disabled?: boolean;
 	dataFlx: string;
 }> = ({label, value, min, max, def, step = 0.1, log = false, format, onChange, disabled = false, dataFlx}) => (
-	<div style={{display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, minWidth: 58, opacity: disabled ? 0.35 : 1, pointerEvents: disabled ? 'none' : 'auto'}}>
-		<input
-			type="range"
-			aria-label={label}
-			title="縦フェーダー（Alt+クリックでリセット）"
+	// Rotary knob (io build35: 内蔵プラグインパラメータはノブ式。
+	// 縦フェーダー方式は廃止). Log taper for frequency / time
+	// constants so knob travel matches perception; Alt+click reset,
+	// Shift fine drag and keyboard steps come from the shared Knob.
+	<div style={{display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, width: 64, flex: 'none', opacity: disabled ? 0.35 : 1, pointerEvents: disabled ? 'none' : 'auto'}}>
+		<Knob
+			label={label}
 			value={log ? Math.log10(Math.max(min, value)) : value}
 			min={log ? Math.log10(min) : min}
 			max={log ? Math.log10(max) : max}
 			step={log ? 0.01 : step}
-			onChange={(e) => { const next = Number(e.target.value); onChange(log ? Math.round(10 ** next * 100) / 100 : next); }}
-			onClick={(e) => { if (e.altKey) { e.preventDefault(); onChange(def); } }}
-			style={{writingMode: 'vertical-lr', direction: 'rtl', width: 28, height: 96, margin: 0, cursor: 'ns-resize'}}
+			resetValue={log ? Math.log10(Math.max(min, def)) : def}
+			fullScalePx={160}
+			onChange={(next) => onChange(log ? Math.round(10 ** next * 100) / 100 : Math.round(next * 100) / 100)}
 			data-flx={dataFlx}
 		/>
-		<div style={{fontSize: 10, color: '#9c9c9c', fontWeight: 700, letterSpacing: '0.04em'}}>{label}</div>
-		<div style={{fontSize: 11, fontVariantNumeric: 'tabular-nums', background: '#1b1b1d', borderRadius: 2, padding: '1px 5px', minWidth: 52, textAlign: 'center'}}>{format(value)}</div>
+		<div style={{fontSize: 10, color: '#9c9c9c', fontWeight: 700, letterSpacing: '0.04em', whiteSpace: 'nowrap'}}>{label}</div>
+		<div style={{fontSize: 11, fontVariantNumeric: 'tabular-nums', background: '#1b1b1d', borderRadius: 2, padding: '1px 5px', width: 64, boxSizing: 'border-box', textAlign: 'center', whiteSpace: 'nowrap'}}>{format(value)}</div>
 	</div>
 );
 
@@ -1833,7 +1909,7 @@ const VerticalMeter: React.FC<{
 				)}
 			</div>
 			<div style={{fontSize: 10, color: '#9c9c9c', fontWeight: 700}}>{label}</div>
-			<div style={{fontSize: 10, fontVariantNumeric: 'tabular-nums'}}>{Number.isFinite(db) ? `${db.toFixed(1)} dB` : '-∞'}</div>
+			<div style={{fontSize: 10, fontVariantNumeric: 'tabular-nums', width: 52, textAlign: 'center', whiteSpace: 'nowrap'}}>{Number.isFinite(db) ? `${db.toFixed(1)} dB` : '-∞'}</div>
 		</div>
 	);
 };
@@ -1919,13 +1995,13 @@ const PluginPopup: React.FC<{
 	const isVst = slot.plugin.startsWith('VST3');
 	const isEq = slot.plugin === 'iEQ';
 	const pluginTitle = isEq
-		? '内蔵EQ'
+		? 'EQ'
 		: slot.plugin === 'iGATE'
-			? '内蔵ゲート'
+			? 'Gate'
 			: slot.plugin === 'iCOMP'
-				? '内蔵コンプレッサー'
+				? 'Compressor'
 				: slot.plugin === 'iLIMIT'
-					? '内蔵リミッター'
+					? 'Limiter'
 					: slot.plugin;
 
 	// ---- EQ III graph geometry: log frequency 20Hz..20kHz, ±24dB ----
@@ -2042,22 +2118,22 @@ const PluginPopup: React.FC<{
 			<div style={pluginSectionStyle}>
 				<div style={pluginSectionTitle}>INPUT</div>
 				<div style={{display: 'flex', gap: 4, alignItems: 'flex-start'}}>
-					{knob('inputGain', '入力ゲイン', fmtDb)}
+					{knob('inputGain', 'Input Gain', fmtDb)}
 					<div style={{display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, minWidth: 58}}>
 						<button
 							type="button"
-							aria-label="入力極性反転"
+							aria-label="Polarity invert"
 							aria-pressed={getParam('polarity') >= 1}
-							title="入力極性（φ）"
+							title="Polarity (φ)"
 							onClick={() => setParam('polarity', getParam('polarity') >= 1 ? 0 : 1)}
 							style={{...toggleButton(getParam('polarity') >= 1), width: 34, height: 26}}
 							data-flx="voice.studio2.plugin-popup.polarity"
 						>
 							φ
 						</button>
-						<div style={{fontSize: 10, color: '#9c9c9c', fontWeight: 700}}>極性</div>
+						<div style={{fontSize: 10, color: '#9c9c9c', fontWeight: 700}}>Polarity</div>
 						<div style={{fontSize: 11, background: '#1b1b1d', borderRadius: 2, padding: '1px 5px', minWidth: 52, textAlign: 'center'}}>
-							{getParam('polarity') >= 1 ? '反転' : '正'}
+							{getParam('polarity') >= 1 ? 'Invert' : 'Normal'}
 						</div>
 					</div>
 				</div>
@@ -2065,8 +2141,8 @@ const PluginPopup: React.FC<{
 			<div style={pluginSectionStyle}>
 				<div style={pluginSectionTitle}>OUTPUT</div>
 				<div style={{display: 'flex', gap: 4, alignItems: 'flex-start'}}>
-					{slot.plugin === 'iCOMP' ? knob('makeup', 'メイクアップ', fmtDb) : null}
-					{knob('outputGain', '出力ゲイン', fmtDb)}
+					{slot.plugin === 'iCOMP' ? knob('makeup', 'Makeup', fmtDb) : null}
+					{knob('outputGain', 'Output Gain', fmtDb)}
 				</div>
 			</div>
 		</div>
@@ -2141,14 +2217,14 @@ const PluginPopup: React.FC<{
 							{eqBands.map(({band, on, type}) => (
 								<div key={band} style={{...pluginSectionStyle, flex: '1 1 150px', opacity: on ? 1 : 0.55}} data-flx={`voice.studio2.plugin-popup.eq-band-${band}`}>
 									<div style={{display: 'flex', alignItems: 'center', gap: 4, marginBottom: 6}}>
-										<button type="button" aria-label={`バンド${band} 有効`} aria-pressed={on} onClick={() => setParam(`s${band}on`, on ? 0 : 1)} style={toggleButton(on)} data-flx={`voice.studio2.plugin-popup.eq-band-${band}-on`}>
+										<button type="button" aria-label={`Band ${band} on`} aria-pressed={on} onClick={() => setParam(`s${band}on`, on ? 0 : 1)} style={toggleButton(on)} data-flx={`voice.studio2.plugin-popup.eq-band-${band}-on`}>
 											{band}
 										</button>
 										{(['HP', 'Peak', 'LP'] as const).map((name, typeValue) => (
 											<button
 												key={name}
 												type="button"
-												aria-label={`バンド${band} タイプ ${name}`}
+												aria-label={`Band ${band} type ${name}`}
 												aria-pressed={type === typeValue}
 												onClick={() => setParam(`s${band}type`, typeValue)}
 												style={{...toggleButton(type === typeValue), flex: 1, minWidth: 0}}
@@ -2159,8 +2235,8 @@ const PluginPopup: React.FC<{
 										))}
 									</div>
 									<div style={{display: 'flex', gap: 2, justifyContent: 'space-between'}}>
-										{knob(`s${band}freq`, '周波数', fmtHz, {log: true})}
-										{knob(`s${band}gain`, 'ゲイン', fmtDb, {disabled: type !== 1})}
+										{knob(`s${band}freq`, 'Freq', fmtHz, {log: true})}
+										{knob(`s${band}gain`, 'Gain', fmtDb, {disabled: type !== 1})}
 										{knob(`s${band}q`, 'Q', (value) => value.toFixed(2), {log: true})}
 									</div>
 								</div>
@@ -2183,7 +2259,7 @@ const PluginPopup: React.FC<{
 										<text x={dynPlot.left - 4} y={dynY(db) + 3} fill="#8f8f8f" fontSize="9" textAnchor="end">{db}</text>
 									</g>
 								))}
-								<text x={dynPlot.right} y={EQ_H - 2} fill="#8f8f8f" fontSize="9" textAnchor="end">入力 dB → 出力 dB</text>
+								<text x={dynPlot.right} y={EQ_H - 2} fill="#8f8f8f" fontSize="9" textAnchor="end">Input dB → Output dB</text>
 								<line x1={dynX(-60)} y1={dynY(-60)} x2={dynX(0)} y2={dynY(0)} stroke="#3a3a3d" strokeDasharray="3 3" />
 								<path d={dynPath} fill="none" stroke="#4a90d9" strokeWidth="2" data-flx="voice.studio2.plugin-popup.dyn-transfer" />
 								<line x1={dynX(threshold)} y1={dynPlot.top} x2={dynX(threshold)} y2={dynPlot.bottom} stroke="#f5c518" strokeDasharray="4 3" />
@@ -2210,18 +2286,18 @@ const PluginPopup: React.FC<{
 							<div style={{...pluginSectionStyle, flex: '2 1 260px'}}>
 								<div style={pluginSectionTitle}>{slot.plugin === 'iGATE' ? 'GATE' : slot.plugin === 'iLIMIT' ? 'LIMITER' : 'COMPRESSOR'}</div>
 								<div style={{display: 'flex', gap: 2, justifyContent: 'space-between', flexWrap: 'wrap'}}>
-									{slot.plugin === 'iLIMIT' ? knob('gain', 'ゲイン', fmtDb) : knob('threshold', 'スレッショルド', fmtDb)}
-									{slot.plugin === 'iLIMIT' ? knob('ceiling', 'シーリング', fmtDb) : null}
-									{slot.plugin === 'iCOMP' ? knob('ratio', 'レシオ', (value) => `${value.toFixed(1)} : 1`, {log: true}) : null}
-									{slot.plugin === 'iGATE' ? knob('range', 'レンジ', (value) => (value <= -100 ? '-∞ dB' : fmtDb(value))) : null}
-									{knob('knee', 'ニー', (value) => `${value.toFixed(1)} dB`)}
+									{slot.plugin === 'iLIMIT' ? knob('gain', 'Gain', fmtDb) : knob('threshold', 'Threshold', fmtDb)}
+									{slot.plugin === 'iLIMIT' ? knob('ceiling', 'Ceiling', fmtDb) : null}
+									{slot.plugin === 'iCOMP' ? knob('ratio', 'Ratio', (value) => `${value.toFixed(1)} : 1`, {log: true}) : null}
+									{slot.plugin === 'iGATE' ? knob('range', 'Range', (value) => (value <= -100 ? '-∞ dB' : fmtDb(value))) : null}
+									{knob('knee', 'Knee', (value) => `${value.toFixed(1)} dB`)}
 								</div>
 							</div>
 							<div style={{...pluginSectionStyle, flex: '1 1 150px'}}>
 								<div style={pluginSectionTitle}>TIME</div>
 								<div style={{display: 'flex', gap: 2, justifyContent: 'space-between'}}>
-									{knob('attack', 'アタック', fmtMs, {log: true})}
-									{knob('release', 'リリース', fmtMs, {log: true})}
+									{knob('attack', 'Attack', fmtMs, {log: true})}
+									{knob('release', 'Release', fmtMs, {log: true})}
 								</div>
 							</div>
 						</div>
@@ -2491,12 +2567,14 @@ export const StudioPanel: React.FC = () => {
 		() =>
 			VoiceSettings.subscribe(() => {
 				const inputVolume = VoiceSettings.getInputVolume();
+				const fixedSource = fixedMonoSourceForDeviceId(VoiceSettings.getInputDeviceId());
 				const current = getTracksStore().get();
 				// Unrelated voice-setting changes must not rewrite the
-				// profile / reapply configs: only a real volume change.
-				if (!current.some((t) => t.kind === 'fixed-mono' && t.inputPreampPercent !== inputVolume)) return;
+				// profile / reapply configs: only a real volume or
+				// fixed-device change (both single-owner mirrors).
+				if (!current.some((t) => t.kind === 'fixed-mono' && (t.inputPreampPercent !== inputVolume || t.inputSource !== fixedSource))) return;
 				getTracksStore().set(current.map((t) =>
-					t.kind === 'fixed-mono' ? {...t, inputPreampPercent: inputVolume} : t,
+					t.kind === 'fixed-mono' ? {...t, inputPreampPercent: inputVolume, inputSource: fixedSource} : t,
 				));
 			}),
 		[],
@@ -2529,11 +2607,12 @@ export const StudioPanel: React.FC = () => {
 			<div
 				style={{
 					display: 'flex',
-					gap: 0,
+					// 3px margin around every track (io build35).
+					gap: 3,
 					overflowX: 'auto',
 					background: '#262628',
 					borderRadius: 0,
-					padding: 0,
+					padding: 3,
 					boxSizing: 'border-box',
 					scrollbarGutter: 'stable',
 				}}
@@ -2677,8 +2756,8 @@ export const StudioMixerOverlay: React.FC<{onClose: () => void}> = ({onClose}) =
 					<div aria-hidden style={{width: 44, height: 4, borderRadius: 2, background: '#6f6f6f'}} />
 				</div>
 				<div style={{display: 'flex', alignItems: 'center', height: 32, flex: 'none', padding: '0 8px'}}>
-					<strong style={{flex: 1}}>ミキサー</strong>
-					<span style={{color: '#9c9c9c', fontSize: 11, marginRight: 8}}>{Math.round(ratio * 100)}%</span>
+					<button type="button" aria-label="ミキサー" aria-pressed={true} title="ミキサーを閉じる" onClick={onClose} style={{border: 'none', background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: 14, fontWeight: 700, padding: 0, flex: 1, textAlign: 'left'}} data-flx="voice.studio2.mixer-overlay.toggle">ミキサー</button>
+					<span style={{color: '#9c9c9c', fontSize: 11, marginRight: 8, width: 36, textAlign: 'right', fontVariantNumeric: 'tabular-nums', flex: 'none'}}>{Math.round(ratio * 100)}%</span>
 					<button type="button" aria-label="ミキサーを閉じる" title="閉じる (Esc)" onClick={onClose} style={{border: 'none', background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: 16}} data-flx="voice.studio2.mixer-overlay.close">✕</button>
 				</div>
 				<div style={{flex: 1, minHeight: 0, overflowY: 'auto'}} data-flx="voice.studio2.mixer-overlay.scroll">

@@ -240,6 +240,16 @@ const DESKTOP_NATIVE_ADDONS: &[DesktopNativeAddon] = &[
         special: DesktopNativeSpecialBuild::Webauthn,
     },
     DesktopNativeAddon {
+        package_dir: "win-asio-input",
+        package_name: "@fluxer/win-asio-input",
+        crate_name: "fluxer_win_asio_input",
+        node_file_stem: "win-asio-input",
+        required_platform: Some("win32"),
+        features: &[],
+        pkg_config: &[],
+        special: DesktopNativeSpecialBuild::None,
+    },
+    DesktopNativeAddon {
         package_dir: "win-clipboard",
         package_name: "@fluxer/win-clipboard",
         crate_name: "fluxer_win_clipboard",

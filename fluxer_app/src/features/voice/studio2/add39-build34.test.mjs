@@ -48,7 +48,8 @@ test('二重経路ガード: single-flight・fixed二重捕捉・resyncキャン
 });
 test('一般表記・内部ID不変・PTT文字なし・ミキサーアイコン', () => {
 	assert.ok(panel.includes("BUILTIN_DISPLAY") && panel.includes("iEQ:'EQ'"));
-	assert.ok(panel.includes("'内蔵EQ'") && panel.includes("'内蔵コンプレッサー'"));
+	// build35: plugin parameter/title names are English.
+	assert.ok(panel.includes("? 'EQ'") && panel.includes("? 'Compressor'"));
 	assert.ok(panel.includes('kHz') && panel.includes('dB'));
 	assert.ok(!/^\s*PTT\s*$/m.test(ua) && !/^\s*ミキサー\s*$/m.test(ua));
 	assert.ok(ua.includes('aria-label="ミキサー"'));
@@ -72,8 +73,9 @@ test('音声共有中画面右クリック: 共有出力変更項目', () => {
 	const menu = readFileSync(join(root,'fluxer_app/src/features/voice/components/ActiveScreenShareMenu.tsx'),'utf8');
 	assert.ok(menu.includes('共有出力を変更') && menu.includes("initialTab: 'audio'"));
 });
-test('インサート縦フェーダー・ポップアップ画面外押下のみ閉じる', () => {
-	assert.ok(panel.includes("writingMode: 'vertical-lr'"));
+test('内蔵プラグインノブ式・ポップアップ画面外押下のみ閉じる (build35で縦フェーダーから変更)', () => {
+	assert.ok(!panel.includes("writingMode: 'vertical-lr'"));
+	assert.ok(panel.includes('Rotary knob (io build35'));
 	assert.ok(!panel.includes('プラグイン編集を閉じる'));
 	assert.ok(panel.includes('Close only by pressing outside'));
 });

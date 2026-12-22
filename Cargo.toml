@@ -36,6 +36,7 @@ members = [
 	"fluxer_desktop/native/sample-pool",
 	"fluxer_desktop/native/system-hunspell",
 	"fluxer_desktop/native/vst3-host",
+	"fluxer_desktop/native/win-asio-input",
 	"fluxer_desktop/native/webauthn",
 	"fluxer_desktop/native/win-clipboard",
 	"fluxer_desktop/native/win-game-capture",

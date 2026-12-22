@@ -420,10 +420,16 @@ pub struct InstantiateArgs {
     pub sample_rate: f64,
     #[napi(js_name = "maxBlockSize")]
     pub max_block_size: i32,
-    #[napi(js_name = "componentState")]
-    pub component_state: Option<String>,
-    #[napi(js_name = "controllerState")]
-    pub controller_state: Option<String>,
+    // Either<String, Null>, not Option<String>: napi-rs converts a
+    // present JS null through String and fails ("Failed to convert
+    // JavaScript value `Null` into rust type `String`"), so every
+    // insert without saved state died before plugin code ran and
+    // surfaced as a host connection error (io build35). Missing,
+    // undefined and null all mean "no saved state" here.
+    #[napi(js_name = "componentState", ts_type = "string | null")]
+    pub component_state: Option<Either<String, Null>>,
+    #[napi(js_name = "controllerState", ts_type = "string | null")]
+    pub controller_state: Option<Either<String, Null>>,
 }
 
 #[napi(object)]
@@ -741,7 +747,7 @@ pub fn instantiate(args: InstantiateArgs) -> Result<Vst3InstanceInfo> {
     // the state (including licence-related state), so the plugin came up
     // with defaults / unauthorized despite a saved authorized state.
     // Push component state to the controller as well.
-    if let Some(state) = &args.component_state {
+    if let Some(Either::A(state)) = &args.component_state {
         if !state.is_empty() {
             let stream = new_memory_stream(base64_decode(state));
             unsafe { ((*comp_vt).set_state)(component.0, stream as *mut c_void) };
@@ -754,7 +760,7 @@ pub fn instantiate(args: InstantiateArgs) -> Result<Vst3InstanceInfo> {
             unsafe { release(stream as *mut c_void) };
         }
     }
-    if let Some(state) = &args.controller_state {
+    if let Some(Either::A(state)) = &args.controller_state {
         if !state.is_empty() && !controller.is_null() {
             let stream = new_memory_stream(base64_decode(state));
             let ctrl_vt = unsafe { controller_vtable(&controller) };

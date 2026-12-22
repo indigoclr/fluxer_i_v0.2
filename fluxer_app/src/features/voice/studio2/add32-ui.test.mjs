@@ -77,11 +77,11 @@ test('(2) 音声共有の出力選択が実捕捉へ届き、共有中にも変�
 	);
 });
 
-test('(3) アプリ選択ボタンはインサート最下部に全幅で置く (build34 io指示)', () => {
-	const insertsAt = panel.indexOf('.inserts`}');
+test('(3) アプリ選択ボタンはセンド最下部に全幅で置く (build35 io指示でインサート最下部から移動)', () => {
 	const sendsAt = panel.indexOf('.sends`}');
+	const ioAt = panel.indexOf('.io`}');
 	const buttonAt = panel.indexOf('input.app-picker');
-	assert.ok(buttonAt > insertsAt && buttonAt < sendsAt, 'インサート節の最下部');
+	assert.ok(buttonAt > sendsAt && buttonAt < ioAt, 'センド節の最下部');
 	assert.match(panel.slice(Math.max(0, buttonAt - 700), buttonAt + 200), /width:'100%'/, '全幅ボタン');
 });
 
@@ -92,7 +92,7 @@ test('(4) 追加入力に─（未選択）があり、既定で、選択する�
 	assert.match(engine, /kind === 'extra-stereo' \? '─'/, 'engine既定も未選択');
 	const connect = engine.slice(engine.indexOf('async connectInputDevice'));
 	assert.match(
-		connect.slice(0, 1200),
+		connect.slice(0, 2200),
 		/source === '─'[\s\S]*?stopInputStream\(trackId\)/,
 		'─選択で実際の入力を切断する',
 	);

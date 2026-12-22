@@ -552,13 +552,11 @@ class VoiceEngineV2AppMediaExecutionAdapter extends Store {
 	}
 
 	private resolveInputDeviceId(): string {
-		const inputDeviceId = VoiceSettings.getInputDeviceId();
-		const {inputDevices} = VoiceDevicePermissionState.getState();
-		if (inputDevices.length === 0) return inputDeviceId;
-		if (inputDevices.some((device) => device.deviceId === inputDeviceId)) {
-			return inputDeviceId;
-		}
-		return inputDevices[0].deviceId;
+		// Single owner, no silent substitution (io build35: SPDIF/ADAT
+		// selected, Windows default captured). If the selected device
+		// is gone, capture must fail by name instead of quietly using
+		// the first enumerated device.
+		return VoiceSettings.getInputDeviceId();
 	}
 
 

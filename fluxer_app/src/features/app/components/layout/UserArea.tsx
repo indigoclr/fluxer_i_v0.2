@@ -372,19 +372,6 @@ const UserAreaInner = observer(
 						</FocusRingWrapper>
 					</Popout>
 					<div className={styles.controlsContainer} data-flx="app.user-area.user-area-inner.controls-container">
-						<Tooltip text={() => 'ミキサー'} data-flx="app.user-area.user-area-inner.tooltip.mixer">
-							<button
-								type="button"
-								aria-label="ミキサー"
-								aria-pressed={mixerOpen}
-								title="ミキサー"
-								className={clsx(styles.controlButton, mixerOpen && styles.contextMenuHover)}
-								onClick={() => { setMixerOpen((open) => !open); recordDebugAction('ミキサーボタン（プロフィール横・トグル）'); }}
-								data-flx="app.user-area.user-area-inner.studio-mixer-button"
-							>
-								<svg className={styles.controlIcon} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><line x1="6" y1="3" x2="6" y2="21"/><line x1="12" y1="3" x2="12" y2="21"/><line x1="18" y1="3" x2="18" y2="21"/><rect x="3.5" y="7" width="5" height="3" rx="1" fill="currentColor" stroke="none"/><rect x="9.5" y="13" width="5" height="3" rx="1" fill="currentColor" stroke="none"/><rect x="15.5" y="5" width="5" height="3" rx="1" fill="currentColor" stroke="none"/></svg>
-							</button>
-						</Tooltip>
 						<Tooltip text={() => `PTT有効/無効切替（現在${pttEnabled ? '有効・右Ctrlで送信' : '無効'}）`} data-flx="app.user-area.user-area-inner.tooltip.ptt">
 							<FocusRing offset={-2} focusTarget={micButtonRef} ringTarget={micRingRef} data-flx="app.user-area.user-area-inner.focus-ring.ptt">
 								<div ref={micRingRef} data-flx="app.user-area.user-area-inner.div.ptt">
@@ -405,6 +392,19 @@ const UserAreaInner = observer(
 									</button>
 								</div>
 							</FocusRing>
+						</Tooltip>
+						<Tooltip text={() => 'ミキサー'} data-flx="app.user-area.user-area-inner.tooltip.mixer">
+							<button
+								type="button"
+								aria-label="ミキサー"
+								aria-pressed={mixerOpen}
+								title="ミキサー"
+								className={clsx(styles.controlButton, mixerOpen && styles.contextMenuHover)}
+								onClick={() => { setMixerOpen((open) => !open); recordDebugAction('ミキサーボタン（プロフィール横・トグル）'); }}
+								data-flx="app.user-area.user-area-inner.studio-mixer-button"
+							>
+								<svg className={styles.controlIcon} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><line x1="6" y1="3" x2="6" y2="21"/><line x1="12" y1="3" x2="12" y2="21"/><line x1="18" y1="3" x2="18" y2="21"/><rect x="3.5" y="7" width="5" height="3" rx="1" fill="currentColor" stroke="none"/><rect x="9.5" y="13" width="5" height="3" rx="1" fill="currentColor" stroke="none"/><rect x="15.5" y="5" width="5" height="3" rx="1" fill="currentColor" stroke="none"/></svg>
+							</button>
 						</Tooltip>
 						<Tooltip
 							text={() => (
@@ -503,7 +503,7 @@ const UserAreaInner = observer(
 					<DiscordMode
 						onClose={() => setDiscordModeOpen(false)}
 						onOpenSettings={() => openStudioSettingsModal('discord_settings')}
-						onOpenMixer={() => setMixerOpen(true)}
+						onOpenMixer={() => setMixerOpen((open) => !open)}
 						data-flx="app.user-area.discord-mode"
 					/>
 				)}
@@ -551,13 +551,14 @@ const MobileStudioEntries = observer(() => {
 			>
 				<button
 					type="button"
-					aria-label="ミキサー"
-					aria-pressed={mixerOpen}
-					style={buttonStyle(mixerOpen)}
-					onClick={() => { setMixerOpen((open) => !open); recordDebugAction('モバイル: ミキサーボタン（トグル）'); }}
-					data-flx="app.user-area.mobile-studio-entries.mixer"
+					aria-label="PTT有効/無効切替"
+					aria-pressed={pttEnabled}
+					style={buttonStyle(pttEnabled)}
+					onClick={() => { Keybind.toggleTransmitMode(); recordDebugAction('モバイル: PTT有効/無効切替'); }}
+					data-flx="app.user-area.mobile-studio-entries.ptt"
 				>
-					<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><line x1="6" y1="3" x2="6" y2="21"/><line x1="12" y1="3" x2="12" y2="21"/><line x1="18" y1="3" x2="18" y2="21"/></svg>
+					<PttFingerIcon data-flx="app.user-area.mobile-studio-entries.ptt-icon" />
+
 				</button>
 				<button
 					type="button"
@@ -571,14 +572,13 @@ const MobileStudioEntries = observer(() => {
 				</button>
 				<button
 					type="button"
-					aria-label="PTT有効/無効切替"
-					aria-pressed={pttEnabled}
-					style={buttonStyle(pttEnabled)}
-					onClick={() => { Keybind.toggleTransmitMode(); recordDebugAction('モバイル: PTT有効/無効切替'); }}
-					data-flx="app.user-area.mobile-studio-entries.ptt"
+					aria-label="ミキサー"
+					aria-pressed={mixerOpen}
+					style={buttonStyle(mixerOpen)}
+					onClick={() => { setMixerOpen((open) => !open); recordDebugAction('モバイル: ミキサーボタン（トグル）'); }}
+					data-flx="app.user-area.mobile-studio-entries.mixer"
 				>
-					<PttFingerIcon data-flx="app.user-area.mobile-studio-entries.ptt-icon" />
-
+					<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><line x1="6" y1="3" x2="6" y2="21"/><line x1="12" y1="3" x2="12" y2="21"/><line x1="18" y1="3" x2="18" y2="21"/></svg>
 				</button>
 			</nav>
 			{mixerOpen && <StudioMixerOverlay onClose={() => setMixerOpen(false)} data-flx="app.user-area.mobile-mixer-overlay" />}
@@ -586,7 +586,7 @@ const MobileStudioEntries = observer(() => {
 				<DiscordMode
 					onClose={() => setDiscordModeOpen(false)}
 					onOpenSettings={() => openStudioSettingsModal('discord_settings')}
-						onOpenMixer={() => setMixerOpen(true)}
+						onOpenMixer={() => setMixerOpen((open) => !open)}
 					data-flx="app.user-area.mobile-discord-mode"
 				/>
 			)}

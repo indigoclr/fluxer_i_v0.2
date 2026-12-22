@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import assert from 'node:assert/strict';
-import VoiceDevicePermissionState from '@app/features/voice/engine/VoiceDevicePermissionState';
 import VoiceSettings from '@app/features/voice/state/VoiceSettings';
 import {getActiveInputDeviceLabel} from '@app/features/voice/utils/VoiceProcessingProfile';
 
@@ -15,11 +14,12 @@ export interface VoiceEngineV2AppAudioSettingsSnapshot {
 
 function resolveEffectiveInputDeviceId(): string {
 	const requested = VoiceSettings.getInputDeviceId();
-	const {inputDevices} = VoiceDevicePermissionState.getState();
 	assert.equal(typeof requested, 'string', 'audio settings requested input device id must be a string');
-	if (inputDevices.length === 0) return requested;
-	if (inputDevices.some((device) => device.deviceId === requested)) return requested;
-	return inputDevices[0]?.deviceId ?? requested;
+	// Effective is the requested device itself: substituting the first
+	// enumerated device when the selection is missing from a stale
+	// list silently captured the Windows default instead of the
+	// selected SPDIF/ADAT input (io build35).
+	return requested;
 }
 
 function assertAudioSettingsSnapshot(snapshot: VoiceEngineV2AppAudioSettingsSnapshot, name: string): void {

@@ -2192,6 +2192,9 @@ importers:
       '@fluxer/webauthn':
         specifier: file:./native/webauthn
         version: file:fluxer_desktop/native/webauthn
+      '@fluxer/win-asio-input':
+        specifier: file:./native/win-asio-input
+        version: file:fluxer_desktop/native/win-asio-input
       '@fluxer/win-clipboard':
         specifier: file:./native/win-clipboard
         version: file:fluxer_desktop/native/win-clipboard
@@ -4700,6 +4703,11 @@ packages:
   '@fluxer/webauthn@file:fluxer_desktop/native/webauthn':
     resolution: {directory: fluxer_desktop/native/webauthn, type: directory}
     cpu: [x64, arm64]
+
+  '@fluxer/win-asio-input@file:fluxer_desktop/native/win-asio-input':
+    resolution: {directory: fluxer_desktop/native/win-asio-input, type: directory}
+    cpu: [x64, arm64]
+    os: [win32]
 
   '@fluxer/win-clipboard@file:fluxer_desktop/native/win-clipboard':
     resolution: {directory: fluxer_desktop/native/win-clipboard, type: directory}
@@ -14425,6 +14433,9 @@ snapshots:
     optional: true
 
   '@fluxer/webauthn@file:fluxer_desktop/native/webauthn':
+    optional: true
+
+  '@fluxer/win-asio-input@file:fluxer_desktop/native/win-asio-input':
     optional: true
 
   '@fluxer/win-clipboard@file:fluxer_desktop/native/win-clipboard':

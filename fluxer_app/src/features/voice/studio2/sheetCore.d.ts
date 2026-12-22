@@ -48,3 +48,5 @@ export interface SharedStore<T> {
 	subscribe(listener: () => void): () => void;
 }
 export function createSharedStore<T>(initial: T, onChange?: (next: T) => void): SharedStore<T>;
+export function fixedMonoSourceForDeviceId(deviceId: string | null | undefined): string;
+export function deviceIdForFixedMonoSource(source: string | null | undefined): string | null;

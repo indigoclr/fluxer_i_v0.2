@@ -40,8 +40,10 @@ interface Vst3HostModule {
 		channels: number;
 		sampleRate: number;
 		maxBlockSize: number;
-		componentState?: string | null;
-		controllerState?: string | null;
+		// Absent state is omitted (undefined), never null: the native
+		// host's Option<String> fields reject JS null.
+		componentState?: string;
+		controllerState?: string;
 	}) => {
 		instanceId: number;
 		name: string;
@@ -210,6 +212,10 @@ export function registerVst3ScanHandlers(): void {
 				controllerState?: string | null;
 			},
 		) => {
+			// Normalize at the IPC boundary: only non-empty state
+			// strings cross into the native host; null/undefined/
+			// empty become an omitted field (io build35: Nullが
+			// Rust String変換で失敗し全VST挿入が接続エラー化).
 			if (typeof args?.path !== 'string' || !/^[0-9A-Fa-f]{32}$/.test(args?.classId ?? '')) {
 				throw new Error('VSTプラグインのパス／クラスIDが不正です');
 			}
@@ -220,8 +226,8 @@ export function registerVst3ScanHandlers(): void {
 				channels: args.channels === 1 ? 1 : 2,
 				sampleRate: typeof args.sampleRate === 'number' && args.sampleRate >= 8000 && args.sampleRate <= 384000 ? args.sampleRate : 48000,
 				maxBlockSize: 4096,
-				componentState: args.componentState ?? null,
-				controllerState: args.controllerState ?? null,
+				componentState: typeof args.componentState === 'string' && args.componentState ? args.componentState : undefined,
+				controllerState: typeof args.controllerState === 'string' && args.controllerState ? args.controllerState : undefined,
 			});
 		},
 	);

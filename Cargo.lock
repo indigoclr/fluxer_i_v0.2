@@ -2773,6 +2773,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "fluxer_win_asio_input"
+version = "0.0.0"
+dependencies = [
+ "napi",
+ "napi-build",
+ "napi-derive",
+]
+
+[[package]]
 name = "fluxer_win_clipboard"
 version = "0.0.0"
 dependencies = [

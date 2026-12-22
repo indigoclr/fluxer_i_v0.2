@@ -24,6 +24,8 @@ import VoiceSettings from '@app/features/voice/state/VoiceSettings';
 import {captureAppAudioStream, captureSystemAudioStream} from '@app/features/voice/utils/AppAudioCapture';
 import {SafetyValve, sampleRateGuard} from './core.mjs';
 import {recordDebugAction} from './debugLogger';
+import {parseAsioSource} from './callUiCore.mjs';
+import {fixedMonoSourceForDeviceId} from './sheetCore.mjs';
 
 export interface EngineTrackConfig {
 	id: string;
@@ -382,14 +384,21 @@ export function resolveMicPreampPercent(kind: EngineTrackConfig['kind'], saved: 
 	if (kind === 'bus' || kind === 'master') return 100;
 	return kind === 'fixed-mono' ? clamp(inputVolume) : clamp(saved);
 }
-export function stripMicPreampForSave<T extends {id: string; inputPreampPercent?: number}>(
-	tracks: Array<T>,
-): Array<Omit<T, 'inputPreampPercent'> | T> {
+export function stripMicPreampForSave<
+	T extends {id: string; inputPreampPercent?: number; inputSource?: string},
+>(tracks: Array<T>): Array<Omit<T, 'inputPreampPercent' | 'inputSource'> | T> {
 	return tracks.map((t) => {
 		// Only extra-stereo owns a stored preamp. Fixed-mono mirrors
 		// VoiceSettings; Bus/Master have none.
 		if (t.id === 'extra-stereo') return t;
 		const {inputPreampPercent, ...rest} = t;
+		// Fixed-mono input device is owned by VoiceSettings
+		// inputDeviceId (io build35): never store a second copy in
+		// the profile, or mixer and Fluxer settings drift apart.
+		if (t.id === 'fixed-mono') {
+			const {inputSource, ...withoutSource} = rest;
+			return withoutSource;
+		}
 		return rest;
 	});
 }
@@ -610,14 +619,19 @@ export function sanitizeSavedTrack(
 		const v = bool(saved[key]);
 		if (v !== undefined) out[key] = v;
 	}
-	if (typeof saved.inputSource === 'string') {
+	// Fixed-mono inputSource is not read back: VoiceSettings
+	// inputDeviceId is the single owner (io build35).
+	if (typeof saved.inputSource === 'string' && fallback.kind !== 'fixed-mono') {
 		// An empty device id (pre-permission enumeration) can never
 		// connect; a saved one must not orphan the track input.
 		// default/communications aliases are the default mic itself
 		// and dedupe removes them from the list, so normalize the
 		// fixed track back to the default-mic label.
-		const dev = /^device:(audioinput|audiooutput):(.*)$/.exec(saved.inputSource);
+		const dev = /^device:(audioinput|audiooutput|asio):(.*)$/.exec(saved.inputSource);
 		if (!dev) out.inputSource = saved.inputSource;
+		// ASIO sources restore only on the extra-stereo track they belong
+		// to; a stray saved ASIO source on bus/master never resurrects.
+		else if (dev[1] === 'asio' && fallback.kind !== 'extra-stereo') { /* dropped */ }
 		else if (dev[2] !== '') {
 			out.inputSource =
 				fallback.kind === 'fixed-mono' && dev[1] === 'audioinput' &&
@@ -637,6 +651,9 @@ export function loadStudioTrackConfigs(): Array<EngineTrackConfig> {
 	const defaults = defaultStudioTrackConfigs().map((t) => ({
 		...t,
 		inputPreampPercent: resolveMicPreampPercent(t.kind, t.inputPreampPercent, VoiceSettings.getInputVolume()),
+		...(t.kind === 'fixed-mono'
+			? {inputSource: fixedMonoSourceForDeviceId(VoiceSettings.getInputDeviceId())}
+			: {}),
 	}));
 	try {
 		const parsed = loadStudioProfile() as {tracks?: unknown};
@@ -655,6 +672,9 @@ export function loadStudioTrackConfigs(): Array<EngineTrackConfig> {
 				id: fallback.id,
 				kind: fallback.kind,
 				inputPreampPercent: resolveMicPreampPercent(fallback.kind, savedClean.inputPreampPercent, VoiceSettings.getInputVolume()),
+				...(fallback.kind === 'fixed-mono'
+					? {inputSource: fixedMonoSourceForDeviceId(VoiceSettings.getInputDeviceId())}
+					: {}),
 				inserts: fallback.inserts.map((slot, i) => {
 					const s = Array.isArray(saved.inserts) ? saved.inserts[i] : undefined;
 					if (!s || typeof s !== 'object' || typeof s.plugin !== 'string') return slot;
@@ -1184,8 +1204,13 @@ export class StudioMixerGraph {
 				classId: slot.vstClassId!,
 				channels: runtime.channels,
 				sampleRate: this.ctx.sampleRate,
-				componentState: slot.vstState?.componentState ?? null,
-				controllerState: slot.vstState?.controllerState ?? null,
+				// Omit absent state instead of sending null: the native
+				// host's Option<String> fields reject JS null (String
+				// conversion failure), which made every first insert
+				// fail as a host connection error before any plugin
+				// code ran. Saved state strings pass through unchanged.
+				componentState: slot.vstState?.componentState ?? undefined,
+				controllerState: slot.vstState?.controllerState ?? undefined,
 			});
 			if (this.vstInserts.get(key) !== runtime) {
 				void api.vstDispose?.({instanceId: info.instanceId});
@@ -1736,6 +1761,27 @@ export interface InputSourceState {
 	reason: string | null;
 }
 
+interface AsioInputSession {
+	sessionId: number;
+	driverId: string;
+	driverName: string;
+	destination: MediaStreamAudioDestinationNode;
+	unsubscribeFrame: () => void;
+	unsubscribeError: () => void;
+	// Jitter-absorption scheduling cursor (context time of the next
+	// frame start) and the not-yet-ended buffer sources, so a resync
+	// can drop queued audio instead of letting latency grow unbounded.
+	cursor: number;
+	scheduled: Array<{source: AudioBufferSourceNode; startAt: number}>;
+	stopped: boolean;
+}
+
+// ASIO frames arrive ~every 10ms over IPC; schedule them a fixed
+// jitter buffer ahead and resync (drop the queue) past the latency
+// cap, so a stalled renderer never accumulates seconds of delay.
+const ASIO_JITTER_TARGET_SEC = 0.04;
+const ASIO_MAX_LATENCY_SEC = 0.25;
+
 class StudioEngineFacade {
 	private previewLease: VoiceInputContextLease | null = null;
 	private previewGraph: StudioMixerGraph | null = null;
@@ -1752,6 +1798,60 @@ class StudioEngineFacade {
 	private safetyForwardUnsubscribe: (() => void) | null = null;
 	private desiredInputSources = new Map<string, string>();
 	private inputConnectGenerations = new Map<string, number>();
+	// Fixed-mono device single owner: VoiceSettings inputDeviceId
+	// (io build35). The mixer IN selector writes that setting; the
+	// Fluxer audio settings write the same setting; this subscription
+	// is the one place the preview capture follows it. During a call
+	// the voice processor owns the capture and switches on the same
+	// setting, so no second capture is started here.
+	// ASIO input sessions (extra-stereo only): native session + frame
+	// subscriptions + scheduling destination, owned per track exactly
+	// like inputStreams. stopInputStream is the single teardown, so
+	// switching source / ─ / app-audio / panel close all stop the
+	// native session and unsubscribe (no leaked driver, no double start).
+	private asioInputs = new Map<string, AsioInputSession>();
+	private asioPendingConnects = new Map<string, {source: string; promise: Promise<void>}>();
+	private lastFixedDeviceId: string | null = null;
+	private attachedFixedSource: string | null = null;
+
+	constructor() {
+		this.lastFixedDeviceId = VoiceSettings.getInputDeviceId();
+		this.desiredInputSources.set(
+			'fixed-mono',
+			fixedMonoSourceForDeviceId(this.lastFixedDeviceId),
+		);
+		VoiceSettings.subscribe(() => {
+			const deviceId = VoiceSettings.getInputDeviceId();
+			if (deviceId === this.lastFixedDeviceId) return;
+			this.lastFixedDeviceId = deviceId;
+			const source = fixedMonoSourceForDeviceId(deviceId);
+			this.desiredInputSources.set('fixed-mono', source);
+			recordDebugAction(`固定入力デバイス変更: ${source}`);
+			// Preview only: publish capture is processor-owned and
+			// already switches via the voice engine settings sync.
+			if (this.previewGraph && getLiveStudioMixer()?.mode !== 'publish') {
+				void this.connectInputDevice('fixed-mono', source).catch((e: unknown) => {
+					this.lastError = `入力デバイス接続失敗: ${e instanceof Error ? e.message : String(e)}`;
+				});
+			}
+		});
+	}
+
+	// Capture constraints for the fixed mic: the VoiceSettings device
+	// is honoured exactly; 'default' keeps the OS default endpoint.
+	private fixedMicConstraints(): MediaTrackConstraints {
+		const deviceId = VoiceSettings.getInputDeviceId();
+		return {
+			channelCount: 1,
+			sampleRate: 48000,
+			echoCancellation: false,
+			noiseSuppression: false,
+			autoGainControl: false,
+			...(deviceId && deviceId !== 'default' && deviceId !== 'communications'
+				? {deviceId: {exact: deviceId}}
+				: {}),
+		};
+	}
 	// Discord voice consumes Master OUT PCM outside the panel; while
 	// active the preview graph must survive panel unmount.
 	private externalMasterConsumer = false;
@@ -1825,6 +1925,10 @@ class StudioEngineFacade {
 	async ensurePreview(configs: Array<EngineTrackConfig>): Promise<void> {
 		this.lastError = null;
 		this.lastConfigs = configs;
+		this.desiredInputSources.set(
+			'fixed-mono',
+			fixedMonoSourceForDeviceId(VoiceSettings.getInputDeviceId()),
+		);
 		const live = getLiveStudioMixer();
 		if (live && live.mode === 'publish') {
 			// 通話中: Master OUTは既にpublish経路内。別捕捉・別contextは作らない。
@@ -1836,6 +1940,12 @@ class StudioEngineFacade {
 		if (this.previewGraph) {
 			// Idempotent: a second ensurePreview reuses the one preview
 			// graph/lease/mic instead of stacking orphans.
+			const desiredFixed = this.desiredInputSources.get('fixed-mono');
+			if (desiredFixed && this.attachedFixedSource !== desiredFixed) {
+				void this.connectInputDevice('fixed-mono', desiredFixed).catch((e: unknown) => {
+					this.lastError = `入力デバイス接続失敗: ${e instanceof Error ? e.message : String(e)}`;
+				});
+			}
 			this.previewGraph.applyConfigs(configs);
 			this.syncPreviewMonitor(configs);
 			this.syncInputStreamsToLiveGraph();
@@ -1863,13 +1973,12 @@ class StudioEngineFacade {
 		// Fixed-mono mic is owned by inputStreams (single owner): a
 		// later device switch stops this capture instead of summing.
 		// A desired device source replaces the default mic entirely.
-		const desiredFixed =
-			this.desiredInputSources.get('fixed-mono') ??
-			configs.find((c) => c.kind === 'fixed-mono')?.inputSource;
+		const desiredFixed = fixedMonoSourceForDeviceId(VoiceSettings.getInputDeviceId());
+		this.desiredInputSources.set('fixed-mono', desiredFixed);
 		if (!desiredFixed?.startsWith('device:') && !this.inputStreams.has('fixed-mono')) {
 			try {
 				const mic = await navigator.mediaDevices.getUserMedia({
-					audio: {channelCount: 1, sampleRate: 48000, echoCancellation: false, noiseSuppression: false, autoGainControl: false},
+					audio: this.fixedMicConstraints(),
 				});
 				// Call joined while the mic was pending: the preview
 				// graph is gone and attaching would double the
@@ -1890,18 +1999,12 @@ class StudioEngineFacade {
 				try {
 					await this.connectInputDevice(cfg.kind, desired);
 				} catch (e) {
-					this.lastError = `入力デバイス接続失敗: ${e instanceof Error ? e.message : String(e)}`;
-					// A gone/expired saved device must not leave the mic
-					// track silent: fall back to the default mic and
-					// surface the failure above (never silent).
-					if (cfg.kind === 'fixed-mono' && !this.inputStreams.has('fixed-mono')) {
-						try {
-							const mic = await navigator.mediaDevices.getUserMedia({
-								audio: {channelCount: 1, sampleRate: 48000, echoCancellation: false, noiseSuppression: false, autoGainControl: false},
-							});
-							this.attachInputStream('fixed-mono', mic);
-						} catch { /* lastError already names the device failure */ }
-					}
+					// No fallback to the Windows default device: capturing
+					// a different device than selected (SPDIF/ADAT chosen,
+					// default captured) is the build35 NG itself. The
+					// failure is named and panel re-display retries.
+					this.lastError = `入力デバイス接続失敗（既定デバイスへは切り替えません）: ${e instanceof Error ? e.message : String(e)}`;
+					recordDebugAction(`固定入力接続失敗・既定フォールバックなし: ${desired}`);
 				}
 			}
 		}
@@ -1930,6 +2033,8 @@ class StudioEngineFacade {
 
 	// 追加入力へアプリ音声(画面共有の音声トラック)を接続する
 	private stopInputStream(trackId: string): void {
+		this.stopAsioInput(trackId);
+		if (trackId === 'fixed-mono') this.attachedFixedSource = null;
 		const existing = this.inputStreams.get(trackId);
 		if (!existing) return;
 		try { existing.source.disconnect(); } catch { /* already disconnected */ }
@@ -1940,6 +2045,33 @@ class StudioEngineFacade {
 	private attachInputStream(trackId: string, stream: MediaStream, origin: 'app-audio' | 'other' = 'other'): void {
 		const live = getLiveStudioMixer();
 		if (!live || (trackId === 'fixed-mono' && live.mode === 'publish')) { for (const t of stream.getTracks()) t.stop(); return; }
+		if (trackId === 'fixed-mono') {
+			// Name the actually captured device in the debug log and
+			// verify it against the single-owner selection: exact
+			// deviceId in, getSettings().deviceId + label out. A
+			// substituted (Windows default) capture is rejected, never
+			// silently used (io build35 SPDIF/ADAT未反映).
+			const expectedId = VoiceSettings.getInputDeviceId();
+			const audioTrack = stream.getAudioTracks()[0];
+			const actualId = audioTrack?.getSettings?.().deviceId;
+			const label = audioTrack?.label || '不明';
+			recordDebugAction(
+				`固定入力捕捉実デバイス: label=${label} deviceId=${actualId || '不明'} 要求deviceId=${expectedId}`,
+			);
+			if (
+				expectedId &&
+				expectedId !== 'default' &&
+				expectedId !== 'communications' &&
+				actualId &&
+				actualId !== expectedId
+			) {
+				for (const t of stream.getTracks()) t.stop();
+				this.stopInputStream('fixed-mono');
+				throw new Error(
+					`固定入力デバイス不一致: 要求deviceId=${expectedId} 実際=${label} (${actualId})。既定デバイスへは切り替えません`,
+				);
+			}
+		}
 		// Switching devices replaces the old capture instead of stacking it.
 		this.stopInputStream(trackId);
 		// Never stop the video track of an app/system capture here: the
@@ -1949,6 +2081,12 @@ class StudioEngineFacade {
 		const source = live.graph.context.createMediaStreamSource(stream);
 		source.connect(live.graph.inputNode(trackId));
 		this.inputStreams.set(trackId, {stream, source, attachedGraph: live.graph, origin});
+		if (trackId === 'fixed-mono') {
+			this.attachedFixedSource =
+				this.desiredInputSources.get('fixed-mono') ??
+				fixedMonoSourceForDeviceId(VoiceSettings.getInputDeviceId());
+			recordDebugAction(`固定入力接続: ${this.attachedFixedSource}`);
+		}
 	}
 
 	// A stream connected to the preview graph must follow the mixer when
@@ -1979,6 +2117,12 @@ class StudioEngineFacade {
 	async connectAppAudio(sourceId?: string | null): Promise<void> {
 		const live = getLiveStudioMixer();
 		if (!live) throw new Error('ミキサープレビュー/通話グラフがありません');
+		// A pending ASIO/device connect for the extra track must not
+		// attach over the app audio chosen after it.
+		this.inputConnectGenerations.set(
+			'extra-stereo',
+			(this.inputConnectGenerations.get('extra-stereo') ?? 0) + 1,
+		);
 		const generation = ++this.appAudioConnectGeneration;
 		try {
 			const stream = await captureAppAudioStream(sourceId);
@@ -2013,9 +2157,222 @@ class StudioEngineFacade {
 	// audio and is left alone.
 	disconnectAppAudio(): void {
 		this.appAudioConnectGeneration++;
+		this.inputConnectGenerations.set(
+			'extra-stereo',
+			(this.inputConnectGenerations.get('extra-stereo') ?? 0) + 1,
+		);
 		if (this.inputStreams.get('extra-stereo')?.origin === 'app-audio') {
 			this.stopInputStream('extra-stereo');
 		}
+	}
+
+	// ASIO teardown, called from stopInputStream (the single input
+	// owner): unsubscribe first so no frame schedules into a dead
+	// destination, drop queued buffer sources, then stop the native
+	// session. Fire-and-forget with a named debug record on failure;
+	// the local session is gone either way and never double-starts.
+	private stopAsioInput(trackId: string): void {
+		const session = this.asioInputs.get(trackId);
+		if (!session) return;
+		this.asioInputs.delete(trackId);
+		session.stopped = true;
+		session.unsubscribeFrame();
+		session.unsubscribeError();
+		for (const queued of session.scheduled) {
+			try { queued.source.stop(); } catch { /* already ended */ }
+			try { queued.source.disconnect(); } catch { /* already disconnected */ }
+		}
+		session.scheduled = [];
+		try { session.destination.disconnect(); } catch { /* no outputs */ }
+		recordDebugAction(`ASIO入力停止: driver=${session.driverName} driverId=${session.driverId}`);
+		void getElectronAPI()
+			?.stopAsioInput?.({sessionId: session.sessionId})
+			.catch((e: unknown) => {
+				recordDebugAction(
+					`ASIO入力停止失敗: driver=${session.driverName} ${e instanceof Error ? e.message : String(e)}`,
+				);
+			});
+	}
+
+	// One ASIO frame (~10ms interleaved Float32 stereo at 48kHz) into
+	// the session destination. The cursor keeps a fixed jitter buffer
+	// ahead of the context clock; underrun or latency past the cap
+	// resyncs by dropping queued sources instead of drifting.
+	private scheduleAsioFrame(
+		session: AsioInputSession,
+		frame: {sessionId: number; sampleRate: 48000; channels: 2; samples: ArrayBuffer},
+	): void {
+		if (session.stopped || frame.sessionId !== session.sessionId) return;
+		if (frame.sampleRate !== 48000 || frame.channels !== 2) return;
+		if (!frame.samples || frame.samples.byteLength % 4 !== 0) return;
+		const interleaved = new Float32Array(frame.samples);
+		const frames = Math.floor(interleaved.length / 2);
+		if (frames <= 0) return;
+		const ctx = session.destination.context;
+		const buffer = ctx.createBuffer(2, frames, 48000);
+		const left = buffer.getChannelData(0);
+		const right = buffer.getChannelData(1);
+		for (let i = 0; i < frames; i++) {
+			left[i] = interleaved[i * 2];
+			right[i] = interleaved[i * 2 + 1];
+		}
+		const now = ctx.currentTime;
+		if (session.cursor < now + 0.01 || session.cursor > now + ASIO_MAX_LATENCY_SEC) {
+			for (const queued of session.scheduled) {
+				if (queued.startAt > now) {
+					try { queued.source.stop(); } catch { /* already ended */ }
+					try { queued.source.disconnect(); } catch { /* already disconnected */ }
+				}
+			}
+			session.scheduled = session.scheduled.filter((queued) => queued.startAt <= now);
+			session.cursor = now + ASIO_JITTER_TARGET_SEC;
+		}
+		const source = ctx.createBufferSource();
+		source.buffer = buffer;
+		source.connect(session.destination);
+		const startAt = session.cursor;
+		source.start(startAt);
+		session.cursor = startAt + frames / 48000;
+		const entry = {source, startAt};
+		session.scheduled.push(entry);
+		source.onended = () => {
+			const index = session.scheduled.indexOf(entry);
+			if (index >= 0) session.scheduled.splice(index, 1);
+			try { source.disconnect(); } catch { /* already disconnected */ }
+		};
+	}
+
+	private async joinAsioConnect(source: string, driverId: string, stale: () => boolean): Promise<void> {
+		const promise = this.connectAsioInput(source, driverId, stale);
+		this.asioPendingConnects.set('extra-stereo', {source, promise});
+		try {
+			await promise;
+		} finally {
+			if (this.asioPendingConnects.get('extra-stereo')?.promise === promise) {
+				this.asioPendingConnects.delete('extra-stereo');
+			}
+		}
+	}
+
+	// ASIO extra input: start the native session, feed its frames
+	// through a MediaStreamDestination into the same attachInputStream
+	// single entrance every other source uses (single chain, no second
+	// publish path). Failure is a named error; there is deliberately
+	// no getUserMedia/default-device fallback (capturing a different
+	// device than selected is the build35 NG itself).
+	private async connectAsioInput(
+		source: string,
+		driverId: string,
+		stale: () => boolean,
+	): Promise<void> {
+		const trackId = 'extra-stereo';
+		const existing = this.asioInputs.get(trackId);
+		if (existing && existing.driverId === driverId && !existing.stopped) return;
+		const api = getElectronAPI();
+		if (!api?.startAsioInput || !api.onAsioInputFrame || !api.onAsioInputError || !api.stopAsioInput) {
+			throw new Error(
+				`ASIO入力を利用できません（ネイティブ部品がありません）: ${source}（既定デバイスへは切り替えません）`,
+			);
+		}
+		let started: Awaited<ReturnType<NonNullable<typeof api.startAsioInput>>>;
+		try {
+			started = await api.startAsioInput({driverId});
+		} catch (e) {
+			throw new Error(
+				`ASIO入力接続失敗（driverId=${driverId}）: ${e instanceof Error ? e.message : String(e)}（既定デバイスへは切り替えません）`,
+			);
+		}
+		const stopNative = () => {
+			void api.stopAsioInput?.({sessionId: started.sessionId}).catch(() => {});
+		};
+		if (stale()) {
+			// A newer selection won while the driver was opening: stop
+			// this session immediately, never attach it.
+			stopNative();
+			return;
+		}
+		if (
+			!started ||
+			typeof started.sessionId !== 'number' ||
+			started.sampleRate !== 48000 ||
+			started.channels !== 2
+		) {
+			stopNative();
+			throw new Error(
+				`ASIO入力接続失敗（driverId=${driverId}）: 48kHzステレオ契約を満たしません（既定デバイスへは切り替えません）`,
+			);
+		}
+		const live = getLiveStudioMixer();
+		if (!live) {
+			// Selection is remembered in desiredInputSources; the next
+			// ensurePreview reapplies it. Do not leak a native session
+			// with no graph to feed.
+			stopNative();
+			return;
+		}
+		const destination = live.graph.context.createMediaStreamDestination();
+		destination.channelCount = 2;
+		destination.channelCountMode = 'explicit';
+		destination.channelInterpretation = 'speakers';
+		const session: AsioInputSession = {
+			sessionId: started.sessionId,
+			driverId,
+			driverName: started.driverName || driverId,
+			destination,
+			unsubscribeFrame: () => {},
+			unsubscribeError: () => {},
+			cursor: 0,
+			scheduled: [],
+			stopped: false,
+		};
+		session.unsubscribeFrame = api.onAsioInputFrame((frame) => {
+			this.scheduleAsioFrame(session, frame);
+		});
+		session.unsubscribeError = api.onAsioInputError((error) => {
+			if (error.sessionId !== session.sessionId || session.stopped) return;
+			this.lastError =
+				`ASIO入力エラー（${session.driverName}）: ${error.message}（既定デバイスへは切り替えません）`;
+			recordDebugAction(`ASIO入力エラー: driver=${session.driverName} ${error.message}`);
+			if (this.asioInputs.get(trackId) === session) {
+				this.stopInputStream(trackId);
+			} else {
+				// Error raced the attach below: tear down directly so
+				// no dead session is registered as connected.
+				session.stopped = true;
+				session.unsubscribeFrame();
+				session.unsubscribeError();
+				stopNative();
+			}
+		});
+		try {
+			// attachInputStream stops the previous source (including a
+			// previous ASIO session) under the single-owner rule; this
+			// session registers only after that teardown has run.
+			this.attachInputStream(trackId, destination.stream);
+		} catch (e) {
+			session.stopped = true;
+			session.unsubscribeFrame();
+			session.unsubscribeError();
+			stopNative();
+			throw e;
+		}
+		if (session.stopped || !this.inputStreams.has(trackId)) {
+			session.stopped = true;
+			session.unsubscribeFrame();
+			session.unsubscribeError();
+			stopNative();
+			this.stopInputStream(trackId);
+			throw new Error(
+				this.lastError ??
+					`ASIO入力接続失敗（${session.driverName}）: 入力へ接続できませんでした（既定デバイスへは切り替えません）`,
+			);
+		}
+		this.asioInputs.set(trackId, session);
+		recordDebugAction(
+			`ASIO入力捕捉実ドライバ: driver=${session.driverName} driverId=${driverId} ` +
+				`channels=${started.inputChannelNames?.join(', ') || '不明'} ` +
+				`sampleRate=48000 nativeSampleRate=${started.nativeSampleRate} bufferSize=${started.bufferSize}`,
+		);
 	}
 
 	// IN selector device wiring: device:audioinput:<id> captures that input
@@ -2023,6 +2380,14 @@ class StudioEngineFacade {
 	// output via the display-media loopback picker. App-audio label keeps
 	// the existing connectAppAudio path.
 	async connectInputDevice(kind: EngineTrackConfig['kind'], source: string): Promise<void> {
+		const asioDriverId = parseAsioSource(source);
+		if (asioDriverId !== null && kind !== 'extra-stereo') {
+			throw new Error(`ASIO入力は追加入力（extra-stereo）専用です: ${source}`);
+		}
+		// Same-driver re-select joins the in-flight connect (no double
+		// start, no generation bump marking it stale).
+		const pendingAsio = asioDriverId !== null ? this.asioPendingConnects.get('extra-stereo') : undefined;
+		if (pendingAsio?.source === source) return pendingAsio.promise;
 		// Generation guard (same shape as app-audio): a slow earlier
 		// connect must not replace a newer selection on completion.
 		const generation = (this.inputConnectGenerations.get(kind) ?? 0) + 1;
@@ -2032,6 +2397,14 @@ class StudioEngineFacade {
 		// reapplies it when the graph is built.
 		this.desiredInputSources.set(kind, source);
 		const live = getLiveStudioMixer();
+		if (kind === 'fixed-mono' && live?.mode === 'publish') {
+			// 通話中はprocessorが固定マイク捕捉を所有し、VoiceSettings
+			// inputDeviceId変更で捕捉を切り替える。ここで別捕捉を
+			// 作って即停止する旧経路が「ミキサーで変えても反映
+			// されない」実機NGの根だったため、捕捉は作らない。
+			recordDebugAction(`固定入力デバイス変更（通話中・processor切替）: ${source}`);
+			return;
+		}
 		if (source === '─') {
 			// 未選択: actually disconnect the track input (and cancel any
 			// pending app-audio pick so its late completion cannot attach).
@@ -2041,12 +2414,13 @@ class StudioEngineFacade {
 			return;
 		}
 		if (!live) return;
+		if (asioDriverId !== null) return this.joinAsioConnect(source, asioDriverId, stale);
 		if (source === 'アプリ音声（ステレオ）') return this.connectAppAudio();
 		if (kind === 'fixed-mono' && source === 'マイク（モノラル）') {
 			// Back to the default mic: replaces (stops) any device
 			// capture on the fixed track, single owner maintained.
 			const mic = await navigator.mediaDevices.getUserMedia({
-				audio: {channelCount: 1, sampleRate: 48000, echoCancellation: false, noiseSuppression: false, autoGainControl: false},
+				audio: this.fixedMicConstraints(),
 			});
 			if (stale()) { for (const t of mic.getTracks()) t.stop(); return; }
 			this.attachInputStream('fixed-mono', mic);
@@ -2127,7 +2501,12 @@ class StudioEngineFacade {
 	// shows no unconnected warning, io build32).
 	inputSourceState(trackId: string): InputSourceState {
 		const cfg = this.lastConfigs.find((c) => c.id === trackId);
-		const source = (cfg && this.desiredInputSources.get(cfg.kind)) ?? cfg?.inputSource ?? null;
+		// Fixed-mono source is proven by the single owner setting,
+		// never by a stale profile copy (io build35 入力源未証明).
+		const source =
+			trackId === 'fixed-mono'
+				? fixedMonoSourceForDeviceId(VoiceSettings.getInputDeviceId())
+				: ((cfg && this.desiredInputSources.get(cfg.kind)) ?? cfg?.inputSource ?? null);
 		if (this.inputStreams.has(trackId)) {
 			return {trackId, source, state: 'connected', reason: null};
 		}
