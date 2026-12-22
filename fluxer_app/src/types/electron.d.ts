@@ -263,7 +263,10 @@ interface DesktopLegacyHarvestAPI {
 
 export interface DiscordVoiceMemberState {
 	userId: string;
+	guildId?: string | null;
 	channelId: string | null;
+	selfVideo?: boolean;
+	selfStream?: boolean;
 	mute: boolean;
 	deaf: boolean;
 	selfMute: boolean;
@@ -328,6 +331,7 @@ export interface ElectronAPI {
 	vstDispose?(args: {instanceId: number}): Promise<boolean>;
 	discordApiRequest?(req: {path: string; method?: string; token: string; body?: string}): Promise<{status: number; body: unknown}>;
 	discordVoiceJoin?(args: {token: string; guildId: string; channelId: string; selfMute?: boolean; selfDeaf?: boolean}): Promise<DiscordVoiceState>;
+	discordVoiceConnectGateway?(args: {token: string; guildId?: string}): Promise<DiscordVoiceState>;
 	discordVoiceLeave?(): Promise<DiscordVoiceState>;
 	discordVoiceSetSelfState?(args: {selfMute?: boolean; selfDeaf?: boolean}): Promise<DiscordVoiceState>;
 	discordVoiceDisconnect?(): Promise<DiscordVoiceState>;

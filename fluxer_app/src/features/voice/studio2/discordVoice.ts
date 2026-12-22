@@ -3,6 +3,7 @@
 import {getElectronAPI} from '@app/features/ui/utils/NativeUtils';
 import type {DiscordVoiceState} from '@app/types/electron.d';
 import {recordDebugAction, recordDebugError} from './debugLogger';
+import {createJitterScheduler, type JitterScheduler} from './discordJitterCore.mjs';
 import {loadStudioTrackConfigs, studioEngine} from './engine';
 
 // Renderer side of Discord voice. The transport (bot gateway, voice
@@ -37,8 +38,13 @@ let current: DiscordVoiceState = idleState;
 const listeners = new Set<(state: DiscordVoiceState) => void>();
 let wired = false;
 let unsubscribePcm: (() => void) | null = null;
+let startAudioEndsPromise: Promise<void> | null = null;
+let audioEndsGeneration = 0;
+const scheduledSources = new Map<string, Set<AudioBufferSourceNode>>();
 let playbackCtx: AudioContext | null = null;
-const playbackNextTime = new Map<string, number>();
+// Per-user adaptive jitter buffer (discordJitterCore.mjs): scheduling
+// each frame 20ms out chopped on any arrival jitter over 20ms.
+const jitterSchedulers = new Map<string, JitterScheduler>();
 
 function emit(state: DiscordVoiceState): void {
 	current = state;
@@ -72,9 +78,13 @@ function wire(): void {
 }
 
 async function startAudioEnds(): Promise<void> {
-	// Master OUT must exist before frames can flow: build the preview
-	// graph from the saved profile when no Fluxer call is publishing.
+	// Single-flight: concurrent joins (double click / voice move) must
+	// never create a second Master OUT subscription (double TX frames).
+	if (startAudioEndsPromise) return startAudioEndsPromise;
+	const generation = ++audioEndsGeneration;
+	startAudioEndsPromise = (async () => {
 	await studioEngine.ensurePreview(loadStudioTrackConfigs());
+	if (generation !== audioEndsGeneration) return;
 	studioEngine.setExternalMasterConsumer(true);
 	if (!unsubscribePcm) {
 		unsubscribePcm = await studioEngine.subscribeMasterPcm((frame) => {
@@ -90,17 +100,26 @@ async function startAudioEnds(): Promise<void> {
 	}
 	if (!playbackCtx) playbackCtx = new AudioContext({sampleRate: 48000});
 	await playbackCtx.resume();
+	})().finally(() => { if (generation === audioEndsGeneration) startAudioEndsPromise = null; });
+	return startAudioEndsPromise;
 }
 
 function stopAudioEnds(): void {
+	audioEndsGeneration++;
+	startAudioEndsPromise = null;
+	for (const set of scheduledSources.values()) for (const src of set) { try { src.stop(); } catch {} }
+	scheduledSources.clear();
 	unsubscribePcm?.();
 	unsubscribePcm = null;
 	studioEngine.setExternalMasterConsumer(false);
-	playbackNextTime.clear();
+	jitterSchedulers.clear();
 }
 
 function playReceived(userId: string, buffer: ArrayBuffer): void {
-	if (current.selfDeaf) return;
+	if (current.selfDeaf) {
+		jitterSchedulers.get(userId)?.invalidate();
+		return;
+	}
 	if (!playbackCtx) playbackCtx = new AudioContext({sampleRate: 48000});
 	const ctx = playbackCtx;
 	void ctx.resume();
@@ -117,12 +136,22 @@ function playReceived(userId: string, buffer: ArrayBuffer): void {
 	const source = ctx.createBufferSource();
 	source.buffer = audio;
 	source.connect(ctx.destination);
-	const now = ctx.currentTime;
-	const startAt = Math.max(now + 0.02, playbackNextTime.get(userId) ?? 0);
-	// Resync instead of accumulating unbounded latency after a stall.
-	const scheduled = startAt - now > 0.5 ? now + 0.02 : startAt;
-	source.start(scheduled);
-	playbackNextTime.set(userId, scheduled + frames / 48000);
+	let scheduler = jitterSchedulers.get(userId);
+	if (!scheduler) {
+		scheduler = createJitterScheduler();
+		jitterSchedulers.set(userId, scheduler);
+	}
+	const decision = scheduler.schedule(ctx.currentTime, frames / 48000);
+	if (decision.resync) {
+		// Cancel already-scheduled sources or old queue overlaps new.
+		for (const src of scheduledSources.get(userId) ?? []) { try { src.stop(); } catch {} }
+		scheduledSources.delete(userId);
+	}
+	source.playbackRate.value = decision.rate;
+	if (!scheduledSources.has(userId)) scheduledSources.set(userId, new Set());
+	scheduledSources.get(userId)!.add(source);
+	source.onended = () => scheduledSources.get(userId)?.delete(source);
+	source.start(decision.startS);
 }
 
 export async function joinDiscordVoice(args: {
@@ -157,6 +186,12 @@ export async function joinDiscordVoice(args: {
 		recordDebugError('Discordボイス参加', e);
 		throw e;
 	}
+}
+
+export async function connectDiscordVoiceGateway(token: string, guildId?: string): Promise<void> {
+	wire();
+	const api = getElectronAPI();
+	if (api?.discordVoiceConnectGateway) emit(await api.discordVoiceConnectGateway({token, guildId}));
 }
 
 export async function leaveDiscordVoice(): Promise<void> {

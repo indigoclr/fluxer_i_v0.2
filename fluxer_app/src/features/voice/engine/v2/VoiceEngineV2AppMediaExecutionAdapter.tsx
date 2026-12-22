@@ -1576,6 +1576,12 @@ class VoiceEngineV2AppMediaExecutionAdapter extends Store {
 			} else {
 				continue;
 			}
+			// Never unmute the microphone while mixer processor is absent
+			// (rebuild window): that bypasses Master OUT (build34).
+			if (!target && publication.source === Track.Source.Microphone && !readVoiceInputProcessor(this.getLocalAudioTrack(room))) {
+				logger.warn('Microphone unmute held: mixer processor absent, staying muted until rebuilt', {reason});
+				continue;
+			}
 			const operation = target ? publication.mute() : publication.unmute();
 			operation.catch((error) =>
 				logger.error(target ? 'Failed to mute publication' : 'Failed to unmute publication', {
@@ -1592,6 +1598,10 @@ class VoiceEngineV2AppMediaExecutionAdapter extends Store {
 		const microphonePublications = getLocalMicrophonePublications(room.localParticipant);
 		if (!muted && microphonePublications.length === 0) {
 			logger.debug('No microphone publication exists while unmuting; syncing voice state without a local track.');
+			return true;
+		}
+		if (!muted && !readVoiceInputProcessor(this.getLocalAudioTrack(room))) {
+			logger.warn('Microphone unmute held: mixer processor absent, staying muted until rebuilt', {reason});
 			return true;
 		}
 		microphonePublications.forEach((publication) => {

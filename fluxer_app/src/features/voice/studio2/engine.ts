@@ -395,6 +395,8 @@ export function stripMicPreampForSave<T extends {id: string; inputPreampPercent?
 }
 // [mic-preamp-pure:end]
 
+// [tx-gain-pure:start] Pure TX gain rules: engine + add41 test execute
+// exactly this block (with [send-pure] above it).
 // ソロ: いずれかがソロなら、ソロでない非Masterは無音。ミュートは常に優先。
 export function effectiveAudible(
 	tracks: Array<EngineTrackConfig>,
@@ -411,50 +413,141 @@ export function effectiveAudible(
 }
 
 // Effective mic transmit gain (dB) of the visible chain with NO
-// inserts: inputVolume preamp -> fixed fader -> (Bus fader when routed
-// to Bus) -> Master fader. -Infinity when any stage mutes/off/solo-
-// blocks the mic. The green speaking indicator lights at RMS 0.0003
-// (-70dBFS), far below audibility, so a minimized chain still lights
-// green on the opponent side while no voice is heard (io build32:
-// green but inaudible, no plugins inserted). This value is surfaced
-// and recorded so the minimized stage is named, never silent.
+// inserts. Every live path from the fixed mic to Master OUT is a
+// contribution: direct (fixed -> Master, or fixed -> Bus -> Master
+// when OUT=Bus) plus each send slot A-E (fixed -> Bus -> Master).
+// Paths carry the SAME source signal, so they sum coherently in
+// linear amplitude at Bus/Master input: combined = 20log10(sum of
+// path linear gains), never the loudest path alone. The old max()
+// model hid exactly the double-path summing io measured (表示
+// フェーダー0なのに実効12.0dB・段差+13.9dB): with direct + sends
+// live, the sum exceeds every displayed fader. Each contribution is
+// named (slot/tap/level/Bus/Master terms) so the log can separate
+// intended send summing from an unintended double path by reading
+// which paths are live, instead of guessing. Pan is reported but
+// the nominal gain is center-pan (known-signal proof is center).
+export interface MicTxContribution {
+	path: string; // 'direct' | 'sendA'..'sendE'
+	live: boolean;
+	reason: string | null; // why silent, when not live
+	tap: 'pre' | 'post' | null;
+	levelDb: number | null; // send level (direct: null)
+	route: string; // 'Master' | 'Bus->Master'
+	gainDb: number; // -Infinity when silent
+}
+export interface MicTxGainBreakdown {
+	preampDb: number;
+	inputVolumePercent: number;
+	fixedFaderDb: number;
+	fixedPan: number;
+	outputDest: string;
+	busFaderDb: number | null;
+	busAudible: boolean;
+	busPanLeft: number | null;
+	busPanRight: number | null;
+	masterFaderDb: number;
+	contributions: Array<MicTxContribution>;
+	combinedDb: number; // coherent linear sum of live paths
+}
+export function micTxGainBreakdown(
+	configs: Array<EngineTrackConfig>,
+	inputVolumePercent: number,
+	safetyMuted = false,
+): MicTxGainBreakdown {
+	const fixed = configs.find((c) => c.kind === 'fixed-mono');
+	const master = configs.find((c) => c.kind === 'master');
+	const bus = configs.find((c) => c.kind === 'bus');
+	const preamp = Math.min(200, Math.max(0, inputVolumePercent)) / 100;
+	const preampDb = preamp > 0 ? 20 * Math.log10(preamp) : -Infinity;
+	const base: MicTxGainBreakdown = {
+		preampDb,
+		inputVolumePercent,
+		fixedFaderDb: fixed?.faderDb ?? 0,
+		fixedPan: fixed?.pan ?? 0,
+		outputDest: fixed?.outputDest ?? '?',
+		busFaderDb: bus?.faderDb ?? null,
+		busAudible: bus ? effectiveAudible(configs, bus) : false,
+		busPanLeft: bus?.panLeft ?? null,
+		busPanRight: bus?.panRight ?? null,
+		masterFaderDb: master?.faderDb ?? 0,
+		contributions: [],
+		combinedDb: -Infinity,
+	};
+	if (!fixed || !master) return base;
+	const masterAudible = effectiveAudible(configs, master);
+	const fixedAudible = effectiveAudible(configs, fixed);
+	const busAudible = base.busAudible;
+	const dead = (path: string, reason: string, tap: MicTxContribution['tap'], levelDb: number | null, route: string): MicTxContribution =>
+		({path, live: false, reason, tap, levelDb, route, gainDb: -Infinity});
+	// Direct path.
+	if (safetyMuted) {
+		base.contributions.push(dead('direct', '安全弁ミュート', null, null, fixed.outputDest));
+	} else if (preamp <= 0) {
+		base.contributions.push(dead('direct', '入力音量0%', null, null, fixed.outputDest));
+	} else if (!masterAudible) {
+		base.contributions.push(dead('direct', 'Master無音', null, null, fixed.outputDest));
+	} else if (!fixedAudible) {
+		base.contributions.push(dead('direct', '固定トラック無音(ミュート/ソロ/オフ)', null, null, fixed.outputDest));
+	} else if (fixed.outputDest === 'Bus' && (!bus || !busAudible)) {
+		base.contributions.push(dead('direct', 'Bus無音', null, null, 'Bus->Master'));
+	} else {
+		const viaBus = fixed.outputDest === 'Bus';
+		base.contributions.push({
+			path: 'direct', live: true, reason: null, tap: null, levelDb: null,
+			route: viaBus ? 'Bus->Master' : 'Master',
+			gainDb: preampDb + fixed.faderDb + (viaBus ? (bus?.faderDb ?? 0) : 0) + master.faderDb,
+		});
+	}
+	// Send slots A-E, always all five named (unassigned included).
+	normalizeSends(fixed.sends).forEach((slot, i) => {
+		const path = `send${'ABCDE'[i]}`;
+		const tap = sendTapPoint(slot, fixed.kind);
+		if (!tap) {
+			base.contributions.push(dead(path, '未割当', null, null, 'Bus->Master'));
+		} else if (slot.muted) {
+			base.contributions.push(dead(path, 'センドミュート', tap, slot.levelDb, 'Bus->Master'));
+		} else if (slot.levelDb <= -60) {
+			base.contributions.push(dead(path, 'センドレベル-60dB(無音)', tap, slot.levelDb, 'Bus->Master'));
+		} else if (safetyMuted || fixed.off) {
+			base.contributions.push(dead(path, safetyMuted ? '安全弁ミュート' : '固定トラックオフ', tap, slot.levelDb, 'Bus->Master'));
+		} else if (preamp <= 0 || !masterAudible || !bus || !busAudible) {
+			base.contributions.push(dead(path, preamp <= 0 ? '入力音量0%' : !masterAudible ? 'Master無音' : 'Bus無音', tap, slot.levelDb, 'Bus->Master'));
+		} else if (tap === 'post' && !fixedAudible) {
+			base.contributions.push(dead(path, 'post-faderで固定トラック無音', tap, slot.levelDb, 'Bus->Master'));
+		} else {
+			base.contributions.push({
+				path, live: true, reason: null, tap, levelDb: slot.levelDb, route: 'Bus->Master',
+				gainDb: preampDb + (tap === 'post' ? fixed.faderDb : 0) + slot.levelDb + bus.faderDb + master.faderDb,
+			});
+		}
+	});
+	const linearSum = base.contributions
+		.filter((c) => c.live)
+		.reduce((sum, c) => sum + 10 ** (c.gainDb / 20), 0);
+	base.combinedDb = linearSum > 0 ? 20 * Math.log10(linearSum) : -Infinity;
+	return base;
+}
 export function effectiveMicTxGainDb(
 	configs: Array<EngineTrackConfig>,
 	inputVolumePercent: number,
 	safetyMuted = false,
 ): number {
-	const fixed = configs.find((c) => c.kind === 'fixed-mono');
-	const master = configs.find((c) => c.kind === 'master');
-	if (!fixed || !master || safetyMuted) return -Infinity;
-	if (!effectiveAudible(configs, master)) return -Infinity;
-	const preamp = Math.min(200, Math.max(0, inputVolumePercent)) / 100;
-	if (preamp <= 0) return -Infinity;
-	const preampDb = 20 * Math.log10(preamp);
-	const bus = configs.find((c) => c.kind === 'bus');
-	const candidates: Array<number> = [];
-	if (fixed.outputDest === 'Bus') {
-		if (bus && effectiveAudible(configs, bus)) {
-			candidates.push(preampDb + fixed.faderDb + bus.faderDb + master.faderDb);
-		}
-	} else {
-		candidates.push(preampDb + fixed.faderDb + master.faderDb);
-	}
-	// Send paths reach Bus->Master too: pre-fader sends bypass
-	// fader/mute/solo, post-fader sends follow the audible chain.
-	// The effective TX gain is the loudest live path, never a
-	// direct-only value that calls an audible send silent.
-	if (bus && effectiveAudible(configs, bus) && !fixed.off) {
-		for (const slot of normalizeSends(fixed.sends)) {
-			const tap = sendTapPoint(slot, fixed.kind);
-			if (!tap || slot.muted) continue;
-			if (tap === 'post' && !effectiveAudible(configs, fixed)) continue;
-			candidates.push(
-				preampDb + (tap === 'post' ? fixed.faderDb : 0) + slot.levelDb + bus.faderDb + master.faderDb,
-			);
-		}
-	}
-	return candidates.length ? Math.max(...candidates) : -Infinity;
+	return micTxGainBreakdown(configs, inputVolumePercent, safetyMuted).combinedDb;
 }
+export function formatMicTxGainBreakdown(b: MicTxGainBreakdown): string {
+	const db = (v: number | null) => (v === null ? '?' : Number.isFinite(v) ? `${v.toFixed(1)}dB` : '無音');
+	const paths = b.contributions.map((c) => {
+		const tap = c.tap ? ` tap=${c.tap === 'pre' ? 'pre-fader' : 'post-fader'}` : '';
+		const level = c.levelDb !== null ? ` level=${db(c.levelDb)}` : '';
+		return c.live
+			? `${c.path}[${c.route}${tap}${level} 寄与${db(c.gainDb)}]`
+			: `${c.path}[無音:${c.reason ?? '?'}${tap}${level}]`;
+	}).join(' ');
+	return `入力音量${b.inputVolumePercent}%(プリ${db(b.preampDb)}) 固定フェーダー${db(b.fixedFaderDb)} pan${b.fixedPan} ` +
+		`出力先${b.outputDest} Bus[フェーダー${db(b.busFaderDb)} ${b.busAudible ? '可聴' : '無音'} panL${b.busPanLeft ?? '?'}/panR${b.busPanRight ?? '?'}] ` +
+		`Masterフェーダー${db(b.masterFaderDb)} ${paths} 合算実効${db(b.combinedDb)}(同信号の線形合算)`;
+}
+// [tx-gain-pure:end]
 // Below this, normal speech (RMS ~-26dBFS) lands under the audible
 // band while still lighting the green speaking indicator.
 export const TX_GAIN_WARN_DB = -20;
@@ -1173,7 +1266,20 @@ export class StudioMixerGraph {
 			runtime.status = 'running';
 		} catch (error) {
 			runtime.status = 'error';
-			runtime.error = error instanceof Error ? error.message : String(error);
+			runtime.error = `ホスト接続エラー: ${error instanceof Error ? error.message : String(error)}`;
+			// One automatic reconnect: a transient host/IPC failure
+			// otherwise stayed as a permanent connection error until
+			// manual retry. Bounded to once per runtime.
+			const rt = runtime as VstInsertRuntime & {autoRetried?: boolean};
+			if (!rt.autoRetried) {
+				rt.autoRetried = true;
+				window.setTimeout(() => {
+					if (this.vstInserts.get(key) === runtime && runtime.status === 'error') {
+						this.disposeVstInsert(key, runtime);
+						this.rebuildInserts(this.lastConfigs);
+					}
+				}, 2000);
+			}
 		}
 	}
 
@@ -1232,9 +1338,19 @@ export class StudioMixerGraph {
 	// Authorization recovery: drop the failed runtime and rebuild so the
 	// plugin is instantiated again (vendor popup can appear) without
 	// reassigning the slot.
-	retryVstInsert(trackId: string, slotIndex: number): void {
+	retryVstInsert(trackId: string, slotIndex: number, clearState = false): void {
 		const key = `${trackId}.${slotIndex}`;
 		const runtime = this.vstInserts.get(key);
+		if (clearState) {
+			// Explicit retry starts without saved state: restoring an
+			// unauthorized state looped authorization failure.
+			updateStudioProfile((profile) => {
+				const tracks = profile.tracks as Array<{id: string; inserts?: Array<Record<string, unknown>>}> | undefined;
+				const slot = tracks?.find((t) => t.id === trackId)?.inserts?.[slotIndex];
+				if (slot) delete slot.vstState;
+			});
+			for (const cfg of this.lastConfigs) if (cfg.id === trackId && cfg.inserts[slotIndex]) delete cfg.inserts[slotIndex].vstState;
+		}
 		if (runtime) this.disposeVstInsert(key, runtime);
 		this.rebuildInserts(this.lastConfigs);
 	}
@@ -1800,6 +1916,9 @@ class StudioEngineFacade {
 		for (const cfg of configs) {
 			const trackId = cfg.kind === 'fixed-mono' ? 'fixed-mono' : cfg.kind === 'extra-stereo' ? 'extra-stereo' : null;
 			if (!trackId || this.inputStreams.has(trackId)) continue;
+			// Publish graph: processor owns fixed-mono mic; a second capture
+			// here doubles the mic (build34 double-path NG).
+			if (trackId === 'fixed-mono' && getLiveStudioMixer()?.mode === 'publish') continue;
 			const desired = this.desiredInputSources.get(cfg.kind) ?? cfg.inputSource;
 			if (desired && desired.startsWith('device:')) {
 				void this.connectInputDevice(cfg.kind, desired).catch((e: unknown) => {
@@ -1820,7 +1939,7 @@ class StudioEngineFacade {
 
 	private attachInputStream(trackId: string, stream: MediaStream, origin: 'app-audio' | 'other' = 'other'): void {
 		const live = getLiveStudioMixer();
-		if (!live) { for (const t of stream.getTracks()) t.stop(); return; }
+		if (!live || (trackId === 'fixed-mono' && live.mode === 'publish')) { for (const t of stream.getTracks()) t.stop(); return; }
 		// Switching devices replaces the old capture instead of stacking it.
 		this.stopInputStream(trackId);
 		// Never stop the video track of an app/system capture here: the
@@ -1962,19 +2081,23 @@ class StudioEngineFacade {
 		this.attachInputStream(trackId, stream);
 	}
 
-	private lastTxGainRecordedDb: number | null = null;
+	private lastTxGainRecordedSignature: string | null = null;
 
 	// Effective mic transmit gain of the visible chain (see
 	// effectiveMicTxGainDb). Surfaced in the debug log section and
 	// recorded on change so a green-but-inaudible state names its
 	// minimized stage instead of staying silent.
-	txGainDb(): number {
+	txGainBreakdown(): MicTxGainBreakdown {
 		const valves = this.safetyValveState();
 		const safety = valves['fixed-mono']?.muted === true || valves['bus']?.muted === true;
 		// Processor-built publish graph never passes through the facade;
 		// fall back to the profile configs it was built from.
 		const configs = this.lastConfigs.length > 0 ? this.lastConfigs : loadStudioTrackConfigs();
-		return effectiveMicTxGainDb(configs, VoiceSettings.getInputVolume(), safety);
+		return micTxGainBreakdown(configs, VoiceSettings.getInputVolume(), safety);
+	}
+
+	txGainDb(): number {
+		return this.txGainBreakdown().combinedDb;
 	}
 
 	applyConfigs(configs: Array<EngineTrackConfig>): void {
@@ -1982,16 +2105,13 @@ class StudioEngineFacade {
 		getLiveStudioMixer()?.graph.applyConfigs(configs);
 		this.syncPreviewMonitor(configs);
 		this.syncInputStreamsToLiveGraph();
-		const txDb = this.txGainDb();
-		const rounded = Number.isFinite(txDb) ? Math.round(txDb) : null;
-		if (rounded !== this.lastTxGainRecordedDb) {
-			this.lastTxGainRecordedDb = rounded;
-			const fixed = configs.find((c) => c.kind === 'fixed-mono');
-			const master = configs.find((c) => c.kind === 'master');
+		const breakdown = this.txGainBreakdown();
+		const txDb = breakdown.combinedDb;
+		const signature = formatMicTxGainBreakdown(breakdown);
+		if (signature !== this.lastTxGainRecordedSignature) {
+			this.lastTxGainRecordedSignature = signature;
 			recordDebugAction(
-				`送信ゲイン実効 ${Number.isFinite(txDb) ? `${txDb.toFixed(1)}dB` : '無音'} ` +
-					`(入力音量${VoiceSettings.getInputVolume()}% 固定フェーダー${fixed?.faderDb ?? '?'}dB ` +
-					`Masterフェーダー${master?.faderDb ?? '?'}dB 出力先${fixed?.outputDest ?? '?'})`,
+				`送信ゲイン実効 ${Number.isFinite(txDb) ? `${txDb.toFixed(1)}dB` : '無音'} (${signature})`,
 			);
 		}
 		if (txDb < TX_GAIN_WARN_DB) {
@@ -2087,8 +2207,8 @@ class StudioEngineFacade {
 		return getLiveStudioMixer()?.graph.vstInsertStatus(trackId, slotIndex) ?? null;
 	}
 
-	retryVstInsert(trackId: string, slotIndex: number): void {
-		getLiveStudioMixer()?.graph.retryVstInsert(trackId, slotIndex);
+	retryVstInsert(trackId: string, slotIndex: number, clearState = false): void {
+		getLiveStudioMixer()?.graph.retryVstInsert(trackId, slotIndex, clearState);
 	}
 
 	insertMetrics(trackId: string, slotIndex: number): {inputDb: number; outputDb: number; reductionDb: number} {
@@ -2153,7 +2273,11 @@ class StudioEngineFacade {
 			sink = null;
 			attachedGraph = null;
 		};
+		let attaching = false;
 		const attach = async () => {
+			if (attaching) return;
+			attaching = true;
+			try {
 			const live = getLiveStudioMixer();
 			if (stopped || !live || live.graph === attachedGraph) return;
 			detach();
@@ -2207,6 +2331,7 @@ class StudioEngineFacade {
 			tap.connect(sink);
 			sink.connect(ctx.destination);
 			attachedGraph = live.graph;
+			} finally { attaching = false; }
 		};
 		await attach();
 		const timer = window.setInterval(() => void attach(), 500);

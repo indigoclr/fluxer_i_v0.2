@@ -11,12 +11,13 @@ export type DiscordInlineNode =
 	| {type: 'code'; text: string}
 	| {type: 'mention'; kind: 'user' | 'channel' | 'role' | 'command' | 'everyone'; id?: string; label: string}
 	| {type: 'emoji'; name: string; id: string; animated: boolean}
-	| {type: 'link'; label: string; url: string}
+	| {type: 'link'; label: string; url: string; children?: Array<DiscordInlineNode>}
 	| {type: 'timestamp'; unix: number; style: string}
 	| {type: 'bold' | 'italic' | 'underline' | 'strike' | 'spoiler'; children: Array<DiscordInlineNode>};
 
 export type DiscordBlock =
-	| {type: 'paragraph' | 'quote' | 'subtext'; children: Array<DiscordInlineNode>}
+	| {type: 'paragraph' | 'subtext'; children: Array<DiscordInlineNode>}
+	| {type: 'quote'; children: Array<DiscordInlineNode>; blocks?: Array<DiscordBlock>}
 	| {type: 'listItem'; depth: number; children: Array<DiscordInlineNode>}
 	| {type: 'orderedListItem'; index: number; depth: number; children: Array<DiscordInlineNode>}
 	| {type: 'heading'; level: number; children: Array<DiscordInlineNode>}

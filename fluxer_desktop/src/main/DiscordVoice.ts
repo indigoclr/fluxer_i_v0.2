@@ -31,7 +31,10 @@ const SUPPORTED_MODES = ['aead_aes256_gcm_rtpsize'];
 
 export interface DiscordVoiceMemberState {
 	userId: string;
+	guildId: string | null;
 	channelId: string | null;
+	selfVideo: boolean;
+	selfStream: boolean;
 	mute: boolean;
 	deaf: boolean;
 	selfMute: boolean;
@@ -206,6 +209,136 @@ export function pickTransportMode(modes: Array<string>): string | null {
 	return null;
 }
 
+// ---- RTP receive reorder / loss concealment (pure, unit-tested) ----
+//
+// UDP delivers voice packets out of order, duplicated and lost.
+// Decoding in arrival order (the previous behaviour) feeds the Opus
+// decoder a scrambled stream and turns every loss into a 20ms hole:
+// constant choppiness even on a clean path. This buffer restores
+// sequence order per sender, drops duplicates/late packets, holds a
+// gap briefly for the missing packet to arrive, then declares it
+// lost so the caller can conceal it (PLC) instead of leaving a hole.
+
+export const RTP_REORDER_WAIT_MS = 60;
+export const RTP_MAX_PENDING = 25; // 500ms of 20ms frames
+export const RTP_MAX_PLC_FRAMES = 5; // conceal at most 100ms per gap
+
+export type RtpReceiveAction<T> =
+	| {type: 'packet'; seq: number; payload: T}
+	| {type: 'plc'; seq: number};
+
+export function rtpSeqDiff(seq: number, expected: number): number {
+	// Signed distance in 16-bit sequence space (wrap-safe).
+	return ((seq - expected + 0x8000) & 0xffff) - 0x8000;
+}
+
+export class RtpReorderBuffer<T> {
+	private expected: number | null = null;
+	private pending = new Map<number, T>();
+	private gapSinceMs: number | null = null;
+	droppedLateOrDuplicate = 0;
+	declaredLost = 0;
+
+	get hasGap(): boolean {
+		return this.gapSinceMs !== null;
+	}
+
+	reset(): void {
+		this.expected = null;
+		this.pending.clear();
+		this.gapSinceMs = null;
+	}
+
+	push(seq: number, payload: T, nowMs: number): Array<RtpReceiveAction<T>> {
+		seq &= 0xffff;
+		if (this.expected === null) {
+			this.expected = (seq + 1) & 0xffff;
+			return [{type: 'packet', seq, payload}];
+		}
+		const diff = rtpSeqDiff(seq, this.expected);
+		if (diff < 0 || this.pending.has(seq)) {
+			this.droppedLateOrDuplicate++;
+			return [];
+		}
+		if (diff > RTP_MAX_PENDING) {
+			// Sender restart or a loss burst far beyond concealment:
+			// jump the timeline instead of PLC-ing seconds of audio.
+			// The renderer rebuffers on the resulting wall-clock gap.
+			this.pending.clear();
+			this.gapSinceMs = null;
+			this.expected = (seq + 1) & 0xffff;
+			return [{type: 'packet', seq, payload}];
+		}
+		if (diff > 0) {
+			this.pending.set(seq, payload);
+			if (this.gapSinceMs === null) this.gapSinceMs = nowMs;
+			return [];
+		}
+		const actions: Array<RtpReceiveAction<T>> = [{type: 'packet', seq, payload}];
+		this.expected = (seq + 1) & 0xffff;
+		this.drain(actions);
+		return actions;
+	}
+
+	// Called by the caller's timer once the reorder wait expires:
+	// declare missing sequence numbers lost (PLC), up to the cap,
+	// then release everything that is now consecutive.
+	flushExpired(nowMs: number): Array<RtpReceiveAction<T>> {
+		if (this.expected === null || this.gapSinceMs === null) return [];
+		if (nowMs - this.gapSinceMs < RTP_REORDER_WAIT_MS) return [];
+		const actions: Array<RtpReceiveAction<T>> = [];
+		let plc = 0;
+		while (this.pending.size > 0 && !this.pending.has(this.expected)) {
+			if (plc >= RTP_MAX_PLC_FRAMES) {
+				// Gap longer than concealment: jump to the oldest
+				// pending packet rather than fabricating more audio.
+				let oldest: number | null = null;
+				let oldestDiff = Infinity;
+				for (const seq of this.pending.keys()) {
+					const d = rtpSeqDiff(seq, this.expected);
+					if (d >= 0 && d < oldestDiff) { oldestDiff = d; oldest = seq; }
+				}
+				if (oldest === null) break;
+				this.expected = oldest;
+				break;
+			}
+			actions.push({type: 'plc', seq: this.expected});
+			this.declaredLost++;
+			plc++;
+			this.expected = (this.expected + 1) & 0xffff;
+		}
+		this.drain(actions);
+		// A further gap behind the drained run starts a fresh wait.
+		this.gapSinceMs = this.pending.size > 0 ? nowMs : null;
+		return actions;
+	}
+
+	private drain(actions: Array<RtpReceiveAction<T>>): void {
+		while (this.expected !== null && this.pending.has(this.expected)) {
+			const seq = this.expected;
+			actions.push({type: 'packet', seq, payload: this.pending.get(seq) as T});
+			this.pending.delete(seq);
+			this.expected = (seq + 1) & 0xffff;
+		}
+		if (this.pending.size === 0) this.gapSinceMs = null;
+	}
+}
+
+// PLC frame: repeat the last decoded PCM with a fade, so a lost
+// 20ms frame is a soft continuation instead of a hard hole/click.
+// (opusscript exposes no opus_decode(NULL) PLC entry point, and
+// guessing at its null handling on device is not safe.)
+export function buildPlcPcm(lastPcm: Buffer | null, consecutivePlc: number): Buffer {
+	const frameBytes = 960 * 2 * 2; // 20ms stereo Int16LE @48kHz
+	if (!lastPcm || lastPcm.length !== frameBytes) return Buffer.alloc(frameBytes);
+	const gain = Math.pow(0.7, consecutivePlc + 1);
+	const out = Buffer.alloc(frameBytes);
+	for (let i = 0; i < frameBytes; i += 2) {
+		out.writeInt16LE(Math.round(lastPcm.readInt16LE(i) * gain), i);
+	}
+	return out;
+}
+
 // ---- session ----
 
 type Json = Record<string, unknown>;
@@ -274,6 +407,11 @@ export class DiscordVoiceSession {
 
 	private encoder: OpusCodecLike | null = null;
 	private decoders = new Map<string, OpusCodecLike>();
+	private receiveBuffers = new Map<string, RtpReorderBuffer<Buffer>>();
+	private receiveTimers = new Map<string, ReturnType<typeof setTimeout>>();
+	private receiveSsrc = new Map<string, number>();
+	private lastRxPcm = new Map<string, Buffer>();
+	private consecutivePlc = new Map<string, number>();
 	private ssrcToUser = new Map<number, string>();
 	private voiceStates = new Map<string, DiscordVoiceMemberState>();
 	private speakingUsers = new Set<string>();
@@ -291,8 +429,10 @@ export class DiscordVoiceSession {
 	private statePushTimer: ReturnType<typeof setTimeout> | null = null;
 
 	state(): DiscordVoiceState {
+		// All channels: renderer shows occupants under each voice
+		// channel (build34: only own channel was published).
 		const members = [...this.voiceStates.values()]
-			.filter((m) => m.channelId !== null && m.channelId === this.channelId)
+			.filter((m) => m.channelId !== null)
 			.map((m) => ({...m, speaking: this.speakingUsers.has(m.userId)}));
 		return {
 			phase: this.phase,
@@ -349,6 +489,18 @@ export class DiscordVoiceSession {
 			this.pushState();
 			throw e;
 		}
+	}
+
+	async connectGateway(sender: Pick<WebContents, 'send' | 'isDestroyed'>, args: {token: string; guildId?: string}): Promise<DiscordVoiceState> {
+		this.sender = sender;
+		const token = normalizeDiscordToken(args.token);
+		if (!token) throw new Error('ボットトークンが未入力です');
+		if (this.gateway && token !== this.token) this.teardownGateway();
+		this.token = token;
+		if (args.guildId && this.phase !== 'connected' && this.phase !== 'joining') this.guildId = args.guildId;
+		await this.ensureGateway();
+		this.pushState();
+		return this.state();
 	}
 
 	async leave(): Promise<DiscordVoiceState> {
@@ -432,6 +584,11 @@ export class DiscordVoiceSession {
 							clearTimeout(timer);
 							resolve();
 						}
+					} else if (t === 'GUILD_CREATE') {
+						const gid = String(d.id ?? '');
+						const states = Array.isArray(d.voice_states) ? (d.voice_states as Array<Json>) : [];
+						for (const vs of states) this.onGatewayVoiceState({...vs, guild_id: gid});
+						this.pushState();
 					} else if (t === 'VOICE_STATE_UPDATE') {
 						this.onGatewayVoiceState(d);
 					} else if (t === 'VOICE_SERVER_UPDATE') {
@@ -490,7 +647,10 @@ export class DiscordVoiceSession {
 		const channelId = (d.channel_id as string | null) ?? null;
 		this.voiceStates.set(userId, {
 			userId,
+			guildId: typeof d.guild_id === 'string' ? d.guild_id : this.guildId,
 			channelId,
+			selfVideo: d.self_video === true,
+			selfStream: d.self_stream === true,
 			mute: d.mute === true,
 			deaf: d.deaf === true,
 			selfMute: d.self_mute === true,
@@ -511,8 +671,17 @@ export class DiscordVoiceSession {
 				this.channelId = channelId;
 				this.phase = 'joining';
 				this.pendingSessionId = String(d.session_id ?? '') || null;
-				this.pendingServer = null;
+				// Do not drop a VOICE_SERVER_UPDATE that arrived first;
+				// dropping it left audio dead until manual rejoin.
 				this.teardownVoiceTransport();
+				this.maybeStartVoiceWs();
+				// Recovery: if handshake stalls, re-request join (the
+				// manual rejoin that fixed it on device, automated).
+				setTimeout(() => {
+					if (this.phase === 'joining' && this.channelId === channelId) {
+						void this.requestVoiceJoin().catch(() => {});
+					}
+				}, 6000);
 			} else if (typeof d.session_id === 'string' && d.session_id) {
 				this.pendingSessionId = d.session_id;
 				this.maybeStartVoiceWs();
@@ -736,11 +905,7 @@ export class DiscordVoiceSession {
 				const userId = String(d.user_id ?? '');
 				this.recognizedUserIds.delete(userId);
 				this.speakingUsers.delete(userId);
-				const decoder = this.decoders.get(userId);
-				if (decoder) {
-					decoder.delete();
-					this.decoders.delete(userId);
-				}
+				this.resetReceiveUser(userId);
 				for (const [ssrc, uid] of this.ssrcToUser) {
 					if (uid === userId) this.ssrcToUser.delete(ssrc);
 				}
@@ -894,27 +1059,105 @@ export class DiscordVoiceSession {
 		if (!userId || userId === this.selfId) return;
 		const decrypted = decryptTransport(rtp.header, rtp.payload, this.secretKey);
 		if (!decrypted) return;
-		let opus = decrypted;
-		if (this.daveProtocolVersion > 0 && this.dave) {
-			try {
-				opus = this.dave.decrypt(userId, 0, decrypted);
-			} catch {
-				return; // not yet keyed for this sender; drop, never guess
+		// Reorder by RTP sequence BEFORE DAVE decrypt / Opus decode:
+		// both are stateful per sender and scramble on reordered UDP.
+		// Silence frames are part of the timeline (they advance seq);
+		// dropping them collapsed timing and hid real gaps.
+		if (this.receiveSsrc.get(userId) !== rtp.ssrc) {
+			if (this.receiveSsrc.has(userId)) this.resetReceiveUser(userId);
+			this.receiveSsrc.set(userId, rtp.ssrc);
+		}
+		let buffer = this.receiveBuffers.get(userId);
+		if (!buffer) {
+			buffer = new RtpReorderBuffer<Buffer>();
+			this.receiveBuffers.set(userId, buffer);
+		}
+		const actions = buffer.push(rtp.seq, decrypted, Date.now());
+		this.emitReceiveActions(userId, actions);
+		this.armReceiveTimer(userId);
+	}
+
+	private armReceiveTimer(userId: string): void {
+		const buffer = this.receiveBuffers.get(userId);
+		if (!buffer?.hasGap || this.receiveTimers.has(userId)) return;
+		const timer = setTimeout(() => {
+			this.receiveTimers.delete(userId);
+			const buf = this.receiveBuffers.get(userId);
+			if (!buf) return;
+			this.emitReceiveActions(userId, buf.flushExpired(Date.now()));
+			this.armReceiveTimer(userId);
+		}, RTP_REORDER_WAIT_MS + 5);
+		this.receiveTimers.set(userId, timer);
+	}
+
+	private resetReceiveUser(userId: string): void {
+		const timer = this.receiveTimers.get(userId);
+		if (timer) clearTimeout(timer);
+		this.receiveTimers.delete(userId);
+		this.receiveBuffers.delete(userId);
+		this.receiveSsrc.delete(userId);
+		this.lastRxPcm.delete(userId);
+		this.consecutivePlc.delete(userId);
+		const decoder = this.decoders.get(userId);
+		if (decoder) {
+			decoder.delete();
+			this.decoders.delete(userId);
+		}
+	}
+
+	private emitReceiveActions(userId: string, actions: Array<RtpReceiveAction<Buffer>>): void {
+		for (const action of actions) {
+			if (action.type === 'plc') {
+				const n = this.consecutivePlc.get(userId) ?? 0;
+				this.consecutivePlc.set(userId, n + 1);
+				this.sendRxPcm(userId, buildPlcPcm(this.lastRxPcm.get(userId) ?? null, n));
+				continue;
 			}
+			const encrypted = action.payload;
+			if (encrypted.length === 3 && encrypted.equals(SILENCE_FRAME)) {
+				// DAVE silence frame is plaintext by spec; emit real
+				// silence PCM so the renderer timeline stays continuous.
+				const silence = Buffer.alloc(960 * 2 * 2);
+				this.consecutivePlc.set(userId, 0);
+				this.lastRxPcm.set(userId, silence);
+				this.sendRxPcm(userId, silence);
+				continue;
+			}
+			let opus = encrypted;
+			if (this.daveProtocolVersion > 0 && this.dave) {
+				try {
+					opus = this.dave.decrypt(userId, 0, encrypted);
+				} catch {
+					// Not yet keyed for this sender: conceal the frame
+					// to keep the timeline, never guess plaintext.
+					const n = this.consecutivePlc.get(userId) ?? 0;
+					this.consecutivePlc.set(userId, n + 1);
+					this.sendRxPcm(userId, buildPlcPcm(this.lastRxPcm.get(userId) ?? null, n));
+					continue;
+				}
+			}
+			let decoder = this.decoders.get(userId);
+			if (!decoder) {
+				const OpusScript = loadOpus();
+				decoder = new OpusScript(48000, 2, 2049); // Application.AUDIO
+				this.decoders.set(userId, decoder);
+			}
+			let pcm: Buffer;
+			try {
+				pcm = decoder.decode(opus);
+			} catch {
+				const n = this.consecutivePlc.get(userId) ?? 0;
+				this.consecutivePlc.set(userId, n + 1);
+				this.sendRxPcm(userId, buildPlcPcm(this.lastRxPcm.get(userId) ?? null, n));
+				continue;
+			}
+			this.consecutivePlc.set(userId, 0);
+			this.lastRxPcm.set(userId, Buffer.from(pcm));
+			this.sendRxPcm(userId, pcm);
 		}
-		if (opus.length === 3 && opus.equals(SILENCE_FRAME)) return;
-		let decoder = this.decoders.get(userId);
-		if (!decoder) {
-			const OpusScript = loadOpus();
-			decoder = new OpusScript(48000, 2, 2049); // Application.AUDIO
-			this.decoders.set(userId, decoder);
-		}
-		let pcm: Buffer;
-		try {
-			pcm = decoder.decode(opus);
-		} catch {
-			return;
-		}
+	}
+
+	private sendRxPcm(userId: string, pcm: Buffer): void {
 		this.rxFrames++;
 		if (this.sender && !this.sender.isDestroyed()) {
 			this.sender.send('discord-voice-recv-pcm', {
@@ -1011,11 +1254,17 @@ export class DiscordVoiceSession {
 		this.secretKey = null;
 		this.speaking = false;
 		this.speakingUsers.clear();
-		this.ssrcToUser.clear();
-		this.recognizedUserIds.clear();
+		// Keep ssrc->user / recognized across voice move: existing
+		// occupants do not re-send Speaking/ClientsConnect.
 		this.pendingTransitions.clear();
 		for (const decoder of this.decoders.values()) decoder.delete();
 		this.decoders.clear();
+		for (const timer of this.receiveTimers.values()) clearTimeout(timer);
+		this.receiveTimers.clear();
+		this.receiveBuffers.clear();
+		this.receiveSsrc.clear();
+		this.lastRxPcm.clear();
+		this.consecutivePlc.clear();
 	}
 
 	private teardownVoice(): void {
@@ -1055,6 +1304,7 @@ export function registerDiscordVoiceHandlers(): void {
 			args: {token: string; guildId: string; channelId: string; selfMute?: boolean; selfDeaf?: boolean},
 		): Promise<DiscordVoiceState> => session.join(event.sender, args),
 	);
+	ipcMain.handle('discord-voice-connect-gateway', async (event, args: {token: string; guildId?: string}): Promise<DiscordVoiceState> => session.connectGateway(event.sender, args));
 	ipcMain.handle('discord-voice-leave', async (): Promise<DiscordVoiceState> => session.leave());
 	ipcMain.handle(
 		'discord-voice-self-state',

@@ -6,13 +6,14 @@ import MediaEngine from '@app/features/voice/engine/MediaEngineFacade';
 import LocalVoiceState from '@app/features/voice/state/LocalVoiceState';
 import {
 	clearDebugActionLog,
+	getDebugErrorSummary,
 	getLastDebugError,
 	installDebugActionRecorder,
 	loadDebugActionLog,
 	maskSecrets,
 	subscribeDebugLog,
 } from './debugLogger';
-import {loadStudioProfile, loadStudioTrackConfigs, studioEngine} from './engine';
+import {formatMicTxGainBreakdown, loadStudioProfile, loadStudioTrackConfigs, studioEngine} from './engine';
 
 // Development debug log: the single display entry for all debug output.
 // Values are measured live (engine peak levels per track, real call /
@@ -63,17 +64,40 @@ function buildReport(): string {
 			`Fluxer通話=${MediaEngine.connected ? '接続中' : '未接続'} ` +
 			`画面・音声共有=${sharing ? '共有中' : '未共有'} Discordボイス=モード内実状態表示`,
 	);
+	const errorSummary = getDebugErrorSummary();
 	const error = studioEngine.lastError ?? getLastDebugError();
 	lines.push(
 		`受信（実測）: Fluxer通話参加者=${Object.keys(MediaEngine.participants).length}人 ` +
 			`画面共有音声=${sharing ? '共有中' : '未共有'} Discord受信=モード内実状態表示`,
 	);
-	lines.push(`エラー実測: ${error ?? '記録なし（エンジン・行動ログともエラー未記録）'}`);
+	lines.push(
+		error || errorSummary.total > 0
+			? `エラー実測: ${error ?? errorSummary.latest}（永続行動ログ内エラー${errorSummary.total}件` +
+					` ResizeObserver loop集約${errorSummary.resizeObserverLoopCount}件・無害通知として反復記録なし）`
+			: 'エラー実測: 記録なし（エンジン・永続行動ログともエラー未記録）',
+	);
 	const txDb = studioEngine.txGainDb();
 	lines.push(
 		`送信ゲイン実効（無挿入チェーン）: ${Number.isFinite(txDb) ? `${txDb.toFixed(1)}dB` : '無音'} ` +
 			'（緑発話表示はRMS0.0003=-70dBFSで点灯するため、実効-20dB未満では緑でも相手に聴こえない）',
 	);
+	// Measured stage peaks vs displayed effective gain: a mismatch
+	// (io evidence 入力-55.6 Master-41.7 送信-41.7 実効12.0 表示0)
+	// must be named in the log, not hidden behind the calc value.
+	const inPeak = studioEngine.peakDbfsStereo('fixed-mono');
+	const masterPeak = studioEngine.peakDbfsStereo('master');
+	const inDb = Math.max(inPeak.left, inPeak.right);
+	const masterDb = Math.max(masterPeak.left, masterPeak.right);
+	const busPeak = studioEngine.peakDbfsStereo('bus');
+	const busDb = Math.max(busPeak.left, busPeak.right);
+	lines.push(
+		`段別ピーク実測: 入力${fmtDb(inDb)} Bus${fmtDb(busDb)} Master${fmtDb(masterDb)} ` +
+			`差分(入力→Master)${Number.isFinite(inDb) && Number.isFinite(masterDb) ? `${(masterDb - inDb).toFixed(1)}dB` : '測定不可'} ` +
+			`実効表示${Number.isFinite(txDb) ? `${txDb.toFixed(1)}dB` : '無音'}`,
+	);
+	// Per-path contributions (direct/sendA-E/Bus stage) so intended send
+	// summing vs an unintended double path is read off live paths (add41 C).
+	lines.push(`送信ゲイン寄与: ${formatMicTxGainBreakdown(studioEngine.txGainBreakdown())}`);
 	lines.push('PTT: 右Ctrl（ControlRight）初期割当');
 	for (const cfg of configs) {
 		const saved = (profile.tracks ?? []).find((t) => t.id === cfg.id);

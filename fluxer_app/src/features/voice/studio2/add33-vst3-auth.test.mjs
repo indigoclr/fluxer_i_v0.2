@@ -127,10 +127,9 @@ test('editor path: createView -> setFrame -> attached, removed on close', () => 
 	assert.match(lib, /\(\*view_vt\)\.removed/, 'close removes the view');
 });
 
-test('hasEditor is probed via createView, not controller presence', () => {
+test('hasEditor does not probe createView (auth deadlock, build34)', () => {
 	const lib = readRoot('fluxer_desktop/native/vst3-host/src/lib.rs');
-	assert.doesNotMatch(lib, /has_editor: !controller\.is_null\(\)/, 'no overclaim from controller alone');
 	const inst = lib.slice(lib.indexOf('pub fn instantiate'), lib.indexOf('pub fn process_block'));
-	assert.match(inst, /has_editor: if controller\.is_null\(\)/, 'probe guards null controller');
-	assert.match(inst, /create_view\)\(controller\.0, editor_name\.as_ptr\(\)\)/, 'probe creates the view');
+	assert.match(inst, /has_editor: !controller\.is_null\(\)/);
+	assert.doesNotMatch(inst, /create_view/, '未認可でnull→ボタン消失のデッドロック回避');
 });

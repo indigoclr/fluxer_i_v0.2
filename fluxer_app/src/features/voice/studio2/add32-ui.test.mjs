@@ -77,17 +77,12 @@ test('(2) 音声共有の出力選択が実捕捉へ届き、共有中にも変�
 	);
 });
 
-test('(3) アプリ選択ボタンはIN選択の上部に全幅で置き、selectを圧迫しない', () => {
-	const ioAt = panel.indexOf('.io`}>');
-	const io = panel.slice(ioAt, ioAt + 4200);
-	const buttonAt = io.indexOf('input.app-picker');
-	const selectAt = io.indexOf('.input`}');
-	assert.ok(buttonAt >= 0 && selectAt >= 0, 'ボタンとIN selectがI/O節にある');
-	assert.ok(buttonAt < selectAt, 'アプリ選択ボタンがIN選択より上');
-	assert.match(io.slice(Math.max(0, buttonAt - 700), buttonAt + 200), /width: '100%'/, '全幅ボタン');
-	// IN行そのものにボタンは無く、selectが残り幅を全部使える。
-	const inRow = io.slice(selectAt - 400, io.indexOf('.output`}'));
-	assert.doesNotMatch(inRow, /アプリ選択/, 'IN行にボタンを同居させない');
+test('(3) アプリ選択ボタンはインサート最下部に全幅で置く (build34 io指示)', () => {
+	const insertsAt = panel.indexOf('.inserts`}');
+	const sendsAt = panel.indexOf('.sends`}');
+	const buttonAt = panel.indexOf('input.app-picker');
+	assert.ok(buttonAt > insertsAt && buttonAt < sendsAt, 'インサート節の最下部');
+	assert.match(panel.slice(Math.max(0, buttonAt - 700), buttonAt + 200), /width:'100%'/, '全幅ボタン');
 });
 
 test('(4) 追加入力に─（未選択）があり、既定で、選択すると切断される', () => {

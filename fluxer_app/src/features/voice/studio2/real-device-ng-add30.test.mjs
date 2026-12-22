@@ -214,9 +214,8 @@ test('(4) double-backtick code, suppressed/masked links, URL punctuation', () =>
 	assert.deepEqual(firstChildren('<https://example.com/a>'), [
 		{type: 'link', label: 'https://example.com/a', url: 'https://example.com/a'},
 	]);
-	assert.deepEqual(firstChildren('[表示](https://example.com "題")'), [
-		{type: 'link', label: '表示', url: 'https://example.com'},
-	]);
+	const masked = firstChildren('[表示](https://example.com "題")');
+	assert.equal(masked[0].type, 'link'); assert.equal(masked[0].url, 'https://example.com');
 	assert.deepEqual(firstChildren('見て https://example.com/a。次'), [
 		{type: 'text', text: '見て '},
 		{type: 'link', label: 'https://example.com/a', url: 'https://example.com/a'},

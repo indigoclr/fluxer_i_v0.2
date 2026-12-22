@@ -772,24 +772,11 @@ pub fn instantiate(args: InstantiateArgs) -> Result<Vst3InstanceInfo> {
         latency_samples,
         input_channels: *input_buses.first().unwrap_or(&0),
         output_channels: *output_buses.first().unwrap_or(&0),
-        // Probe, do not overclaim: a controller alone does not mean an
-        // editor exists (createView can return null). Create and release
-        // the view without attaching; the real editor is created again
-        // in open_editor.
-        has_editor: if controller.is_null() {
-            false
-        } else {
-            let ctrl_vt = unsafe { controller_vtable(&controller) };
-            let editor_name = CString::new("editor").unwrap();
-            let view_ptr =
-                unsafe { ((*ctrl_vt).create_view)(controller.0, editor_name.as_ptr()) };
-            if view_ptr.is_null() {
-                false
-            } else {
-                unsafe { release(view_ptr) };
-                true
-            }
-        },
+        // No createView probe: unauthorized plugins return null and
+        // the editor button vanished, deadlocking authorization.
+        // Controller presence = editor may exist; open_editor reports
+        // the real result.
+        has_editor: !controller.is_null(),
     };
     let instance = Instance {
         factory,

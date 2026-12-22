@@ -95,12 +95,14 @@ test('(6) ミキサーは被さるオーバーレイでなくアプリと分割�
 	assert.match(overlay, /onPointerDown/, 'ドラッグ可変は維持');
 });
 
-test('(7) ミキサー表示ボタンは文字ラベル付きで常時見える行にある', () => {
+test('(7) ミキサー入口はプロフィール横controlsContainer内のアイコン (add41 Bで上段横長を撤去)', () => {
+	const controlsAt = userArea.indexOf('controlsContainer');
+	const mixerAt = userArea.indexOf('studio-mixer-button');
 	const rowAt = userArea.indexOf('discord-mode-row');
 	const profileAt = userArea.indexOf('userAreaContainer');
-	const mixerAt = userArea.indexOf('studio-mixer-button');
-	assert.ok(rowAt >= 0 && mixerAt > rowAt && mixerAt < profileAt, 'プロフィール行より上の常設行にミキサーボタン');
+	assert.ok(controlsAt > profileAt && mixerAt > controlsAt, 'プロフィール横アイコン欄にミキサー');
+	assert.ok(!(mixerAt > rowAt && mixerAt < profileAt), '上段横長入口行にミキサーを残さない');
 	const around = userArea.slice(mixerAt - 900, mixerAt + 300);
-	assert.match(around, />\s*ミキサー\s*</, '「ミキサー」文字ラベル');
+	assert.match(around, /aria-label="ミキサー"/, 'ミキサーアイコン (build34 io指示)');
 	assert.doesNotMatch(userArea, /SlidersHorizontalIcon/, '埋没するアイコンのみの入口は撤去');
 });

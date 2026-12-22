@@ -12,6 +12,7 @@
 // access silently recorded nothing in the shipped build (build32 NG).
 
 import {getProtectedLocalStorage} from '@app/features/platform/state/ProtectedWebStorage';
+import {isResizeObserverLoopMessage, summarizeDebugErrors, type DebugErrorSummary} from './add41Core.mjs';
 
 function debugStorage(): Storage {
 	const storage = getProtectedLocalStorage();
@@ -42,9 +43,24 @@ export function maskSecrets(text: string): string {
 type DebugLogListener = () => void;
 const listeners = new Set<DebugLogListener>();
 let lastError: string | null = null;
+// ResizeObserver loop notifications aggregated per session (add41 D):
+// counted, never appended repeatedly as uncaught errors.
+let resizeObserverLoopSessionCount = 0;
+let resizeObserverLoopRecorded = false;
 
 export function getLastDebugError(): string | null {
-	return lastError;
+	// Persistent log is the truth across restarts: in-memory lastError
+	// alone reset on restart and falsely reported 記録なし (add41 D).
+	return lastError ?? summarizeDebugErrors(loadDebugActionLog()).latest;
+}
+
+export function getDebugErrorSummary(): DebugErrorSummary & {resizeObserverLoopSessionCount: number} {
+	const summary = summarizeDebugErrors(loadDebugActionLog());
+	return {
+		...summary,
+		resizeObserverLoopCount: summary.resizeObserverLoopCount + Math.max(0, resizeObserverLoopSessionCount - (resizeObserverLoopRecorded ? 1 : 0)),
+		resizeObserverLoopSessionCount,
+	};
 }
 
 export function loadDebugActionLog(): Array<string> {
@@ -82,6 +98,22 @@ export function recordDebugAction(action: string): void {
 
 export function recordDebugError(action: string, error: unknown): void {
 	const message = error instanceof Error ? error.message : String(error);
+	if (isResizeObserverLoopMessage(message)) {
+		// Benign browser spec notification (layout changed inside an
+		// observer callback in the same frame), not an exception.
+		// Aggregate by count; record once per session, never flood.
+		resizeObserverLoopSessionCount++;
+		lastError = maskSecrets(
+			`ResizeObserver loop集約 ${resizeObserverLoopSessionCount}件（無害なブラウザ通知・未捕捉エラーではない）`,
+		);
+		if (!resizeObserverLoopRecorded) {
+			resizeObserverLoopRecorded = true;
+			recordDebugAction(`エラー ${lastError}`);
+		} else {
+			notify();
+		}
+		return;
+	}
 	lastError = maskSecrets(`${action}: ${message}`);
 	recordDebugAction(`エラー ${lastError}`);
 }
@@ -91,6 +123,8 @@ export function clearDebugActionLog(): void {
 		debugStorage().removeItem(DEBUG_LOG_STORAGE_KEY);
 	} catch {}
 	lastError = null;
+	resizeObserverLoopSessionCount = 0;
+	resizeObserverLoopRecorded = false;
 	notify();
 }
 

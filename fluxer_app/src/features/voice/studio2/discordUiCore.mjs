@@ -228,7 +228,7 @@ function parseInline(text, lookup) {
 				nodes.push({type: 'emoji', name: m[2], id: m[3], animated: m[1] === 'a'});
 				break;
 			case 'link':
-				nodes.push({type: 'link', label: m[1], url: m[2]});
+				nodes.push({type: 'link', label: m[1], url: m[2] ?? m[3], children: parseInline(m[1], lookup)});
 				break;
 			case 'suppressedLink':
 			case 'url':
@@ -291,7 +291,7 @@ export function parseDiscordMarkdown(content, lookup) {
 		// >>> quotes everything after it (Discord multi-line quote).
 		if (line.startsWith('>>> ')) {
 			const rest = [line.slice(4), ...lines.slice(i + 1)].join('\n');
-			blocks.push({type: 'quote', children: parseInline(rest, safeLookup)});
+			blocks.push({type: 'quote', blocks: parseDiscordMarkdown(rest, safeLookup), children: parseInline(rest, safeLookup)});
 			break;
 		}
 		const subtext = /^-#\s+(.*)$/.exec(line);
@@ -306,8 +306,9 @@ export function parseDiscordMarkdown(content, lookup) {
 			i += 1;
 			continue;
 		}
-		if (line.startsWith('> ')) {
-			blocks.push({type: 'quote', children: parseInline(line.slice(2), safeLookup)});
+		if (line.startsWith('> ') || line === '>') {
+			const inner = line === '>' ? '' : line.slice(2);
+			blocks.push({type: 'quote', blocks: parseDiscordMarkdown(inner, safeLookup), children: parseInline(inner, safeLookup)});
 			i += 1;
 			continue;
 		}

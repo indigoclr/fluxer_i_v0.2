@@ -39,7 +39,7 @@ test('mixer panel shows plugin editors (PTT状況表示はio build31で削除)',
 	for (const text of ['iEQ', 'iGATE', 'iCOMP', 'iLIMIT']) {
 		assert.match(panel, new RegExp(text));
 	}
-	assert.match(panel, /プラグイン編集/);
+	assert.match(panel, /編集`}/);
 });
 
 test('video panel shows share controls', () => {

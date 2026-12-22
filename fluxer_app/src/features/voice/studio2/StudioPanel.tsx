@@ -3,6 +3,7 @@
 import type React from 'react';
 import {useEffect, useRef, useState, useSyncExternalStore} from 'react';
 import {createPortal} from 'react-dom';
+import {shouldClosePluginPopupOnPointerDown} from './add41Core.mjs';
 import {getElectronAPI} from '@app/features/ui/utils/NativeUtils';
 import * as VoiceSettingsCommands from '@app/features/voice/commands/VoiceSettingsCommands';
 import VoiceSettings from '@app/features/voice/state/VoiceSettings';
@@ -64,6 +65,9 @@ import {
 
 
 const INSERT_OPTIONS = ['なし', 'iEQ', 'iGATE', 'iCOMP', 'iLIMIT', 'VST3'] as const;
+// Display names only; internal IDs are save keys (renaming = param loss).
+const BUILTIN_DISPLAY: Record<string,string> = {iEQ:'EQ', iGATE:'Gate', iCOMP:'Compressor', iLIMIT:'Limiter'};
+const displayInsert = (v: string): string => BUILTIN_DISPLAY[v] ?? v;
 type InsertOption = (typeof INSERT_OPTIONS)[number];
 
 interface InsertSlot {
@@ -848,7 +852,7 @@ const TrackStrip: React.FC<TrackStripProps> = ({
 
 			{/* Inserts A-J (reference slot rows 18px) */}
 			<div
-				style={{...sectionStyle, height: 212}}
+				style={{...sectionStyle, height: 234}}
 				aria-label={`${track.name} インサート`}
 				data-flx={`voice.studio2.strip.${track.id}.inserts`}
 			>
@@ -964,7 +968,7 @@ const TrackStrip: React.FC<TrackStripProps> = ({
 							}}
 							data-flx={`voice.studio2.strip.${track.id}.insert-${index}`}
 						>
-							<span style={{flex: 1, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis'}}>{slot.plugin === 'なし' ? '—' : slot.plugin}</span>
+							<span style={{flex: 1, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis'}}>{slot.plugin === 'なし' ? '—' : displayInsert(slot.plugin)}</span>
 							{vstStatus?.status === 'error' ? (
 								<span title={vstStatus.error ?? 'VST3接続エラー'} style={{flex: 'none', background: '#e5392e', color: '#fff', borderRadius: 2, padding: '0 3px', fontWeight: 800}} data-flx={`voice.studio2.strip.${track.id}.insert-${index}-vst-error`}>!</span>
 							) : vstStatus?.status === 'starting' ? (
@@ -1005,7 +1009,7 @@ const TrackStrip: React.FC<TrackStripProps> = ({
 									<button key={option} type="button" role="menuitem" aria-pressed={slot.plugin === option}
 										onClick={() => { setInsertPlugin(index, {plugin: option, vstPath: undefined, vstClassId: undefined, vstState: undefined, bypassed: false, inactive: false}); setInsertMenu(null); }}
 										style={{display: 'block', width: '100%', textAlign: 'left', padding: '4px 8px', border: 'none', borderRadius: 2, background: slot.plugin === option ? '#3a3a3d' : 'transparent', color: '#e2e2e2', fontSize: 11, cursor: 'pointer'}}>
-										{option === 'なし' ? 'No Insert（解除）' : option}
+										{option === 'なし' ? 'No Insert（解除）' : displayInsert(option)}
 									</button>
 								))}
 								<div style={{borderTop: '1px solid #333', padding: '4px 8px', color: '#9c9c9c', fontSize: 10, display: 'flex', justifyContent: 'space-between', alignItems: 'center'}}>
@@ -1050,6 +1054,10 @@ const TrackStrip: React.FC<TrackStripProps> = ({
 					</div>
 					);
 				})}
+
+			{track.kind === 'extra-stereo' && (
+				<button type="button" aria-label={`${track.name} アプリ音声を選択`} title="アプリ音声を選択" onClick={() => { onRequestAppAudio?.(); }} style={{display:'block',width:'100%',height:20,marginTop:2,padding:'0 4px',border:'none',borderRadius:2,background:'#3a3a3d',color:'#e2e2e2',fontSize:10,cursor:'pointer',whiteSpace:'nowrap'}} data-flx={`voice.studio2.strip.${track.id}.input.app-picker`}>アプリ選択</button>
+			)}
 			</div>
 
 			{/* Sends A-E, PT grammar: empty slot click opens the assignment
@@ -1175,20 +1183,7 @@ const TrackStrip: React.FC<TrackStripProps> = ({
 			    never compresses the selector in the 120px strip; other strips
 			    reserve the same row height to keep sections aligned. */}
 			<div style={{...sectionStyle, height: 72}} data-flx={`voice.studio2.strip.${track.id}.io`}>
-				{track.kind === 'extra-stereo' ? (
-					<button
-						type="button"
-						aria-label={`${track.name} アプリ音声を選択`}
-						title="アプリ音声を選択"
-						onClick={() => { onRequestAppAudio?.(); }}
-						style={{display: 'block', width: '100%', height: 20, marginBottom: 2, padding: '0 4px', border: 'none', borderRadius: 2, background: '#3a3a3d', color: '#e2e2e2', fontSize: 10, cursor: 'pointer', whiteSpace: 'nowrap'}}
-						data-flx={`voice.studio2.strip.${track.id}.input.app-picker`}
-					>
-						アプリ選択
-					</button>
-				) : (
-					<div aria-hidden style={{height: 20, marginBottom: 2}} />
-				)}
+				<div aria-hidden style={{height: 20, marginBottom: 2}} />
 				<div style={{display: 'flex', gap: 2, alignItems: 'center', height: 20}}>
 					<span style={{...labelStyle, width: 26, flex: 'none'}}>IN</span>
 					<select
@@ -1739,11 +1734,11 @@ const VstPopupBody: React.FC<{
 					type="button"
 					style={{padding: '6px 14px', borderRadius: 4, border: '1px solid #141415', background: '#3a3a3d', color: '#e2e2e2', fontSize: 12, cursor: 'pointer'}}
 					data-flx="voice.studio2.plugin-popup.vst-retry"
-					onClick={() => studioEngine.retryVstInsert(track.id, index)}
+					onClick={() => studioEngine.retryVstInsert(track.id, index, true)}
 				>
 					再試行
 				</button>
-				{status?.status === 'running' && status.hasEditor && status.instanceId !== null ? (
+				{status?.status === 'running' && status.instanceId !== null ? (
 					<button
 						type="button"
 						style={{padding: '6px 14px', borderRadius: 4, border: '1px solid #141415', background: '#3a3a3d', color: '#e2e2e2', fontSize: 12, cursor: 'pointer'}}
@@ -1780,14 +1775,17 @@ const PluginKnob: React.FC<{
 	dataFlx: string;
 }> = ({label, value, min, max, def, step = 0.1, log = false, format, onChange, disabled = false, dataFlx}) => (
 	<div style={{display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, minWidth: 58, opacity: disabled ? 0.35 : 1, pointerEvents: disabled ? 'none' : 'auto'}}>
-		<Knob
-			label={label}
+		<input
+			type="range"
+			aria-label={label}
+			title="縦フェーダー（Alt+クリックでリセット）"
 			value={log ? Math.log10(Math.max(min, value)) : value}
 			min={log ? Math.log10(min) : min}
 			max={log ? Math.log10(max) : max}
 			step={log ? 0.01 : step}
-			resetValue={log ? Math.log10(def) : def}
-			onChange={(next) => onChange(log ? Math.round(10 ** next * 100) / 100 : next)}
+			onChange={(e) => { const next = Number(e.target.value); onChange(log ? Math.round(10 ** next * 100) / 100 : next); }}
+			onClick={(e) => { if (e.altKey) { e.preventDefault(); onChange(def); } }}
+			style={{writingMode: 'vertical-lr', direction: 'rtl', width: 28, height: 96, margin: 0, cursor: 'ns-resize'}}
 			data-flx={dataFlx}
 		/>
 		<div style={{fontSize: 10, color: '#9c9c9c', fontWeight: 700, letterSpacing: '0.04em'}}>{label}</div>
@@ -1835,7 +1833,7 @@ const VerticalMeter: React.FC<{
 				)}
 			</div>
 			<div style={{fontSize: 10, color: '#9c9c9c', fontWeight: 700}}>{label}</div>
-			<div style={{fontSize: 10, fontVariantNumeric: 'tabular-nums'}}>{Number.isFinite(db) ? `${db.toFixed(1)}` : '-∞'}</div>
+			<div style={{fontSize: 10, fontVariantNumeric: 'tabular-nums'}}>{Number.isFinite(db) ? `${db.toFixed(1)} dB` : '-∞'}</div>
 		</div>
 	);
 };
@@ -1854,7 +1852,9 @@ const PluginPopup: React.FC<{
 	const [metrics, setMetrics] = useState({inputDb: -Infinity, outputDb: -Infinity, reductionDb: 0});
 	const [clipLatched, setClipLatched] = useState(false);
 	const [saveError, setSaveError] = useState<string | null>(null);
-	useEscapeLayer(true, onClose);
+	// Close only by pressing outside the popup (io build34): no Esc, no X.
+	// Backdrop pointerdown with target===currentTarget only (add41 A):
+	// press inside + release outside must stay open (click would close).
 	// Dynamic behaviour fixed at 30FPS (same interval as strip meters):
 	// graph cursor, IN/OUT meters and GR all read the actual DSP taps.
 	useEffect(() => {
@@ -1919,13 +1919,13 @@ const PluginPopup: React.FC<{
 	const isVst = slot.plugin.startsWith('VST3');
 	const isEq = slot.plugin === 'iEQ';
 	const pluginTitle = isEq
-		? 'EQ III（内蔵EQ）'
+		? '内蔵EQ'
 		: slot.plugin === 'iGATE'
-			? 'Dyn III ゲート（内蔵）'
+			? '内蔵ゲート'
 			: slot.plugin === 'iCOMP'
-				? 'Dyn III コンプレッサー（内蔵）'
+				? '内蔵コンプレッサー'
 				: slot.plugin === 'iLIMIT'
-					? 'Dyn III リミッター（内蔵）'
+					? '内蔵リミッター'
 					: slot.plugin;
 
 	// ---- EQ III graph geometry: log frequency 20Hz..20kHz, ±24dB ----
@@ -2078,14 +2078,10 @@ const PluginPopup: React.FC<{
 	return createPortal(
 		<div role="dialog" aria-label={`${slot.plugin} 編集`} data-flx="voice.studio2.plugin-popup"
 			style={{position: 'fixed', top: 'var(--native-titlebar-height, 32px)', left: 0, right: 0, bottom: 0, zIndex: STUDIO_Z.plugin, background: 'rgba(0,0,0,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center'}}
-			onClick={onClose}>
-			<div style={{width: 'min(96vw, 680px)', maxHeight: '92vh', overflowY: 'auto', background: '#2b2b2d', color: '#d9d9d9', borderRadius: 8, border: '1px solid rgba(255,255,255,0.16)', boxShadow: '0 16px 48px rgba(0,0,0,0.6)', padding: 14, boxSizing: 'border-box'}}
-				onClick={(e) => e.stopPropagation()}>
+			onPointerDown={(e) => { if (shouldClosePluginPopupOnPointerDown(e.target === e.currentTarget)) onClose(); }}>
+			<div style={{width: 'min(96vw, 680px)', maxHeight: '92vh', overflowY: 'auto', background: '#2b2b2d', color: '#d9d9d9', borderRadius: 8, border: '1px solid rgba(255,255,255,0.16)', boxShadow: '0 16px 48px rgba(0,0,0,0.6)', padding: 14, boxSizing: 'border-box'}}>
 				<div style={{display: 'flex', alignItems: 'center', height: 30, borderBottom: '1px solid #141415', marginBottom: 10}}>
 					<strong style={{flex: 1, fontSize: 14}}>{isVst ? slot.plugin : pluginTitle}<span style={{color: '#9c9c9c', fontSize: 11, fontWeight: 400}}>　{track.name} インサート{index + 1}{slot.bypassed ? '（バイパス中）' : ''}</span></strong>
-					<button type="button" aria-label="プラグイン編集を閉じる" title="閉じる (Esc)" onClick={onClose}
-						style={{border: 'none', background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: 16}}
-						data-flx="voice.studio2.plugin-popup.close">✕</button>
 				</div>
 				{saveError ? (
 					<div style={{color: '#e57373', fontSize: 12, marginBottom: 8}} data-flx="voice.studio2.plugin-popup.save-error">
@@ -2098,17 +2094,17 @@ const PluginPopup: React.FC<{
 					<>
 						<div style={{display: 'flex', gap: 10, alignItems: 'flex-start'}} data-flx="voice.studio2.plugin-popup.io-meter">
 							<VerticalMeter label="IN" db={metrics.inputDb} dataFlx="voice.studio2.plugin-popup.in-meter" />
-							<svg viewBox={`0 0 ${EQ_W} ${EQ_H}`} style={{flex: 1, minWidth: 0, height: 200, background: '#1b1b1d', borderRadius: 4, touchAction: 'none'}} data-flx="voice.studio2.plugin-popup.eq-graph" role="img" aria-label="EQ III 周波数グラフ（ポイントをドラッグで周波数・ゲイン、Ctrlドラッグ／ホイールでQ、Shiftクリックでゲイン反転）">
+							<svg viewBox={`0 0 ${EQ_W} ${EQ_H}`} style={{flex: 1, minWidth: 0, height: 200, background: '#1b1b1d', borderRadius: 4, touchAction: 'none'}} data-flx="voice.studio2.plugin-popup.eq-graph" role="img" aria-label="EQ 周波数グラフ (Hz / dB)（ポイントをドラッグで周波数・ゲイン、Ctrlドラッグ／ホイールでQ、Shiftクリックでゲイン反転）">
 								{[12, 0, -12].map((gain) => (
 									<g key={gain}>
 										<line x1={eqPlot.left} y1={eqY(gain)} x2={eqPlot.right} y2={eqY(gain)} stroke={gain === 0 ? '#4a4a4d' : '#2e2e30'} />
-										<text x={eqPlot.left - 4} y={eqY(gain) + 3} fill="#8f8f8f" fontSize="9" textAnchor="end">{gain > 0 ? `+${gain}` : gain}</text>
+										<text x={eqPlot.left - 4} y={eqY(gain) + 3} fill="#8f8f8f" fontSize="9" textAnchor="end">{gain > 0 ? `+${gain} dB` : `${gain} dB`}</text>
 									</g>
 								))}
 								{[50, 100, 200, 500, 1000, 2000, 5000, 10000].map((freq) => (
 									<g key={freq}>
 										<line x1={eqX(freq)} y1={eqPlot.top} x2={eqX(freq)} y2={eqPlot.bottom} stroke="#2e2e30" />
-										<text x={eqX(freq)} y={eqPlot.bottom + 14} fill="#8f8f8f" fontSize="9" textAnchor="middle">{freq >= 1000 ? `${freq / 1000}k` : freq}</text>
+										<text x={eqX(freq)} y={eqPlot.bottom + 14} fill="#8f8f8f" fontSize="9" textAnchor="middle">{freq >= 1000 ? `${freq / 1000} kHz` : `${freq} Hz`}</text>
 									</g>
 								))}
 								<text x={eqPlot.right} y={EQ_H - 2} fill="#8f8f8f" fontSize="9" textAnchor="end">Hz</text>
@@ -2178,7 +2174,7 @@ const PluginPopup: React.FC<{
 							<div data-flx="voice.studio2.plugin-popup.io-meter">
 								<VerticalMeter label="IN" db={metrics.inputDb} thresholdDb={threshold} dataFlx="voice.studio2.plugin-popup.in-meter" />
 							</div>
-							<svg viewBox={`0 0 ${EQ_W} ${EQ_H}`} style={{flex: 1, minWidth: 0, height: 200, background: '#1b1b1d', borderRadius: 4, touchAction: 'none'}} data-flx="voice.studio2.plugin-popup.dyn-curve" role="img" aria-label="Dyn III 伝達カーブ（閾値矢印をドラッグ）">
+							<svg viewBox={`0 0 ${EQ_W} ${EQ_H}`} style={{flex: 1, minWidth: 0, height: 200, background: '#1b1b1d', borderRadius: 4, touchAction: 'none'}} data-flx="voice.studio2.plugin-popup.dyn-curve" role="img" aria-label="ダイナミクス伝達カーブ (dB)（閾値矢印をドラッグ）">
 								{[-60, -48, -36, -24, -12, 0].map((db) => (
 									<g key={db}>
 										<line x1={dynX(db)} y1={dynPlot.top} x2={dynX(db)} y2={dynPlot.bottom} stroke="#2e2e30" />

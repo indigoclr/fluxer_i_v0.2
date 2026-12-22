@@ -6,6 +6,7 @@ import {createPortal} from 'react-dom';
 import Modal from '@app/features/ui/state/Modal';
 import MediaEngine, {useMediaEngineVersion} from '@app/features/voice/engine/MediaEngineFacade';
 import LocalVoiceState from '@app/features/voice/state/LocalVoiceState';
+import Keybind from '@app/features/input/state/InputKeybind';
 import {sortChannelsForOrdering} from '@fluxer/schema/src/domains/channel/GuildChannelOrdering';
 import {observer} from 'mobx-react-lite';
 import {installDebugActionRecorder, recordDebugAction, recordDebugError} from './debugLogger';
@@ -46,6 +47,7 @@ import {
 	type DiscordMentionLookup,
 } from './discordUiCore.mjs';
 import {
+	connectDiscordVoiceGateway,
 	disconnectDiscordVoice,
 	getDiscordVoiceState,
 	joinDiscordVoice,
@@ -103,6 +105,13 @@ import {menuPlacement, STUDIO_Z} from './sheetCore.mjs';
 // markUnread/report/debug have no Discord bot-REST equivalent and are
 // separated in the correspondence table, never faked.
 
+interface ForumTag {
+	id: string;
+	name: string;
+	emoji_id?: string | null;
+	emoji_name?: string | null;
+	moderated?: boolean;
+}
 interface Guild {
 	id: string;
 	name: string;
@@ -115,10 +124,25 @@ interface Channel {
 	position?: number;
 	parent_id?: string | null;
 	guild_id?: string;
-	thread_metadata?: {archived?: boolean; archive_timestamp?: string};
+	thread_metadata?: {
+		archived?: boolean;
+		archive_timestamp?: string;
+		create_timestamp?: string | null;
+		locked?: boolean;
+		auto_archive_duration?: number;
+	};
 	last_message_id?: string | null;
 	topic?: string | null;
 	rate_limit_per_user?: number;
+	message_count?: number;
+	member_count?: number;
+	total_message_sent?: number;
+	flags?: number;
+	owner_id?: string;
+	applied_tags?: Array<string>;
+	available_tags?: Array<ForumTag>;
+	default_sort_order?: number | null;
+	default_forum_layout?: number;
 }
 interface DiscordUser {
 	id: string;
@@ -126,6 +150,10 @@ interface DiscordUser {
 	global_name?: string | null;
 	avatar?: string | null;
 	bot?: boolean;
+	discriminator?: string;
+	accent_color?: number | null;
+	banner?: string | null;
+	public_flags?: number;
 }
 interface Member {
 	user: DiscordUser;
@@ -134,6 +162,8 @@ interface Member {
 	mute?: boolean;
 	deaf?: boolean;
 	communication_disabled_until?: string | null;
+	joined_at?: string;
+	premium_since?: string | null;
 }
 interface Role {
 	id: string;
@@ -151,7 +181,9 @@ interface Embed {
 	fields?: Array<{name: string; value: string; inline?: boolean}>;
 	image?: {url: string};
 	thumbnail?: {url: string};
-	footer?: {text?: string};
+	video?: {url?: string; width?: number; height?: number};
+	provider?: {name?: string; url?: string};
+	footer?: {text?: string; icon_url?: string};
 	timestamp?: string;
 }
 interface Attachment {
@@ -163,8 +195,10 @@ interface Attachment {
 	height?: number;
 	size?: number;
 }
+interface MessageComponent {type: number; label?: string; url?: string; custom_id?: string; disabled?: boolean; style?: number; content?: string; components?: Array<MessageComponent>; options?: Array<{label: string; description?: string}>; emoji?: {name?: string}}
 interface Message {
 	id: string;
+	type?: number;
 	content: string;
 	author: DiscordUser;
 	timestamp?: string;
@@ -178,6 +212,15 @@ interface Message {
 	pinned?: boolean;
 	flags?: number;
 	reactions?: Array<{emoji: {name: string; id?: string | null}; count: number; me: boolean}>;
+	components?: Array<MessageComponent>;
+	poll?: {question?: {text?: string}; answers?: Array<{answer_id?: number; poll_media?: {text?: string}}>; results?: {answer_counts?: Array<{id: number; count: number}>}; expiry?: string | null};
+	message_snapshots?: Array<{message: Message}>;
+	thread?: Channel;
+	interaction_metadata?: {name?: string; user?: DiscordUser};
+	webhook_id?: string;
+	call?: {participants?: Array<string>; ended_timestamp?: string | null};
+	activity?: {type?: number; party_id?: string};
+	application?: {name?: string};
 }
 interface DmConversation {
 	id: string;
@@ -214,7 +257,16 @@ type DiscordView =
 	| {kind: 'chat'}
 	| {kind: 'call'; channelName: string; channelId: string; guildId: string}
 	| {kind: 'memo'}
-	| {kind: 'threads'; forumName: string; threads: Array<Channel>};
+	| {
+			kind: 'threads';
+			forumId: string;
+			forumName: string;
+			topic?: string | null;
+			availableTags: Array<ForumTag>;
+			defaultSortOrder?: number | null;
+			defaultForumLayout?: number;
+			threads: Array<Channel>;
+	  };
 
 // Session store outside the component: UserArea unmounts DiscordMode on
 // close (and Fluxer fullscreen can unmount it too), so component state
@@ -300,6 +352,82 @@ const SpoilerSpan: React.FC<{children: React.ReactNode}> = ({children}) => {
 
 type ChannelLinkHandler = (channelId: string, guildId: string | null) => void;
 
+// Visible mouseover for every clickable link in chat (build34 NG:
+// チャンネルリンクのマウスオーバーが分からない). Inline styles have no
+// :hover, so hover/focus state drives background + underline; title
+// carries the destination as a tooltip.
+const HoverAnchor: React.FC<{
+	href: string;
+	title: string;
+	dataFlx: string;
+	style?: React.CSSProperties;
+	target?: string;
+	onClick?: (e: React.MouseEvent<HTMLAnchorElement>) => void;
+	children: React.ReactNode;
+}> = ({href, title, dataFlx, style, target, onClick, children}) => {
+	const [hovered, setHovered] = useState(false);
+	return (
+		<a
+			href={href}
+			title={title}
+			target={target}
+			rel={target === '_blank' ? 'noreferrer' : undefined}
+			onClick={onClick}
+			onMouseEnter={() => setHovered(true)}
+			onMouseLeave={() => setHovered(false)}
+			onFocus={() => setHovered(true)}
+			onBlur={() => setHovered(false)}
+			style={{
+				color: 'var(--text-link)',
+				cursor: 'pointer',
+				borderRadius: 3,
+				padding: '0 1px',
+				transition: 'background 80ms ease',
+				...style,
+				background: hovered ? 'var(--background-modifier-hover)' : (style?.background ?? 'transparent'),
+				textDecoration: hovered ? 'underline' : 'none',
+			}}
+			data-flx={dataFlx}
+		>
+			{children}
+		</a>
+	);
+};
+
+const HoverMentionButton: React.FC<{
+	title: string;
+	onClick: () => void;
+	children: React.ReactNode;
+}> = ({title, onClick, children}) => {
+	const [hovered, setHovered] = useState(false);
+	return (
+		<button
+			type="button"
+			title={title}
+			onClick={onClick}
+			onMouseEnter={() => setHovered(true)}
+			onMouseLeave={() => setHovered(false)}
+			onFocus={() => setHovered(true)}
+			onBlur={() => setHovered(false)}
+			style={{
+				background: hovered ? 'var(--background-modifier-selected)' : 'var(--markup-mention-fill)',
+				color: 'var(--text-link)',
+				borderRadius: 3,
+				padding: '0 2px',
+				fontWeight: 500,
+				border: 'none',
+				cursor: 'pointer',
+				font: 'inherit',
+				textDecoration: hovered ? 'underline' : 'none',
+				transition: 'background 80ms ease',
+			}}
+			data-flx="discord.mode.chat.channel-link"
+		>
+			{children}
+		</button>
+	);
+};
+
 function renderInline(
 	nodes: Array<DiscordInlineNode>,
 	keyPrefix: string,
@@ -322,15 +450,13 @@ function renderInline(
 				if (node.kind === 'channel' && node.id && onChannelLink) {
 					const channelId = node.id;
 					return (
-						<button
+						<HoverMentionButton
 							key={key}
-							type="button"
+							title={`${node.label} チャンネルを開く`}
 							onClick={() => onChannelLink(channelId, null)}
-							style={{background: 'var(--markup-mention-fill)', color: 'var(--text-link)', borderRadius: 3, padding: '0 2px', fontWeight: 500, border: 'none', cursor: 'pointer', font: 'inherit'}}
-							data-flx="discord.mode.chat.channel-link"
 						>
 							{node.label}
-						</button>
+						</HoverMentionButton>
 					);
 				}
 				return (
@@ -366,24 +492,30 @@ function renderInline(
 				const channelLink = parseDiscordChannelLink(node.url);
 				if (channelLink && onChannelLink) {
 					return (
-						<a
+						<HoverAnchor
 							key={key}
 							href={node.url}
+							title={`チャンネルを開く: ${node.url}`}
 							onClick={(e) => {
 								e.preventDefault();
 								onChannelLink(channelLink.channelId, channelLink.guildId);
 							}}
-							style={{color: 'var(--text-link)', cursor: 'pointer'}}
-							data-flx="discord.mode.chat.channel-url-link"
+							dataFlx="discord.mode.chat.channel-url-link"
 						>
-							{node.label}
-						</a>
+							{node.children ? renderInline(node.children, key, onChannelLink) : node.label}
+						</HoverAnchor>
 					);
 				}
 				return (
-					<a key={key} href={node.url} target="_blank" rel="noreferrer" style={{color: 'var(--text-link)'}}>
-						{node.label}
-					</a>
+					<HoverAnchor
+						key={key}
+						href={node.url}
+						title={node.url}
+						target="_blank"
+						dataFlx="discord.mode.chat.external-link"
+					>
+						{node.children ? renderInline(node.children, key, onChannelLink) : node.label}
+					</HoverAnchor>
 				);
 			}
 			case 'bold':
@@ -463,6 +595,38 @@ const formatTimestamp = (iso?: string): string => {
 	return new Intl.DateTimeFormat('ja-JP', {month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit'}).format(date);
 };
 
+const systemMessageText = (m: Message): string | null => {
+	const name = userDisplayName(m.author);
+	switch (m.type) {
+		case 7: return `👋 ${name} がサーバーに参加しました。ようこそ！`;
+		case 1: return `📌 ${name} がメッセージをピン留めしました`;
+		case 2: return `📞 ${name} が通話を開始しました`;
+		case 3: return `📞 通話が終了しました`;
+		case 4: return `✏️ チャンネル名が変更されました`;
+		case 5: return `🖼 チャンネルアイコンが変更されました`;
+		case 6: return `📌 ${name} がメッセージをピン留めしました`;
+		case 8: return `🚀 ${name} がサーバーをブーストしました`;
+		case 9: case 10: case 11: return `🚀 ${name} のブーストでサーバーがレベルアップしました`;
+		case 12: return `📣 ${name} がチャンネルをフォローしました`;
+		case 18: return `🧵 ${name} がスレッドを作成しました${m.thread ? `: ${m.thread.name}` : ''}`;
+		case 21: return `🧵 スレッドへの招待`;
+		case 22: return `💡 リマインダー`;
+		case 24: return `🤖 ${name} のコマンド実行結果`;
+		default: return null;
+	}
+};
+const renderComponents = (components: Array<MessageComponent> | undefined, keyPrefix: string): React.ReactNode => {
+	if (!components?.length) return null;
+	return (<div style={{display:'flex',flexDirection:'column',gap:6,marginTop:6}} data-flx="discord.mode.chat.components">{components.map((c,i)=>{
+		const key=`${keyPrefix}-${i}`;
+		if (c.type===1) return <div key={key} style={{display:'flex',gap:6,flexWrap:'wrap'}}>{renderComponents(c.components,key)}</div>;
+		if (c.type===2) { const inner=<>{c.emoji?.name ? `${c.emoji.name} ` : ''}{c.label ?? 'ボタン'}{c.url ? ' ↗' : ''}</>; const style: React.CSSProperties={padding:'6px 12px',borderRadius:6,border:'none',background:c.style===4?'var(--status-danger)':c.style===3?'var(--status-online, #23a55a)':c.style===1?'var(--brand-primary)':'var(--background-secondary-lighter)',color:'#fff',cursor:c.disabled?'default':'pointer',opacity:c.disabled?0.5:1,fontWeight:600,textDecoration:'none'}; return c.url ? <a key={key} href={c.url} target="_blank" rel="noreferrer" style={style} data-flx="discord.mode.chat.component-button">{inner}</a> : <button key={key} type="button" disabled title="このボタンはBot操作のためここでは実行できません" style={style} data-flx="discord.mode.chat.component-button">{inner}</button>; }
+		if (c.type===3||c.type===5||c.type===6||c.type===7||c.type===8) return <select key={key} disabled aria-label="セレクトメニュー（表示のみ）" style={{maxWidth:360,padding:'6px 8px',borderRadius:6}} data-flx="discord.mode.chat.component-select"><option>{c.options?.[0]?.label ?? '選択肢'}</option>{(c.options??[]).slice(1).map((o,j)=><option key={j}>{o.label}</option>)}</select>;
+		if (c.type===10) return <div key={key} data-flx="discord.mode.chat.component-text">{c.content}</div>;
+		if (c.components?.length) return <div key={key} style={{border:'1px solid var(--background-modifier-accent)',borderRadius:8,padding:10}}>{renderComponents(c.components,key)}</div>;
+		return <div key={key} style={{color:'var(--text-chat-muted)',fontSize:12}} data-flx="discord.mode.chat.component-unknown">未対応のコンポーネント（type {c.type}）</div>;
+	})}</div>);
+};
 const EmbedView: React.FC<{embed: Embed; lookup: DiscordMentionLookup; onChannelLink?: ChannelLinkHandler}> = ({embed, lookup, onChannelLink}) => {
 	const color = embed.color ? `#${embed.color.toString(16).padStart(6, '0')}` : 'var(--background-modifier-accent)';
 	return (
@@ -478,9 +642,9 @@ const EmbedView: React.FC<{embed: Embed; lookup: DiscordMentionLookup; onChannel
 			)}
 			{embed.title &&
 				(embed.url ? (
-					<a href={embed.url} target="_blank" rel="noreferrer" style={{color: 'var(--text-link)', fontWeight: 700, display: 'block', marginTop: 4}}>
+					<HoverAnchor href={embed.url} title={embed.url} target="_blank" style={{fontWeight: 700, display: 'block', marginTop: 4}} dataFlx="discord.mode.chat.embed-link">
 						{embed.title}
-					</a>
+					</HoverAnchor>
 				) : (
 					<div style={{fontWeight: 700, marginTop: 4}}>{embed.title}</div>
 				))}
@@ -495,6 +659,8 @@ const EmbedView: React.FC<{embed: Embed; lookup: DiscordMentionLookup; onChannel
 					))}
 				</div>
 			)}
+			{embed.provider?.name && <div style={{fontSize: 12, color: 'var(--text-chat-muted)'}}>{embed.provider.name}</div>}
+			{embed.video?.url && <video src={embed.video.url} controls style={{maxWidth: 400, width: '100%', borderRadius: 6, marginTop: 8}} data-flx="discord.mode.chat.embed-video" />}
 			{embed.thumbnail?.url && <img src={embed.thumbnail.url} alt="" style={{maxWidth: 120, borderRadius: 6, marginTop: 8}} />}
 			{embed.image?.url && <img src={embed.image.url} alt="" style={{maxWidth: 400, width: '100%', borderRadius: 6, marginTop: 8}} />}
 			{(embed.footer?.text || embed.timestamp) && (
@@ -502,6 +668,447 @@ const EmbedView: React.FC<{embed: Embed; lookup: DiscordMentionLookup; onChannel
 					{embed.footer?.text}
 					{embed.footer?.text && embed.timestamp ? ' • ' : ''}
 					{formatTimestamp(embed.timestamp)}
+				</div>
+			)}
+		</div>
+	);
+};
+
+
+// --- Discord-like forum view ---
+// Header/topic, search, tag filter chips, sort (recent activity /
+// creation / replies), list/gallery toggle and post cards with owner,
+// created/archive time, reply/member counts, tag chips and archived
+// badge. All data comes from the thread objects already fetched
+// (active + archived); owner names resolve from the loaded member list
+// only, never raw IDs.
+type ForumSort = 'activity' | 'created' | 'replies';
+type ForumLayout = 'list' | 'gallery';
+
+const snowflakeTime = (id?: string | null): number => {
+	if (!id) return 0;
+	try {
+		return Number(BigInt(id) >> 22n) + 1420070400000;
+	} catch {
+		return 0;
+	}
+};
+const threadCreatedAt = (t: Channel): number => {
+	const created = t.thread_metadata?.create_timestamp
+		? new Date(t.thread_metadata.create_timestamp).getTime()
+		: Number.NaN;
+	return Number.isNaN(created) ? snowflakeTime(t.id) : created;
+};
+const threadActivityAt = (t: Channel): number =>
+	snowflakeTime(t.last_message_id) ||
+	(t.thread_metadata?.archive_timestamp
+		? new Date(t.thread_metadata.archive_timestamp).getTime() || 0
+		: 0) ||
+	threadCreatedAt(t);
+const threadReplyCount = (t: Channel): number | null => {
+	const total = t.total_message_sent ?? t.message_count;
+	return total == null ? null : Math.max(0, total - 1);
+};
+const formatForumDateTime = (ms: number): string =>
+	ms > 0
+		? new Intl.DateTimeFormat('ja-JP', {
+				year: 'numeric',
+				month: 'numeric',
+				day: 'numeric',
+				hour: '2-digit',
+				minute: '2-digit',
+			}).format(new Date(ms))
+		: '';
+
+const ForumView: React.FC<{
+	forumName: string;
+	topic?: string | null;
+	availableTags: Array<ForumTag>;
+	defaultSortOrder?: number | null;
+	defaultForumLayout?: number;
+	threads: Array<Channel>;
+	members: Array<Member>;
+	onOpen: (thread: Channel) => void;
+}> = ({forumName, topic, availableTags, defaultSortOrder, defaultForumLayout, threads, members, onOpen}) => {
+	// Discord defaults: sort 0=recent activity, 1=creation date;
+	// layout 1=list, 2=gallery.
+	const [query, setQuery] = useState('');
+	const [selectedTagIds, setSelectedTagIds] = useState<Array<string>>([]);
+	const [sort, setSort] = useState<ForumSort>(defaultSortOrder === 1 ? 'created' : 'activity');
+	const [layout, setLayout] = useState<ForumLayout>(defaultForumLayout === 2 ? 'gallery' : 'list');
+	const [hoverId, setHoverId] = useState<string | null>(null);
+
+	const ownerById = useMemo(() => new Map(members.map((m) => [m.user.id, m])), [members]);
+	const tagById = useMemo(() => new Map(availableTags.map((tag) => [tag.id, tag])), [availableTags]);
+	const tagCounts = useMemo(() => {
+		const counts = new Map<string, number>();
+		for (const t of threads) {
+			for (const id of t.applied_tags ?? []) counts.set(id, (counts.get(id) ?? 0) + 1);
+		}
+		return counts;
+	}, [threads]);
+	const archivedCount = threads.filter((t) => t.thread_metadata?.archived).length;
+
+	const visibleThreads = useMemo(() => {
+		const needle = query.trim().toLowerCase();
+		const filtered = threads.filter((t) => {
+			if (selectedTagIds.length > 0 && !selectedTagIds.every((id) => (t.applied_tags ?? []).includes(id))) {
+				return false;
+			}
+			if (!needle) return true;
+			const owner = t.owner_id ? ownerById.get(t.owner_id) : undefined;
+			const haystack = [
+				t.name,
+				owner ? displayNameOf(owner) : '',
+				...(t.applied_tags ?? []).map((id) => tagById.get(id)?.name ?? ''),
+			]
+				.join('\n')
+				.toLowerCase();
+			return haystack.includes(needle);
+		});
+		const by = {
+			activity: (a: Channel, b: Channel) => threadActivityAt(b) - threadActivityAt(a),
+			created: (a: Channel, b: Channel) => threadCreatedAt(b) - threadCreatedAt(a),
+			replies: (a: Channel, b: Channel) =>
+				(threadReplyCount(b) ?? -1) - (threadReplyCount(a) ?? -1) ||
+				threadActivityAt(b) - threadActivityAt(a),
+		}[sort];
+		return [...filtered].sort(by);
+	}, [threads, query, selectedTagIds, sort, ownerById, tagById]);
+
+	const toggleTag = (id: string) =>
+		setSelectedTagIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+	const clearFilters = () => {
+		setQuery('');
+		setSelectedTagIds([]);
+	};
+	const isFiltered = query.trim() !== '' || selectedTagIds.length > 0;
+	const chipStyle = (selected: boolean): React.CSSProperties => ({
+		display: 'inline-flex',
+		alignItems: 'center',
+		gap: 4,
+		padding: '4px 10px',
+		borderRadius: 999,
+		border: '1px solid var(--background-modifier-accent)',
+		background: selected ? 'var(--brand-primary)' : 'var(--background-secondary-lighter)',
+		color: selected ? 'var(--text-on-brand-primary)' : 'inherit',
+		cursor: 'pointer',
+		fontSize: 12,
+		fontWeight: 600,
+	});
+	const toggleStyle = (selected: boolean): React.CSSProperties => ({
+		padding: '6px 10px',
+		borderRadius: 6,
+		border: '1px solid var(--background-modifier-accent)',
+		background: selected ? 'var(--background-modifier-selected)' : 'transparent',
+		color: 'inherit',
+		cursor: 'pointer',
+		fontSize: 13,
+		fontWeight: selected ? 700 : 400,
+	});
+
+	return (
+		<div
+			style={{flex: 1, overflowY: 'auto', padding: 16, display: 'flex', flexDirection: 'column', gap: 12}}
+			data-flx="discord.mode.threads"
+		>
+			<div data-flx="discord.mode.threads.header">
+				<div style={{display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap'}}>
+					<strong style={{fontSize: 20}}>💬 {forumName}</strong>
+					<span style={{fontSize: 12, color: 'var(--text-chat-muted)'}}>
+						{isFiltered ? `${visibleThreads.length} / ${threads.length}件` : `${threads.length}件`}
+						{archivedCount > 0 ? `（アーカイブ済み ${archivedCount}件）` : ''}
+					</span>
+				</div>
+				{topic && (
+					<div
+						style={{marginTop: 4, fontSize: 13, color: 'var(--text-chat-muted)', overflowWrap: 'anywhere'}}
+						data-flx="discord.mode.threads.topic"
+					>
+						{topic}
+					</div>
+				)}
+			</div>
+			<div style={{display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center'}} data-flx="discord.mode.threads.controls">
+				<input
+					type="search"
+					aria-label="フォーラム内を検索"
+					placeholder="投稿を検索"
+					value={query}
+					onChange={(e) => setQuery(e.target.value)}
+					style={{
+						flex: '1 1 200px',
+						minHeight: 36,
+						padding: '6px 10px',
+						borderRadius: 8,
+						border: '1px solid var(--background-modifier-accent)',
+						background: 'var(--background-textarea)',
+						color: 'inherit',
+					}}
+					data-flx="discord.mode.threads.search"
+				/>
+				<select
+					aria-label="並び替え"
+					value={sort}
+					onChange={(e) => setSort(e.target.value as ForumSort)}
+					style={{
+						minHeight: 36,
+						padding: '6px 8px',
+						borderRadius: 8,
+						border: '1px solid var(--background-modifier-accent)',
+						background: 'var(--background-textarea)',
+						color: 'inherit',
+					}}
+					data-flx="discord.mode.threads.sort"
+				>
+					<option value="activity">最近のアクティビティ</option>
+					<option value="created">作成日時</option>
+					<option value="replies">返信数</option>
+				</select>
+				<span style={{display: 'inline-flex', gap: 4}} role="group" aria-label="表示形式">
+					<button
+						type="button"
+						aria-pressed={layout === 'list'}
+						onClick={() => setLayout('list')}
+						style={toggleStyle(layout === 'list')}
+						data-flx="discord.mode.threads.layout-list"
+					>
+						☰ リスト
+					</button>
+					<button
+						type="button"
+						aria-pressed={layout === 'gallery'}
+						onClick={() => setLayout('gallery')}
+						style={toggleStyle(layout === 'gallery')}
+						data-flx="discord.mode.threads.layout-gallery"
+					>
+						▦ ギャラリー
+					</button>
+				</span>
+			</div>
+			{availableTags.length > 0 && (
+				<div
+					style={{display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center'}}
+					data-flx="discord.mode.threads.tag-filters"
+				>
+					<button
+						type="button"
+						aria-pressed={selectedTagIds.length === 0}
+						onClick={() => setSelectedTagIds([])}
+						style={chipStyle(selectedTagIds.length === 0)}
+						data-flx="discord.mode.threads.tag-filter-all"
+					>
+						すべて
+					</button>
+					{availableTags.map((tag) => (
+						<button
+							key={tag.id}
+							type="button"
+							aria-pressed={selectedTagIds.includes(tag.id)}
+							onClick={() => toggleTag(tag.id)}
+							style={chipStyle(selectedTagIds.includes(tag.id))}
+							data-flx="discord.mode.threads.tag-filter"
+						>
+							{tag.emoji_name ? `${tag.emoji_name} ` : ''}
+							{tag.name}
+							<span style={{opacity: 0.75}}>{tagCounts.get(tag.id) ?? 0}</span>
+						</button>
+					))}
+				</div>
+			)}
+			{visibleThreads.length === 0 ? (
+				<div
+					style={{
+						padding: '32px 16px',
+						textAlign: 'center',
+						color: 'var(--text-chat-muted)',
+						border: '1px dashed var(--background-modifier-accent)',
+						borderRadius: 12,
+					}}
+					data-flx="discord.mode.threads.empty"
+				>
+					<div style={{fontSize: 28}} aria-hidden="true">
+						💬
+					</div>
+					<div style={{marginTop: 8, fontWeight: 700, color: 'inherit'}}>
+						{threads.length === 0 ? 'まだ投稿がありません' : '条件に合う投稿がありません'}
+					</div>
+					<div style={{marginTop: 4, fontSize: 13}}>
+						{threads.length === 0
+							? 'このフォーラムにはアクティブ・アーカイブ済みともスレッドがありません'
+							: '検索語やタグの絞り込みを変えてみてください'}
+					</div>
+					{isFiltered && (
+						<button
+							type="button"
+							onClick={clearFilters}
+							style={{...toggleStyle(false), marginTop: 12}}
+							data-flx="discord.mode.threads.clear-filters"
+						>
+							絞り込みを解除
+						</button>
+					)}
+				</div>
+			) : (
+				<div
+					style={
+						layout === 'gallery'
+							? {display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 12}
+							: {display: 'flex', flexDirection: 'column', gap: 8}
+					}
+					data-flx="discord.mode.threads.list"
+				>
+					{visibleThreads.map((t) => {
+						const owner = t.owner_id ? ownerById.get(t.owner_id) : undefined;
+						const archived = t.thread_metadata?.archived === true;
+						const pinned = ((t.flags ?? 0) & 2) !== 0;
+						const replies = threadReplyCount(t);
+						const hovered = hoverId === t.id;
+						return (
+							<button
+								key={t.id}
+								type="button"
+								onClick={() => onOpen(t)}
+								onMouseEnter={() => setHoverId(t.id)}
+								onMouseLeave={() => setHoverId((prev) => (prev === t.id ? null : prev))}
+								onFocus={() => setHoverId(t.id)}
+								onBlur={() => setHoverId((prev) => (prev === t.id ? null : prev))}
+								style={{
+									display: 'flex',
+									flexDirection: 'column',
+									gap: 8,
+									textAlign: 'left',
+									padding: '14px 16px',
+									minHeight: layout === 'gallery' ? 150 : undefined,
+									borderRadius: 12,
+									border: `1px solid ${hovered ? 'var(--brand-primary)' : 'var(--background-modifier-accent)'}`,
+									background: hovered
+										? 'var(--background-modifier-hover)'
+										: 'var(--background-secondary-lighter)',
+									boxShadow: hovered ? '0 2px 8px rgba(0,0,0,0.25)' : 'none',
+									color: 'inherit',
+									cursor: 'pointer',
+									transition: 'background 80ms ease, border-color 80ms ease',
+								}}
+								data-flx="discord.mode.threads.thread"
+							>
+								<span style={{display: 'flex', alignItems: 'center', gap: 8, width: '100%'}}>
+									{owner ? (
+										<img
+											src={avatarUrlOf(owner.user)}
+											alt=""
+											style={{width: 24, height: 24, borderRadius: '50%', flex: 'none'}}
+										/>
+									) : (
+										<span
+											aria-hidden="true"
+											style={{
+												width: 24,
+												height: 24,
+												borderRadius: '50%',
+												flex: 'none',
+												display: 'inline-flex',
+												alignItems: 'center',
+												justifyContent: 'center',
+												background: 'var(--background-modifier-selected)',
+												fontSize: 12,
+											}}
+										>
+											?
+										</span>
+									)}
+									<span style={{fontSize: 13, fontWeight: 600}} data-flx="discord.mode.threads.thread.owner">
+										{owner ? displayNameOf(owner) : '投稿者不明'}
+									</span>
+									<span style={{marginLeft: 'auto', display: 'inline-flex', gap: 4, flex: 'none'}}>
+										{pinned && (
+											<span
+												style={{
+													fontSize: 11,
+													fontWeight: 700,
+													padding: '2px 6px',
+													borderRadius: 4,
+													background: 'var(--background-modifier-selected)',
+												}}
+												data-flx="discord.mode.threads.thread.pinned-badge"
+											>
+												📌 固定
+											</span>
+										)}
+										{archived && (
+											<span
+												style={{
+													fontSize: 11,
+													fontWeight: 700,
+													padding: '2px 6px',
+													borderRadius: 4,
+													background: 'var(--background-modifier-selected)',
+													color: 'var(--text-chat-muted)',
+												}}
+												data-flx="discord.mode.threads.thread.archived-badge"
+											>
+												📦 アーカイブ済み
+											</span>
+										)}
+									</span>
+								</span>
+								<span
+									style={{
+										display: 'block',
+										fontWeight: 700,
+										fontSize: 16,
+										overflowWrap: 'anywhere',
+										flex: layout === 'gallery' ? 1 : undefined,
+									}}
+								>
+									{t.name}
+								</span>
+								{(t.applied_tags?.length ?? 0) > 0 && (
+									<span style={{display: 'flex', gap: 4, flexWrap: 'wrap'}} data-flx="discord.mode.threads.thread.tags">
+										{(t.applied_tags ?? []).map((id) => {
+											const tag = tagById.get(id);
+											return (
+												<span
+													key={id}
+													style={{
+														fontSize: 11,
+														fontWeight: 600,
+														padding: '2px 8px',
+														borderRadius: 999,
+														background: 'var(--background-modifier-selected)',
+													}}
+												>
+													{tag?.emoji_name ? `${tag.emoji_name} ` : ''}
+													{tag?.name ?? 'タグ'}
+												</span>
+											);
+										})}
+									</span>
+								)}
+								<span
+									style={{
+										display: 'flex',
+										gap: 12,
+										flexWrap: 'wrap',
+										fontSize: 12,
+										color: 'var(--text-chat-muted)',
+									}}
+									data-flx="discord.mode.threads.thread.meta"
+								>
+									<span title={`作成: ${formatForumDateTime(threadCreatedAt(t))}`}>
+										🕒 {formatForumDateTime(threadCreatedAt(t))}
+									</span>
+									{archived && t.thread_metadata?.archive_timestamp && (
+										<span title={`アーカイブ: ${formatForumDateTime(new Date(t.thread_metadata.archive_timestamp).getTime())}`}>
+											📦 {formatForumDateTime(new Date(t.thread_metadata.archive_timestamp).getTime())}
+										</span>
+									)}
+									{replies != null && <span>💬 返信 {replies}件</span>}
+									{t.member_count != null && <span>👥 参加 {t.member_count}人</span>}
+								</span>
+							</button>
+						);
+					})}
 				</div>
 			)}
 		</div>
@@ -582,6 +1189,7 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 		const [replyTo, setReplyTo] = useState<Message | null>(null);
 		const [hoverId, setHoverId] = useState<string | null>(null);
 		const [emojiPickerFor, setEmojiPickerFor] = useState<string | null>(null);
+		const [profile, setProfile] = useState<{user: DiscordUser; member?: Member} | null>(null);
 		// Monotonic request sequence: a slow earlier response must never
 		// overwrite the channel/DM/guild the user has since opened.
 		const requestSeqRef = useRef(0);
@@ -724,6 +1332,19 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 					// Fluxer準拠の表示順: Fluxer本体の順序関数そのまま
 					// (カテゴリ配下に集約、テキスト系→ボイス系、各position順)。
 					ch = sortChannelsForOrdering(raw.map((c) => ({...c, parentId: c.parent_id ?? null})));
+				// Active threads are not in /guilds/{id}/channels; merge
+				// under parents so they are visible in the list.
+				try {
+					const active = (await api(`/guilds/${id}/threads/active`)) as {threads?: Array<Channel>};
+					const threads = (active.threads ?? []).filter((t) => isThreadType(t.type));
+					if (threads.length) {
+						const byParent = new Map<string, Array<Channel>>();
+						for (const t of threads) { const k=t.parent_id??''; byParent.set(k,[...(byParent.get(k)??[]),t]); }
+						const merged: Array<Channel> = [];
+						for (const c of ch) { merged.push(c); merged.push(...(byParent.get(c.id) ?? [])); }
+						ch = merged;
+					}
+				} catch { /* threads optional */ }
 				} catch (e) {
 					if (isCurrentSeq(seq)) {
 						setStatus(`チャンネル取得失敗: ${e instanceof Error ? e.message : String(e)}`);
@@ -804,6 +1425,7 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 				}
 				recordDebugAction(`Discordモード: 接続 ${userDisplayName(me)} サーバー${list.length}件`);
 				setGuilds(list);
+				void connectDiscordVoiceGateway(effectiveToken, list[0]?.id).catch(() => {});
 				// フレンド欄: DM可能ユーザー一覧は全サーバー分を集約し、
 				// 既存DM会話も同じ欄へ出す。取得失敗は接続自体を落とさない。
 				const [guildMembers, conversations] = await Promise.all([
@@ -897,7 +1519,16 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 				return;
 			}
 			if (isForumLikeType(c.type)) {
-				setView({kind: 'threads', forumName: c.name, threads: []});
+				const forumView = {
+					kind: 'threads' as const,
+					forumId: c.id,
+					forumName: c.name,
+					topic: c.topic ?? null,
+					availableTags: c.available_tags ?? [],
+					defaultSortOrder: c.default_sort_order ?? null,
+					defaultForumLayout: c.default_forum_layout,
+				};
+				setView({...forumView, threads: []});
 				setStatus(`「${c.name}」のスレッドを取得中…`);
 				// Active threads alone hid every auto-archived (期限切れ)
 				// forum post (build32 NG). Fetch both; one source failing
@@ -917,7 +1548,7 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 					return;
 				}
 				const threads = mergeDiscordThreads(activeThreads, archivedThreads, c.id);
-				setView({kind: 'threads', forumName: c.name, threads});
+				setView({...forumView, threads});
 				setStatus(`「${c.name}」: スレッド${threads.length}件（アーカイブ済み含む）`);
 				return;
 			}
@@ -934,6 +1565,11 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 			}
 		};
 
+		const openVoiceChat = async (c: Channel) => {
+			const seq = nextSeq(); setDmName(null); setView({kind: 'chat'}); setChannelId(c.id); setMessages([]);
+			try { await fetchMessages(c.id, seq); if (isCurrentSeq(seq)) setStatus(`「${c.name}」のインチャットを表示中`); }
+			catch (e) { if (isCurrentSeq(seq)) setStatus(`インチャット取得失敗: ${e instanceof Error ? e.message : String(e)}`); }
+		};
 		// Chat channel links (<#id> / discord.com/channels/...): the
 		// target may be a thread or a channel of another guild that is
 		// not in the current list, so fetch it by id and open it through
@@ -1141,11 +1777,12 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 			if (!channelId) return;
 			try {
 				const name = (m.content.trim() || 'スレッド').slice(0, 100);
-				await api(`/channels/${channelId}/messages/${m.id}/threads`, {
+				const created = (await api(`/channels/${channelId}/messages/${m.id}/threads`, {
 					method: 'POST',
 					body: JSON.stringify({name, auto_archive_duration: 1440}),
-				});
+				})) as Channel;
 				setStatus(`スレッド「${name}」を作成しました`);
+				if (created?.id) await openChannel({...created, type: created.type ?? CHANNEL_TYPE.PUBLIC_THREAD});
 			} catch (e) {
 				setStatus(`スレッド作成失敗: ${e instanceof Error ? e.message : String(e)}`);
 			}
@@ -1453,7 +2090,7 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 							: homeSelected
 								? 'フレンド'
 								: channel
-									? `# ${channel.name}`
+									? `${isThreadType(channel.type) ? '💬' : isVoiceLikeType(channel.type) ? '🔊' : '#'} ${channel.name}`
 									: 'Discordモード';
 		const draftPlaceholder =
 			view.kind !== 'chat'
@@ -1639,33 +2276,29 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 												{collapsedCategories.has(c.id) ? '▸' : '▾'} {c.name}
 											</button>
 										) : (
-										<button
-											key={c.id}
-											type="button"
-											aria-pressed={view.kind === 'chat' && c.id === channelId && !dmName}
-											onClick={() => void openChannel(c)}
-											onContextMenu={(e) =>
-												context(e, channelMenuItems(c))
-											}
-											style={{
-												...rowStyle(view.kind === 'chat' && c.id === channelId && !dmName),
-												color: view.kind === 'chat' && c.id === channelId && !dmName ? 'inherit' : 'var(--text-chat-muted)',
-												fontWeight: view.kind === 'chat' && c.id === channelId && !dmName ? 600 : 400,
-											}}
-											data-flx="discord.mode.channels.channel"
-										>
-											<span style={{overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis'}}>
-												{channelGlyph(c.type)}
-												{c.name}
-											</span>
+										<div key={c.id} style={{marginLeft: isThreadType(c.type) ? 18 : 0}}>
+										<div style={{display: 'flex', alignItems: 'center'}}>
+										<button type="button" aria-pressed={view.kind === 'chat' && c.id === channelId && !dmName} onClick={() => void openChannel(c)} onContextMenu={(e) => context(e, channelMenuItems(c))} style={{...rowStyle(view.kind === 'chat' && c.id === channelId && !dmName), flex: 1, minWidth: 0, color: view.kind === 'chat' && c.id === channelId && !dmName ? 'inherit' : 'var(--text-chat-muted)', fontWeight: view.kind === 'chat' && c.id === channelId && !dmName ? 600 : 400}} data-flx="discord.mode.channels.channel">
+											<span style={{overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis'}}>{channelGlyph(c.type)}{c.name}</span>
 										</button>
+										{isVoiceLikeType(c.type) && <button type="button" aria-label={`${c.name} インチャットを開く`} title="インチャット" onClick={() => void openVoiceChat(c)} style={{border: 'none', background: 'transparent', color: 'var(--text-chat-muted)', cursor: 'pointer', padding: '4px 6px'}} data-flx="discord.mode.channels.voice-chat">💬</button>}
+										</div>
+										{isVoiceLikeType(c.type) && voiceState.members.filter((vm) => vm.channelId === c.id).map((vm) => { const member = members.find((m) => m.user.id === vm.userId); const label = member ? displayNameOf(member) : vm.userId === voiceState.selfId && selfUser ? userDisplayName(selfUser) : 'メンバー'; return (
+											<button key={vm.userId} type="button" onClick={() => member && setProfile({user: member.user, member})} style={{display: 'flex', alignItems: 'center', gap: 6, width: '100%', padding: '3px 8px 3px 28px', border: 'none', background: 'transparent', color: 'var(--text-chat-muted)', cursor: 'pointer', textAlign: 'left'}} data-flx="discord.mode.channels.voice-member">
+												<span style={{width: 8, height: 8, borderRadius: '50%', flex: 'none', background: vm.speaking ? 'var(--status-online, #23a55a)' : 'transparent', boxShadow: vm.speaking ? '0 0 0 2px var(--status-online, #23a55a)' : 'none'}} />
+												{member ? avatarImg(member.user, 20) : selfUser && vm.userId === voiceState.selfId ? avatarImg(selfUser, 20) : null}
+												<span style={{overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis'}}>{label}</span>
+												{(vm.selfMute || vm.mute) && <span aria-label="ミュート">🔇</span>}{(vm.selfDeaf || vm.deaf) && <span aria-label="デフン">🎧</span>}{vm.selfVideo && <span aria-label="ビデオ">📹</span>}{vm.selfStream && <span aria-label="画面共有">🖥</span>}
+											</button>); })}
+										</div>
 									),
 								)}
 								{channels.length === 0 && <div style={{color: 'var(--text-chat-muted)', fontSize: 13, padding: 8}}>接続するとチャンネルが表示名で並びます</div>}
 							</>
 						)}
 					</div>
-					<div style={{height: 52, minHeight: 52, display: 'flex', alignItems: 'center', gap: 8, padding: '0 8px', background: 'var(--panel-control-bg)'}} data-flx="discord.mode.user-panel">
+					{voiceState.phase === 'connected' && <div style={{padding:'8px 10px',background:'var(--background-secondary-alt)',borderTop:'1px solid var(--background-modifier-accent)'}} data-flx="discord.mode.voice-connected-band"><div style={{color:'var(--status-online, #23a55a)',fontWeight:800,fontSize:13}}>🟢 音声接続済み</div><div style={{fontSize:12,color:'var(--text-chat-muted)',overflow:'hidden',whiteSpace:'nowrap',textOverflow:'ellipsis'}}>{channels.find((c)=>c.id===voiceState.channelId)?.name ?? 'ボイスチャンネル'} / {guild?.name ?? ''}</div></div>}
+<div style={{height: 52, minHeight: 52, display: 'flex', alignItems: 'center', gap: 8, padding: '0 8px', background: 'var(--panel-control-bg)'}} data-flx="discord.mode.user-panel">
 						{selfUser ? (
 							<span style={{flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 8, overflow: 'hidden'}} data-flx="discord.mode.user-panel.self">
 								{avatarImg(selfUser, 32)}
@@ -1685,7 +2318,10 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 						) : (
 							<span style={{flex: 1, overflow: 'hidden', whiteSpace: 'nowrap', fontWeight: 600}}>Discordモード（未ログイン）</span>
 						)}
-						<button type="button" aria-label="ミキサー" title="ミキサー" onClick={() => onOpenMixer?.()} style={{border: 'none', background: 'transparent', color: 'inherit', cursor: 'pointer', display: 'flex', alignItems: 'center', padding: 4}} data-flx="discord.mode.user-panel.mixer">
+						<button type="button" aria-label="PTT有効/無効切替" aria-pressed={Keybind.isPushToTalkEnabled()} title={`PTT有効/無効切替（現在${Keybind.isPushToTalkEnabled() ? '有効・右Ctrlで送信' : '無効'}）`} onClick={() => { Keybind.toggleTransmitMode(); recordDebugAction('Discordモード: PTT有効/無効切替'); setStatus(`PTT ${Keybind.isPushToTalkEnabled() ? '有効（右Ctrlで送信）' : '無効'}`); }} style={{border: 'none', background: Keybind.isPushToTalkEnabled() ? 'rgba(35,165,90,0.25)' : 'transparent', color: Keybind.isPushToTalkEnabled() ? '#3ba55d' : 'inherit', cursor: 'pointer', display: 'flex', alignItems: 'center', padding: 4, borderRadius: 6}} data-flx="discord.mode.user-panel.ptt">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M9.2 21.6v-7.1c0-.7-.2-1.3-.7-1.9L6.2 9.4c-.5-.7-.4-1.6.3-2.1.6-.5 1.5-.4 2 .2l1.7 1.9V4.1c0-1.1.9-2 2-2s2 .9 2 2v5.4c.5-.6 1.3-.9 2-.6.8.3 1.2 1.1 1.1 1.9.6-.3 1.4-.2 1.9.3.5.6.7 1.4.4 2.1l-1 3.4c-.7 2.7-3.1 4.6-5.9 4.6H9.2Z" /></svg>
+</button>
+<button type="button" aria-label="ミキサー" title="ミキサー" onClick={() => onOpenMixer?.()} style={{border: 'none', background: 'transparent', color: 'inherit', cursor: 'pointer', display: 'flex', alignItems: 'center', padding: 4}} data-flx="discord.mode.user-panel.mixer">
 							<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" data-flx="discord.mode.user-panel.mixer-icon">
 								<line x1="6" y1="3" x2="6" y2="21" />
 								<line x1="12" y1="3" x2="12" y2="21" />
@@ -1754,7 +2390,7 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 								{channel.topic}
 							</span>
 						)}
-						{/* 右上ステータス表記は削除し、再接続・切断をここへ配置 (io build32) */}
+						{view.kind === 'call' && <button type="button" aria-label="インチャットを開く" title="インチャット" onClick={() => { const c=channels.find((x)=>x.id===view.channelId); if(c) void openVoiceChat(c); }} style={{border:'none',background:'transparent',color:'inherit',cursor:'pointer',fontSize:16,padding:'4px 8px'}} data-flx="discord.mode.header.voice-chat">💬</button>}
 						<span style={{marginLeft: 'auto', display: 'flex', gap: 4, flex: 'none'}} data-flx="discord.mode.header.actions">
 							{guilds.length > 0 && (
 								<>
@@ -1792,30 +2428,30 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 											: 'Discordボイス: 未接続（チャンネルをクリックすると参加します）'}
 							</div>
 							<div style={{display: 'flex', gap: 8, flexWrap: 'wrap'}} data-flx="discord.mode.call-panel.voice-controls">
-								<button type="button" aria-pressed={voiceState.selfMute} onClick={() => void setDiscordVoiceSelfState({selfMute: !voiceState.selfMute})} style={{minHeight: 44, padding: '8px 16px', borderRadius: 8, border: '1px solid var(--background-modifier-accent)', cursor: 'pointer', background: voiceState.selfMute ? 'var(--status-danger)' : 'var(--background-secondary-lighter)', color: voiceState.selfMute ? 'var(--text-on-brand-primary)' : 'inherit', fontWeight: 700}} data-flx="discord.mode.call-panel.self-mute">
+								<button type="button" aria-pressed={voiceState.selfMute} onClick={() => void setDiscordVoiceSelfState({selfMute: !voiceState.selfMute})} style={{minHeight: 44, padding: '8px 16px', borderRadius: 999, border: '1px solid var(--background-modifier-accent)', cursor: 'pointer', background: voiceState.selfMute ? 'var(--status-danger)' : 'var(--background-secondary-lighter)', color: voiceState.selfMute ? 'var(--text-on-brand-primary)' : 'inherit', fontWeight: 700}} data-flx="discord.mode.call-panel.self-mute">
 									{voiceState.selfMute ? 'ミュート解除' : 'ミュート'}
 								</button>
-								<button type="button" aria-pressed={voiceState.selfDeaf} onClick={() => void setDiscordVoiceSelfState({selfDeaf: !voiceState.selfDeaf})} style={{minHeight: 44, padding: '8px 16px', borderRadius: 8, border: '1px solid var(--background-modifier-accent)', cursor: 'pointer', background: voiceState.selfDeaf ? 'var(--status-danger)' : 'var(--background-secondary-lighter)', color: voiceState.selfDeaf ? 'var(--text-on-brand-primary)' : 'inherit', fontWeight: 700}} data-flx="discord.mode.call-panel.self-deafen">
+								<button type="button" aria-pressed={voiceState.selfDeaf} onClick={() => void setDiscordVoiceSelfState({selfDeaf: !voiceState.selfDeaf})} style={{minHeight: 44, padding: '8px 16px', borderRadius: 999, border: '1px solid var(--background-modifier-accent)', cursor: 'pointer', background: voiceState.selfDeaf ? 'var(--status-danger)' : 'var(--background-secondary-lighter)', color: voiceState.selfDeaf ? 'var(--text-on-brand-primary)' : 'inherit', fontWeight: 700}} data-flx="discord.mode.call-panel.self-deafen">
 									{voiceState.selfDeaf ? 'デフン解除' : 'デフン'}
 								</button>
-								<button type="button" disabled={voiceState.phase !== 'connected' && voiceState.phase !== 'joining'} onClick={() => { void leaveDiscordVoice(); setStatus('ボイスチャンネルから退出しました'); }} style={{minHeight: 44, padding: '8px 16px', borderRadius: 8, border: 'none', cursor: 'pointer', background: 'var(--status-danger)', color: 'var(--text-on-brand-primary)', fontWeight: 700}} data-flx="discord.mode.call-panel.leave-voice">
+								<button type="button" disabled={voiceState.phase !== 'connected' && voiceState.phase !== 'joining'} onClick={() => { void leaveDiscordVoice(); setStatus('ボイスチャンネルから退出しました'); }} style={{minHeight: 44, padding: '8px 16px', borderRadius: 999, border: 'none', cursor: 'pointer', background: 'var(--status-danger)', color: 'var(--text-on-brand-primary)', fontWeight: 700}} data-flx="discord.mode.call-panel.leave-voice">
 									通話から退出
 								</button>
 							</div>
 							<div>
 								<div style={{fontSize: 12, fontWeight: 700, color: 'var(--text-chat-muted)', marginBottom: 8}}>ボイス参加中</div>
-								<div style={{display: 'flex', gap: 8, flexWrap: 'wrap'}} data-flx="discord.mode.call-panel.voice-members">
-									{voiceState.members.map((vm) => {
+								<div style={{display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(180px,1fr))', gap: 8}} data-flx="discord.mode.call-panel.voice-members">
+									{voiceState.members.filter((vm) => vm.channelId === view.channelId).map((vm) => {
 										const member = members.find((m) => m.user.id === vm.userId);
 										const label = member ? displayNameOf(member) : vm.userId === voiceState.selfId && selfUser ? userDisplayName(selfUser) : 'メンバー';
 										return (
-											<span key={vm.userId} style={{display: 'flex', alignItems: 'center', gap: 6, padding: '6px 10px', borderRadius: 8, border: vm.speaking ? '2px solid var(--status-online, #23a55a)' : '1px solid var(--background-modifier-accent)', background: 'var(--background-secondary-lighter)'}} data-flx="discord.mode.call-panel.voice-member">
-												{member ? avatarImg(member.user, 20) : null}
-												{label}
+											<button key={vm.userId} type="button" onClick={() => member && setProfile({user: member.user, member})} style={{display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 150, padding: 16, borderRadius: 12, border: vm.speaking ? '3px solid var(--status-online, #23a55a)' : '1px solid var(--background-modifier-accent)', background: 'var(--background-secondary-alt)', color: '#fff', cursor: 'pointer'}} data-flx="discord.mode.call-panel.voice-member">
+												{member ? avatarImg(member.user, 72) : selfUser && vm.userId === voiceState.selfId ? avatarImg(selfUser, 72) : null}
+												<span style={{fontWeight: 700}}>{label}</span>
 												{vm.mute ? '（サーバーミュート）' : vm.selfMute ? '（ミュート）' : ''}
 												{vm.deaf ? '（サーバーデフン）' : vm.selfDeaf ? '（デフン）' : ''}
-												{vm.speaking ? ' ●発話中' : ''}
-											</span>
+												{vm.speaking ? ' ●発話中' : ''}{(vm.selfVideo||vm.selfStream) ? ' 📹' : ''}
+											</button>
 										);
 									})}
 									{voiceState.members.length === 0 && <span style={{color: 'var(--text-chat-muted)', fontSize: 13}}>参加者はまだ表示されていません</span>}
@@ -1872,22 +2508,17 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 							<div style={{color: 'var(--text-chat-muted)', fontSize: 12}}>{memoSaved ? '保存済み' : '保存中…'}</div>
 						</div>
 					) : view.kind === 'threads' ? (
-						<div style={{flex: 1, overflowY: 'auto', padding: 16, display: 'flex', flexDirection: 'column', gap: 8}} data-flx="discord.mode.threads">
-							{view.threads.map((t) => (
-								<button
-									key={t.id}
-									type="button"
-									onClick={() => void openChannel({...t, type: CHANNEL_TYPE.TEXT})}
-									style={{textAlign: 'left', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--background-modifier-accent)', background: 'var(--background-secondary-lighter)', color: 'inherit', cursor: 'pointer', fontWeight: 600}}
-									data-flx="discord.mode.threads.thread"
-								>
-									💬 {t.name}{t.thread_metadata?.archived ? '（アーカイブ済み）' : ''}
-								</button>
-							))}
-							{view.threads.length === 0 && (
-								<div style={{color: 'var(--text-chat-muted)', fontSize: 13}}>アクティブなスレッドはありません</div>
-							)}
-						</div>
+						<ForumView
+							key={view.forumId}
+							forumName={view.forumName}
+							topic={view.topic}
+							availableTags={view.availableTags}
+							defaultSortOrder={view.defaultSortOrder}
+							defaultForumLayout={view.defaultForumLayout}
+							threads={view.threads}
+							members={members}
+							onOpen={(t) => void openChannel(t)}
+						/>
 					) : (
 						<>
 							<div ref={messagesScrollRef} style={{flex: 1, overflowY: 'auto', padding: '16px 16px 8px', display: 'flex', flexDirection: 'column'}}>
@@ -1950,7 +2581,7 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 												</div>
 											)}
 											<div style={{width: 40, flex: 'none'}}>
-												{!grouped && avatarImg(m.author, 40)}
+												{!grouped && <button type="button" aria-label={`${userDisplayName(m.author)} のプロフィール詳細`} onClick={() => setProfile({user: m.author, member: members.find((x)=>x.user.id===m.author.id)})} style={{border:'none',background:'transparent',padding:0,cursor:'pointer'}} data-flx="discord.mode.chat.author-avatar">{avatarImg(m.author, 40)}</button>}
 											</div>
 											<div style={{flex: 1, minWidth: 0}}>
 												{m.referenced_message && (
@@ -1960,7 +2591,7 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 												)}
 												{!grouped && (
 													<div style={{display: 'flex', alignItems: 'baseline', gap: 8}}>
-														<strong>{userDisplayName(m.author)}</strong>
+														<button type="button" onClick={() => setProfile({user: m.author, member: members.find((x)=>x.user.id===m.author.id)})} style={{border:'none',background:'transparent',color:'inherit',padding:0,cursor:'pointer',fontWeight:700}} data-flx="discord.mode.chat.author-name">{userDisplayName(m.author)}</button>
 														{m.author.bot && (
 															<span style={{fontSize: 10, fontWeight: 700, background: 'var(--brand-primary)', color: 'var(--text-on-brand-primary)', borderRadius: 4, padding: '1px 4px'}}>BOT</span>
 														)}
@@ -1994,13 +2625,13 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 														</div>
 													</div>
 												) : (
-													m.content && <div style={{lineHeight: 1.45}}>{renderBlocks(parseDiscordMarkdown(m.content, mentionLookup), m.id, onChannelLink)}</div>
+													(systemMessageText(m) ? <div style={{lineHeight:1.45,color:'var(--text-chat-muted)'}} data-flx="discord.mode.chat.system-message">{systemMessageText(m)}{m.content ? <div>{renderBlocks(parseDiscordMarkdown(m.content, mentionLookup), m.id, onChannelLink)}</div> : null}</div> : m.content ? <div style={{lineHeight: 1.45}}>{renderBlocks(parseDiscordMarkdown(m.content, mentionLookup), m.id, onChannelLink)}</div> : null)
 												)}
 												{m.edited_timestamp && (
 													<span style={{fontSize: 11, color: 'var(--text-chat-muted)'}} title={m.edited_timestamp}>(編集済み)</span>
 												)}
 												{(m.attachments ?? []).map((attachment) =>
-													attachment.content_type?.startsWith('image/') || attachment.width ? (
+													attachment.content_type?.startsWith('video/') ? (<video key={attachment.id} src={attachment.url} controls style={{display:'block',maxWidth:480,width:'100%',borderRadius:8,marginTop:6}} data-flx="discord.mode.chat.attachment-video" />) : attachment.content_type?.startsWith('audio/') ? (<audio key={attachment.id} src={attachment.url} controls style={{display:'block',marginTop:6}} data-flx="discord.mode.chat.attachment-audio" />) : attachment.content_type?.startsWith('image/') ? (
 														<img
 															key={attachment.id}
 															src={attachment.url}
@@ -2009,24 +2640,31 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 															data-flx="discord.mode.chat.attachment-image"
 														/>
 													) : (
-														<a
+														<HoverAnchor
 															key={attachment.id}
 															href={attachment.url}
+															title={attachment.url}
 															target="_blank"
-															rel="noreferrer"
-															style={{display: 'block', marginTop: 6, color: 'var(--text-link)'}}
-															data-flx="discord.mode.chat.attachment-file"
+															style={{display: 'block', marginTop: 6}}
+															dataFlx="discord.mode.chat.attachment-file"
 														>
 															📎 {attachment.filename}
 															{attachment.size ? ` (${Math.ceil(attachment.size / 1024)} KB)` : ''}
-														</a>
+														</HoverAnchor>
 													),
 												)}
 												{!((m.flags ?? 0) & 4) &&
 													(m.embeds ?? []).map((embed, i) => (
 														<EmbedView key={i} embed={embed} lookup={mentionLookup} onChannelLink={onChannelLink} />
 													))}
-												{(m.sticker_items ?? []).map((sticker) => (
+												{m.interaction_metadata && <div style={{fontSize:12,color:'var(--text-chat-muted)',marginTop:4}} data-flx="discord.mode.chat.interaction">/{m.interaction_metadata.name ?? 'command'}{m.interaction_metadata.user ? ` — ${userDisplayName(m.interaction_metadata.user)}` : ''}</div>}
+{m.webhook_id && <div style={{fontSize:11,color:'var(--text-chat-muted)'}}>Webhook</div>}
+{m.poll && <div style={{border:'1px solid var(--background-modifier-accent)',borderRadius:8,padding:12,marginTop:6,maxWidth:480}} data-flx="discord.mode.chat.poll"><strong>📊 {m.poll.question?.text ?? '投票'}</strong>{(m.poll.answers??[]).map((a,i)=>{const count=m.poll?.results?.answer_counts?.find((c)=>c.id===(a.answer_id??i+1))?.count; return <div key={i} style={{marginTop:6}}>{a.poll_media?.text ?? `選択肢${i+1}`}{count!=null?` — ${count}票`:''}</div>;})}</div>}
+{(m.message_snapshots??[]).map((snap,i)=><div key={i} style={{borderLeft:'3px solid var(--background-modifier-accent)',paddingLeft:10,marginTop:6,color:'var(--text-chat-muted)'}} data-flx="discord.mode.chat.forwarded"><div style={{fontSize:12}}>↪ 転送されたメッセージ</div>{snap.message.content && renderBlocks(parseDiscordMarkdown(snap.message.content, mentionLookup), `${m.id}-snap-${i}`, onChannelLink)}{(snap.message.embeds??[]).map((e,j)=><EmbedView key={j} embed={e} lookup={mentionLookup} onChannelLink={onChannelLink} />)}</div>)}
+{m.thread && <button type="button" onClick={()=>void openChannel(m.thread!)} style={{marginTop:6,padding:'6px 10px',borderRadius:8,border:'1px solid var(--background-modifier-accent)',background:'var(--background-secondary-lighter)',color:'inherit',cursor:'pointer'}} data-flx="discord.mode.chat.thread-link">🧵 {m.thread.name}</button>}
+{renderComponents(m.components, m.id)}
+{!m.content && !systemMessageText(m) && !(m.attachments?.length) && !(m.embeds?.length) && !(m.components?.length) && !m.poll && !(m.message_snapshots?.length) && <div style={{color:'var(--text-chat-muted)',fontSize:13}} data-flx="discord.mode.chat.unsupported">未対応のメッセージ形式です（type {m.type ?? 0}）</div>}
+{(m.sticker_items ?? []).map((sticker) => (
 													<div key={sticker.id} style={{color: 'var(--text-chat-muted)', fontSize: 13, marginTop: 4}}>
 														🏷 {sticker.name}
 													</div>
@@ -2151,8 +2789,8 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 									<button
 										key={m.user.id}
 										type="button"
-										title={`${displayNameOf(m)} とのDMチャットを開く`}
-										onClick={() => void openDm(m)}
+										title={`${displayNameOf(m)} のプロフィール詳細`}
+										onClick={() => setProfile({user: m.user, member: m})}
 										onContextMenu={(e) =>
 											context(e, memberMenuItems(m))
 										}
@@ -2181,7 +2819,19 @@ export const DiscordMode: React.FC<{onClose: () => void; onOpenSettings: () => v
 						{members.length === 0 && <div style={{color: 'var(--text-chat-muted)', fontSize: 13, padding: 8}}>接続するとメンバーが表示名で並びます</div>}
 					</aside>
 				)}
-				{menu && (
+				{profile && (
+<div role="dialog" aria-label="ユーザープロフィール詳細" onClick={()=>setProfile(null)} style={{position:'fixed',inset:0,zIndex:STUDIO_Z.discordMenu,background:'rgba(0,0,0,0.45)',display:'flex',alignItems:'center',justifyContent:'center'}} data-flx="discord.mode.profile">
+<div onClick={(e)=>e.stopPropagation()} style={{width:340,maxWidth:'90vw',borderRadius:12,overflow:'hidden',background:'var(--background-secondary-lighter)',color:'var(--text-primary)',boxShadow:'0 12px 40px rgba(0,0,0,0.5)'}}>
+<div style={{height:64,background:profile.user.accent_color?`#${profile.user.accent_color.toString(16).padStart(6,'0')}`:'var(--brand-primary)'}} />
+<div style={{padding:'0 16px 16px',marginTop:-32}}>{avatarImg(profile.user,72)}
+<div style={{fontSize:20,fontWeight:800,marginTop:6}}>{profile.member?displayNameOf(profile.member):userDisplayName(profile.user)}{profile.user.bot?' 🤖':''}</div>
+<div style={{color:'var(--text-chat-muted)'}}>@{profile.user.username}{profile.user.discriminator && profile.user.discriminator!=='0'?`#${profile.user.discriminator}`:''}</div>
+{profile.member?.joined_at && <div style={{marginTop:10,fontSize:13}}>サーバー参加: {formatTimestamp(profile.member.joined_at)}</div>}
+{profile.member?.premium_since && <div style={{fontSize:13}}>ブースト開始: {formatTimestamp(profile.member.premium_since)}</div>}
+{(profile.member?.roles?.length??0)>0 && <div style={{marginTop:10,display:'flex',gap:6,flexWrap:'wrap'}}>{(profile.member?.roles??[]).map((rid)=>{const role=roles.find((r)=>r.id===rid);return role?<span key={rid} style={{padding:'2px 8px',borderRadius:999,border:'1px solid var(--background-modifier-accent)',fontSize:12,color:role.color?`#${role.color.toString(16).padStart(6,'0')}`:'inherit'}}>{role.name}</span>:null;})}</div>}
+<div style={{display:'flex',gap:8,marginTop:14}}><button type="button" onClick={()=>{const m=profile.member??{user:profile.user};setProfile(null);void openDm(m);}} style={{flex:1,padding:'8px 12px',borderRadius:8,border:'none',background:'var(--brand-primary)',color:'var(--text-on-brand-primary)',fontWeight:700,cursor:'pointer'}} data-flx="discord.mode.profile.dm">DMを開く</button><button type="button" onClick={()=>setProfile(null)} style={{padding:'8px 12px',borderRadius:8,border:'1px solid var(--background-modifier-accent)',background:'transparent',color:'inherit',cursor:'pointer'}}>閉じる</button></div>
+</div></div></div>)}
+{menu && (
 					<div role="menu" style={{position: 'fixed', ...menuPlacement({left: menu.x, top: menu.y, bottom: menu.y, right: menu.x}, {width: 220, height: Math.min(420, 16 + menu.items.length * 32)}, {width: window.innerWidth, height: window.innerHeight}), zIndex: STUDIO_Z.discordMenu, width: 220, maxHeight: 420, overflowY: 'auto', padding: 6, borderRadius: 8, background: 'var(--form-surface-background)', boxShadow: '0 8px 24px rgba(0,0,0,0.4)'}} data-flx="discord.mode.context-menu">
 						{menu.items.map((item) => (
 							<button key={item.label} type="button" role="menuitem" onClick={() => {item.run(); setMenu(null);}} style={{display: 'block', width: '100%', textAlign: 'left', padding: '6px 8px', border: 'none', borderRadius: 4, background: 'transparent', color: 'inherit', cursor: 'pointer'}}>

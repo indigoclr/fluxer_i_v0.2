@@ -522,6 +522,7 @@ const api: ElectronAPI = {
 		ipcRenderer.invoke('discord-api-request', req),
 	discordVoiceJoin: (args: {token: string; guildId: string; channelId: string; selfMute?: boolean; selfDeaf?: boolean}) =>
 		ipcRenderer.invoke('discord-voice-join', args),
+	discordVoiceConnectGateway: (args: {token: string; guildId?: string}) => ipcRenderer.invoke('discord-voice-connect-gateway', args),
 	discordVoiceLeave: () => ipcRenderer.invoke('discord-voice-leave'),
 	discordVoiceSetSelfState: (args: {selfMute?: boolean; selfDeaf?: boolean}) =>
 		ipcRenderer.invoke('discord-voice-self-state', args),

@@ -15,7 +15,7 @@ test('user area: Discord mode button + labeled mixer button in always-visible ro
 	assert.match(ua, /Discordモード/);
 	assert.match(ua, /discord\.mode-button/);
 	assert.match(ua, /studio-mixer-button/);
-	assert.match(ua, />\s*ミキサー\s*</, '文字ラベル付き（アイコンのみは発見不可だった）');
+	assert.match(ua, /aria-label="ミキサー"/, 'ミキサーアイコン (build34 io指示: 文字不要)');
 	assert.doesNotMatch(ua, /studio-entry-row/);
 });
 

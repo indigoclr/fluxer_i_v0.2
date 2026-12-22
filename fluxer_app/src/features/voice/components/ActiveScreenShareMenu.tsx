@@ -104,6 +104,19 @@ export const ActiveScreenShareMenu: React.FC<ActiveScreenShareMenuProps> = ({
 				>
 					{i18n._(CHANGE_STREAM_DESCRIPTOR)}
 				</MenuItem>
+				<MenuItem
+					onClick={() => {
+						onClose();
+						void import('@app/features/voice/components/modals/ScreenSharePickerModal')
+							.then(({openScreenShareSourceSwitcherModal}) =>
+								openScreenShareSourceSwitcherModal({initialTab: 'audio'}),
+							)
+							.catch((error) => logger.error('Failed to open share output switcher', error));
+					}}
+					data-flx="voice.active-screen-share-menu.change-share-output"
+				>
+					共有出力を変更
+				</MenuItem>
 				{!isWeb && (
 					<LazyStreamSettingsMenuContent
 						applyToLiveStream
