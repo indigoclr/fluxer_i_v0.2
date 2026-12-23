@@ -20,6 +20,11 @@ import {ipcMain, type WebContents} from 'electron';
 //     channels: 2, samples: ArrayBuffer}) where samples is interleaved
 //     stereo Float32LE, ~10 ms cadence, variable frame count.
 //   onAsioInputError(cb): cb({sessionId, message}) — session ended.
+//   onAsioInputStats(cb): cb({sessionId, running, bufferSwitchCount,
+//     framesReceived, droppedFrames, nativeSampleRate, resetRequested})
+//     every 500 ms even when no PCM frames flow, so the renderer can
+//     separate a driver that never calls bufferSwitch from silent
+//     channels and from renderer-side gaps (add45).
 //   stopAsioInput({sessionId}) -> boolean
 // One session at a time (ASIO drivers are exclusive); starting a second
 // is an explicit error. Frames go only to the starting renderer and the
@@ -130,6 +135,7 @@ interface ActiveSession {
 	timer: ReturnType<typeof setInterval>;
 	onSenderDestroyed: () => void;
 	resetNotified: boolean;
+	lastStatsSentAtMs: number;
 }
 
 let activeSession: ActiveSession | null = null;
@@ -172,6 +178,7 @@ function startAsioInput(sender: WebContents, driverId: unknown): AsioStartResult
 			if (activeSession === session) stopActiveSession(null);
 		},
 		resetNotified: false,
+		lastStatsSentAtMs: 0,
 	};
 	activeSession = session;
 	sender.once('destroyed', session.onSenderDestroyed);
@@ -186,6 +193,18 @@ function pumpFrames(session: ActiveSession): void {
 		return;
 	}
 	try {
+		// Periodic native stats even when no PCM flows (add45):
+		// bufferSwitchCount frozen + no frames = driver-side stall;
+		// bufferSwitch advancing + silent PCM = silent channels.
+		const statsNow = Date.now();
+		if (statsNow - session.lastStatsSentAtMs >= 500 && !session.sender.isDestroyed()) {
+			session.lastStatsSentAtMs = statsNow;
+			try {
+				session.sender.send('asio-input:stats', native.getStats(session.sessionId));
+			} catch {
+				/* getStats failure is handled by the reset check below */
+			}
+		}
 		// A driver reset request (device unplugged, rate changed in the
 		// control panel) ends the session explicitly; the renderer
 		// restarts it if the source is still selected. Continuing to

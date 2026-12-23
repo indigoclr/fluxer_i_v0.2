@@ -72,7 +72,7 @@ test('(1) 固定入力デバイスはVoiceSettings inputDeviceId単一所有', a
 	assert.doesNotMatch(sync, /inputDevices\[0\]/);
 	// Publish: no second capture that is created and immediately stopped.
 	const connect = engine.slice(engine.indexOf('async connectInputDevice'));
-	assert.match(connect.slice(0, 1600), /kind === 'fixed-mono' && live\?\.mode === 'publish'[\s\S]*?return;/);
+	assert.match(connect.slice(0, 2600), /kind === 'fixed-mono' && live\?\.mode === 'publish'[\s\S]*?return;/);
 	// No second stored copy in the profile; saved value is not read back.
 	assert.match(engine, /fallback\.kind !== 'fixed-mono'/, '保存inputSourceを読まない');
 	const pure = engine.match(/\/\/ \[mic-preamp-pure:start\][\s\S]*?\/\/ \[mic-preamp-pure:end\]/)?.[0];

@@ -22,7 +22,7 @@ import {
 	studioEngine,
 	type SendSlotConfig,
 } from './engine';
-import {asioSourceOf, assessAsioSupport} from './callUiCore.mjs';
+import {asioSourceOf, assessAsioSupport, formatAsioStatus, parseAsioSource} from './callUiCore.mjs';
 import {dynTransferDb, eqResponseDb, matchVstRescanEntry, vstFailureGuidance} from './pluginUiCore.mjs';
 import {
 	clampSheetRatio,
@@ -742,6 +742,18 @@ const TrackStrip: React.FC<TrackStripProps> = ({
 			navigator.mediaDevices?.removeEventListener?.('devicechange', refresh);
 		};
 	}, [track.kind]);
+	// ASIO status line (add45): measured state (接続中/フレーム未着/
+	// 停止/無音/音あり/エラー) polled from the engine while an ASIO
+	// source is selected, so selecting ASIO always shows what is
+	// happening instead of a silent selector.
+	const asioSelected = track.kind === 'extra-stereo' && parseAsioSource(track.inputSource) !== null;
+	const [, setAsioTick] = useState(0);
+	useEffect(() => {
+		if (!asioSelected) return;
+		const timer = window.setInterval(() => setAsioTick((t) => t + 1), 250);
+		return () => window.clearInterval(timer);
+	}, [asioSelected]);
+	const asioStatus = asioSelected ? studioEngine.asioStatus() : null;
 	const [sendMenu, setSendMenu] = useState<{index: number; anchor: MenuAnchor} | null>(null);
 	const [sendWindow, setSendWindow] = useState<number | null>(null);
 	const [insertSearch, setInsertSearch] = useState('');
@@ -1229,7 +1241,80 @@ const TrackStrip: React.FC<TrackStripProps> = ({
 			    never compresses the selector in the 120px strip; other strips
 			    reserve the same row height to keep sections aligned. */}
 			<div style={{...sectionStyle, height: 72}} data-flx={`voice.studio2.strip.${track.id}.io`}>
-				<div aria-hidden style={{height: 20, marginBottom: 2}} />
+				{asioStatus ? (
+					<div
+						style={{height: 20, marginBottom: 2, display: 'flex', gap: 2, alignItems: 'center'}}
+						data-flx={`voice.studio2.strip.${track.id}.asio-status`}
+					>
+						<span
+							aria-hidden
+							style={{
+								flex: 'none',
+								width: 7,
+								height: 7,
+								borderRadius: '50%',
+								background:
+									asioStatus.signal.state === 'signal'
+										? '#3fae5a'
+										: asioStatus.signal.state === 'error' ||
+												asioStatus.signal.state === 'stalled' ||
+												asioStatus.signal.state === 'no-frames'
+											? '#d9534f'
+											: asioStatus.signal.unstable
+												? '#e08a1e'
+												: '#9c9c9c',
+							}}
+						/>
+						<span
+							role="status"
+							title={formatAsioStatus(asioStatus)}
+							style={{
+								flex: 1,
+								minWidth: 0,
+								fontSize: 9,
+								lineHeight: '20px',
+								color: '#c9c9c9',
+								whiteSpace: 'nowrap',
+								overflow: 'hidden',
+								textOverflow: 'ellipsis',
+								fontVariantNumeric: 'tabular-nums',
+							}}
+						>
+							{`ASIO ${asioStatus.signal.label}`}
+							{asioStatus.signal.state === 'signal' || asioStatus.signal.state === 'signal-unstable'
+								? ` ${asioStatus.recentPeakDbfs.toFixed(0)}dB`
+								: asioStatus.inputChannelNames.length > 0
+									? ` ${asioStatus.inputChannelNames.join('/')}`
+									: ''}
+						</span>
+						<button
+							type="button"
+							aria-label={`${track.name} ASIO再接続`}
+							title="ASIOを再接続（停止・無音の切り分け）"
+							onClick={() => {
+								void studioEngine.reconnectAsioInput().catch((e: unknown) => {
+									studioEngine.lastError = `ASIO再接続失敗: ${e instanceof Error ? e.message : String(e)}`;
+								});
+							}}
+							style={{
+								flex: 'none',
+								height: 16,
+								padding: '0 4px',
+								border: 'none',
+								borderRadius: 2,
+								background: '#3a3a3d',
+								color: '#e2e2e2',
+								fontSize: 9,
+								cursor: 'pointer',
+							}}
+							data-flx={`voice.studio2.strip.${track.id}.asio-reconnect`}
+						>
+							再接続
+						</button>
+					</div>
+				) : (
+					<div aria-hidden style={{height: 20, marginBottom: 2}} />
+				)}
 				<div style={{display: 'flex', gap: 2, alignItems: 'center', height: 20}}>
 					<span style={{...labelStyle, width: 26, flex: 'none'}}>IN</span>
 					<select

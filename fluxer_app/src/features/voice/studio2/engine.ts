@@ -24,7 +24,16 @@ import VoiceSettings from '@app/features/voice/state/VoiceSettings';
 import {captureAppAudioStream, captureSystemAudioStream} from '@app/features/voice/utils/AppAudioCapture';
 import {SafetyValve, sampleRateGuard} from './core.mjs';
 import {recordDebugAction} from './debugLogger';
-import {parseAsioSource} from './callUiCore.mjs';
+import {
+	ASIO_SIGNAL_THRESHOLD_DBFS,
+	ASIO_STALL_CONTENTION_HINT,
+	ASIO_STALL_MS,
+	asioContentionGuidance,
+	classifyAsioSignal,
+	formatAsioStatus,
+	parseAsioSource,
+	type AsioStatusSnapshot,
+} from './callUiCore.mjs';
 import {fixedMonoSourceForDeviceId} from './sheetCore.mjs';
 
 export interface EngineTrackConfig {
@@ -1865,6 +1874,36 @@ interface AsioInputSession {
 	destination: MediaStreamAudioDestinationNode;
 	unsubscribeFrame: () => void;
 	unsubscribeError: () => void;
+	unsubscribeStats: () => void;
+	inputChannels: number;
+	inputChannelNames: Array<string>;
+	bufferSize: number;
+	nativeSampleRate: number;
+	// Measured signal state (add45): the strip status line and debug
+	// log name connecting / no-frames / stalled / silent / signal /
+	// error from these counters only, never from the selection alone.
+	connectedAtMs: number;
+	framesReceived: number;
+	samplesReceived: number;
+	lastFrameAtMs: number | null;
+	recentPeakDbfs: number;
+	recentPeakAtMs: number;
+	peakDbfs: number;
+	stallCount: number;
+	inStall: boolean;
+	resyncCount: number;
+	invalidFrameCount: number;
+	nativeBufferSwitchCount: number | null;
+	nativeFramesReceived: number | null;
+	nativeDroppedFrames: number | null;
+	nativeRunning: boolean | null;
+	firstFrameLogged: boolean;
+	firstSignalLogged: boolean;
+	silentLogged: boolean;
+	lastInstabilityLogAtMs: number;
+	lastLoggedDropped: number;
+	lastLoggedResyncs: number;
+	watchdog: ReturnType<typeof setInterval> | null;
 	// Jitter-absorption scheduling cursor (context time of the next
 	// frame start) and the not-yet-ended buffer sources, so a resync
 	// can drop queued audio instead of letting latency grow unbounded.
@@ -1908,6 +1947,14 @@ class StudioEngineFacade {
 	// native session and unsubscribe (no leaked driver, no double start).
 	private asioInputs = new Map<string, AsioInputSession>();
 	private asioPendingConnects = new Map<string, {source: string; promise: Promise<void>}>();
+	// ASIO status state machine (add45). Phase transitions are named
+	// on screen and in the debug log (切替中: 旧→新 / 接続済み /
+	// 失敗), and the error phase is retained until the next selection
+	// instead of living in the single overwritten lastError slot.
+	private asioPhase: AsioStatusSnapshot['phase'] = 'idle';
+	private asioStatusDriverId: string | null = null;
+	private asioStatusDriverName: string | null = null;
+	private asioStatusError: string | null = null;
 	private lastFixedDeviceId: string | null = null;
 	private attachedFixedSource: string | null = null;
 
@@ -2263,6 +2310,126 @@ class StudioEngineFacade {
 		}
 	}
 
+
+	// ASIO status snapshot for the strip status line (add45). Signal
+	// classification comes from measured counters only; a selected
+	// but dead/silent session can never present as 音あり.
+	asioStatus(): AsioStatusSnapshot {
+		const session = this.asioInputs.get('extra-stereo') ?? null;
+		const now = performance.now();
+		const recentPeakDbfs =
+			session && now - session.recentPeakAtMs <= 1000 ? session.recentPeakDbfs : -Infinity;
+		const base = {
+			phase: this.asioPhase,
+			driverId: session?.driverId ?? this.asioStatusDriverId,
+			driverName: session?.driverName ?? this.asioStatusDriverName,
+			sessionId: session?.sessionId ?? null,
+			inputChannels: session ? session.inputChannels : null,
+			inputChannelNames: session
+				? session.inputChannelNames
+				: [],
+			bufferSize: session ? session.bufferSize : null,
+			nativeSampleRate: session
+				? session.nativeSampleRate
+				: null,
+			framesReceived: session?.framesReceived ?? 0,
+			samplesReceived: session?.samplesReceived ?? 0,
+			lastFrameAgeMs: session?.lastFrameAtMs != null ? now - session.lastFrameAtMs : null,
+			connectedForMs: session ? now - session.connectedAtMs : null,
+			recentPeakDbfs,
+			peakDbfs: session?.peakDbfs ?? -Infinity,
+			stallCount: session?.stallCount ?? 0,
+			resyncCount: session?.resyncCount ?? 0,
+			invalidFrameCount: session?.invalidFrameCount ?? 0,
+			nativeBufferSwitchCount: session?.nativeBufferSwitchCount ?? null,
+			nativeFramesReceived: session?.nativeFramesReceived ?? null,
+			nativeDroppedFrames: session?.nativeDroppedFrames ?? null,
+			nativeRunning: session?.nativeRunning ?? null,
+			error: this.asioStatusError,
+		};
+		return {...base, signal: classifyAsioSignal(base)};
+	}
+
+	// Manual reconnect for the strip button: reselecting the same
+	// driver in the <select> fires no change event, and a stalled
+	// session used to be a silent no-op. This stops the current
+	// session (named) and connects the desired ASIO source again.
+	async reconnectAsioInput(): Promise<void> {
+		const desired = this.desiredInputSources.get('extra-stereo') ?? null;
+		const driverId = desired ? parseAsioSource(desired) : this.asioStatusDriverId;
+		if (!driverId) throw new Error('ASIOドライバが選択されていません');
+		const source = desired && parseAsioSource(desired) ? desired : `device:asio:${driverId}`;
+		recordDebugAction(
+			`ASIO再接続要求: driver=${this.asioStatusDriverName ?? driverId} 状態=${formatAsioStatus(this.asioStatus())}`,
+		);
+		this.stopInputStream('extra-stereo');
+		// Fresh generation so the reconnect is never stale-guarded by
+		// the connect it replaces.
+		const generation = (this.inputConnectGenerations.get('extra-stereo') ?? 0) + 1;
+		this.inputConnectGenerations.set('extra-stereo', generation);
+		this.desiredInputSources.set('extra-stereo', source);
+		await this.joinAsioConnect(source, driverId, () =>
+			this.inputConnectGenerations.get('extra-stereo') !== generation,
+		);
+	}
+
+	private setAsioPhase(
+		phase: AsioStatusSnapshot['phase'],
+		driverId: string | null,
+		driverName: string | null,
+		error: string | null = null,
+	): void {
+		this.asioPhase = phase;
+		if (driverId !== null) this.asioStatusDriverId = driverId;
+		if (driverName !== null) this.asioStatusDriverName = driverName;
+		this.asioStatusError = error;
+	}
+
+	// Watchdog: names frame stalls / recovery / prolonged silence /
+	// instability growth in the debug log even while the panel is
+	// closed, so a later log dump can separate driver-stall,
+	// silent-channels and renderer-resync instead of guessing.
+	private asioWatchdogTick(session: AsioInputSession): void {
+		if (session.stopped || this.asioInputs.get('extra-stereo') !== session) return;
+		const now = performance.now();
+		const ageMs = session.lastFrameAtMs != null ? now - session.lastFrameAtMs : now - session.connectedAtMs;
+		if (ageMs >= ASIO_STALL_MS && !session.inStall) {
+			session.inStall = true;
+			session.stallCount++;
+			recordDebugAction(
+				`ASIOフレーム停止: driver=${session.driverName} 最終フレームから${(ageMs / 1000).toFixed(1)}秒 ${ASIO_STALL_CONTENTION_HINT} ` +
+					`frames=${session.framesReceived} bufferSwitch=${session.nativeBufferSwitchCount ?? '不明'} ` +
+					`nativeFrames=${session.nativeFramesReceived ?? '不明'} dropped=${session.nativeDroppedFrames ?? '不明'} ` +
+					`resync=${session.resyncCount}`,
+			);
+		}
+		if (
+			session.framesReceived > 0 &&
+			!session.silentLogged &&
+			now - session.connectedAtMs >= 3000 &&
+			session.peakDbfs < ASIO_SIGNAL_THRESHOLD_DBFS
+		) {
+			session.silentLogged = true;
+			recordDebugAction(
+				`ASIO無音継続: driver=${session.driverName} フレーム受信中だがピーク${Number.isFinite(session.peakDbfs) ? session.peakDbfs.toFixed(1) : '-∞'}dBFS ` +
+					`（捕捉は先頭2ch: ${session.inputChannelNames.join(', ') || '不明'}。機器側ルーティング確認）`,
+			);
+		}
+		const dropped = session.nativeDroppedFrames ?? 0;
+		if (
+			(dropped > session.lastLoggedDropped || session.resyncCount > session.lastLoggedResyncs) &&
+			now - session.lastInstabilityLogAtMs >= 5000
+		) {
+			session.lastInstabilityLogAtMs = now;
+			session.lastLoggedDropped = dropped;
+			session.lastLoggedResyncs = session.resyncCount;
+			recordDebugAction(
+				`ASIO入力不安定: driver=${session.driverName} dropped=${dropped} resync=${session.resyncCount} ` +
+					`stall=${session.stallCount} frames=${session.framesReceived} bufferSwitch=${session.nativeBufferSwitchCount ?? '不明'}`,
+			);
+		}
+	}
+
 	// ASIO teardown, called from stopInputStream (the single input
 	// owner): unsubscribe first so no frame schedules into a dead
 	// destination, drop queued buffer sources, then stop the native
@@ -2273,15 +2440,24 @@ class StudioEngineFacade {
 		if (!session) return;
 		this.asioInputs.delete(trackId);
 		session.stopped = true;
+		if (session.watchdog) clearInterval(session.watchdog);
+		session.watchdog = null;
 		session.unsubscribeFrame();
 		session.unsubscribeError();
+		session.unsubscribeStats();
+		// Phase: an error stays named until the next selection, and a
+		// switch already in flight (connecting to another driver)
+		// keeps its connecting phase; only a plain stop goes idle.
+		if (this.asioPhase === 'connected' && this.asioStatusDriverId === session.driverId) {
+			this.setAsioPhase('idle', session.driverId, session.driverName);
+		}
 		for (const queued of session.scheduled) {
 			try { queued.source.stop(); } catch { /* already ended */ }
 			try { queued.source.disconnect(); } catch { /* already disconnected */ }
 		}
 		session.scheduled = [];
 		try { session.destination.disconnect(); } catch { /* no outputs */ }
-		recordDebugAction(`ASIO入力停止: driver=${session.driverName} driverId=${session.driverId}`);
+		recordDebugAction(`ASIO入力停止: driver=${session.driverName} driverId=${session.driverId} frames=${session.framesReceived} stall=${session.stallCount} resync=${session.resyncCount} dropped=${session.nativeDroppedFrames ?? '不明'}`);
 		void getElectronAPI()
 			?.stopAsioInput?.({sessionId: session.sessionId})
 			.catch((e: unknown) => {
@@ -2300,11 +2476,57 @@ class StudioEngineFacade {
 		frame: {sessionId: number; sampleRate: 48000; channels: 2; samples: ArrayBuffer},
 	): void {
 		if (session.stopped || frame.sessionId !== session.sessionId) return;
-		if (frame.sampleRate !== 48000 || frame.channels !== 2) return;
-		if (!frame.samples || frame.samples.byteLength % 4 !== 0) return;
+		if (
+			frame.sampleRate !== 48000 ||
+			frame.channels !== 2 ||
+			!frame.samples ||
+			frame.samples.byteLength % 4 !== 0
+		) {
+			session.invalidFrameCount++;
+			return;
+		}
 		const interleaved = new Float32Array(frame.samples);
 		const frames = Math.floor(interleaved.length / 2);
-		if (frames <= 0) return;
+		if (frames <= 0) {
+			session.invalidFrameCount++;
+			return;
+		}
+		// Measured signal state (add45): frame arrival, recent peak
+		// and stall recovery are recorded, so silent channels, a
+		// stalled driver and real signal are distinguishable.
+		const arrivedAtMs = performance.now();
+		let framePeak = 0;
+		for (let i = 0; i < interleaved.length; i++) {
+			const v = Math.abs(interleaved[i]);
+			if (v > framePeak) framePeak = v;
+		}
+		const framePeakDbfs = framePeak > 0 ? 20 * Math.log10(framePeak) : -Infinity;
+		session.framesReceived++;
+		session.samplesReceived += frames;
+		session.lastFrameAtMs = arrivedAtMs;
+		if (framePeakDbfs > session.peakDbfs) session.peakDbfs = framePeakDbfs;
+		if (arrivedAtMs - session.recentPeakAtMs > 1000 || framePeakDbfs > session.recentPeakDbfs) {
+			session.recentPeakDbfs = framePeakDbfs;
+			session.recentPeakAtMs = arrivedAtMs;
+		}
+		if (!session.firstFrameLogged) {
+			session.firstFrameLogged = true;
+			recordDebugAction(
+				`ASIO初フレーム: driver=${session.driverName} ch=${session.inputChannelNames.join(', ') || '不明'} ピーク${Number.isFinite(framePeakDbfs) ? framePeakDbfs.toFixed(1) : '-∞'}dBFS`,
+			);
+		}
+		if (session.inStall) {
+			session.inStall = false;
+			recordDebugAction(
+				`ASIOフレーム復旧: driver=${session.driverName} stall=${session.stallCount} frames=${session.framesReceived}`,
+			);
+		}
+		if (!session.firstSignalLogged && framePeakDbfs >= ASIO_SIGNAL_THRESHOLD_DBFS) {
+			session.firstSignalLogged = true;
+			recordDebugAction(
+				`ASIO音あり確認: driver=${session.driverName} ch=${session.inputChannelNames.join(', ') || '不明'} ピーク${framePeakDbfs.toFixed(1)}dBFS`,
+			);
+		}
 		const ctx = session.destination.context;
 		const buffer = ctx.createBuffer(2, frames, 48000);
 		const left = buffer.getChannelData(0);
@@ -2315,6 +2537,9 @@ class StudioEngineFacade {
 		}
 		const now = ctx.currentTime;
 		if (session.cursor < now + 0.01 || session.cursor > now + ASIO_MAX_LATENCY_SEC) {
+			// A resync drops queued audio (audible gap): count it as
+			// measured instability instead of hiding it.
+			if (session.framesReceived > 1) session.resyncCount++;
 			for (const queued of session.scheduled) {
 				if (queued.startAt > now) {
 					try { queued.source.stop(); } catch { /* already ended */ }
@@ -2364,10 +2589,44 @@ class StudioEngineFacade {
 	): Promise<void> {
 		const trackId = 'extra-stereo';
 		const existing = this.asioInputs.get(trackId);
-		if (existing && existing.driverId === driverId && !existing.stopped) return;
+		if (existing && existing.driverId === driverId && !existing.stopped) {
+			// Same driver already live: keep it only while frames are
+			// actually arriving. A stalled/dead session must restart
+			// on reselection instead of silently staying silent
+			// (io「音が乗るときと乗らないときがある」).
+			const ageMs =
+				existing.lastFrameAtMs != null
+					? performance.now() - existing.lastFrameAtMs
+					: performance.now() - existing.connectedAtMs;
+			if (ageMs < ASIO_STALL_MS) return;
+			recordDebugAction(
+				`ASIO再接続（フレーム停止のため）: driver=${existing.driverName} 最終フレームから${(ageMs / 1000).toFixed(1)}秒`,
+			);
+			this.stopInputStream(trackId);
+		}
+		// Switching state is named (add45): 旧→新 on screen + log.
+		const switchFrom =
+			existing && !existing.stopped
+				? existing.driverName
+				: this.asioPhase === 'connected' || this.asioPhase === 'error'
+					? this.asioStatusDriverName
+					: null;
+		this.setAsioPhase('connecting', driverId, switchFrom && switchFrom !== driverId ? null : this.asioStatusDriverName);
+		recordDebugAction(
+			`ASIO切替中: ${switchFrom ?? '未接続'} → driverId=${driverId}（接続完了まで音は乗りません）`,
+		);
+		const failConnect = (rawMessage: string): Error => {
+			// OBS/DAW contention stages get the separation procedure
+			// appended (possibility, never an asserted culprit).
+			const guidance = asioContentionGuidance(rawMessage);
+			const message = guidance ? `${rawMessage}。${guidance}` : rawMessage;
+			this.setAsioPhase('error', driverId, this.asioStatusDriverName, message);
+			recordDebugAction(`ASIO切替失敗: ${switchFrom ?? '未接続'} → driverId=${driverId}: ${message}`);
+			return new Error(message);
+		};
 		const api = getElectronAPI();
 		if (!api?.startAsioInput || !api.onAsioInputFrame || !api.onAsioInputError || !api.stopAsioInput) {
-			throw new Error(
+			throw failConnect(
 				`ASIO入力を利用できません（ネイティブ部品がありません）: ${source}（既定デバイスへは切り替えません）`,
 			);
 		}
@@ -2375,7 +2634,7 @@ class StudioEngineFacade {
 		try {
 			started = await api.startAsioInput({driverId});
 		} catch (e) {
-			throw new Error(
+			throw failConnect(
 				`ASIO入力接続失敗（driverId=${driverId}）: ${e instanceof Error ? e.message : String(e)}（既定デバイスへは切り替えません）`,
 			);
 		}
@@ -2384,8 +2643,11 @@ class StudioEngineFacade {
 		};
 		if (stale()) {
 			// A newer selection won while the driver was opening: stop
-			// this session immediately, never attach it.
+			// this session immediately, never attach it. Named so a
+			// superseded switch is not mistaken for a silent failure;
+			// the newer selection owns the phase from here.
 			stopNative();
+			recordDebugAction(`ASIO切替中止（新しい選択が優先）: driver=${started.driverName || driverId}`);
 			return;
 		}
 		if (
@@ -2395,7 +2657,7 @@ class StudioEngineFacade {
 			started.channels !== 2
 		) {
 			stopNative();
-			throw new Error(
+			throw failConnect(
 				`ASIO入力接続失敗（driverId=${driverId}）: 48kHzステレオ契約を満たしません（既定デバイスへは切り替えません）`,
 			);
 		}
@@ -2403,8 +2665,12 @@ class StudioEngineFacade {
 		if (!live) {
 			// Selection is remembered in desiredInputSources; the next
 			// ensurePreview reapplies it. Do not leak a native session
-			// with no graph to feed.
+			// with no graph to feed. Named as 待機中, never as connected.
 			stopNative();
+			this.setAsioPhase('waiting', driverId, started.driverName || driverId);
+			recordDebugAction(
+				`ASIO待機中: driver=${started.driverName || driverId} ミキサー未起動のため未接続（起動時に接続します）`,
+			);
 			return;
 		}
 		const destination = live.graph.context.createMediaStreamDestination();
@@ -2418,10 +2684,48 @@ class StudioEngineFacade {
 			destination,
 			unsubscribeFrame: () => {},
 			unsubscribeError: () => {},
+			unsubscribeStats: () => {},
+			inputChannels: started.inputChannels ?? 0,
+			inputChannelNames: started.inputChannelNames ?? [],
+			bufferSize: started.bufferSize ?? 0,
+			nativeSampleRate: started.nativeSampleRate ?? 0,
+			connectedAtMs: performance.now(),
+			framesReceived: 0,
+			samplesReceived: 0,
+			lastFrameAtMs: null,
+			recentPeakDbfs: -Infinity,
+			recentPeakAtMs: 0,
+			peakDbfs: -Infinity,
+			stallCount: 0,
+			inStall: false,
+			resyncCount: 0,
+			invalidFrameCount: 0,
+			nativeBufferSwitchCount: null,
+			nativeFramesReceived: null,
+			nativeDroppedFrames: null,
+			nativeRunning: null,
+			firstFrameLogged: false,
+			firstSignalLogged: false,
+			silentLogged: false,
+			lastInstabilityLogAtMs: 0,
+			lastLoggedDropped: 0,
+			lastLoggedResyncs: 0,
+			watchdog: null,
 			cursor: 0,
 			scheduled: [],
 			stopped: false,
 		};
+		// Native stats (bufferSwitch/dropped) separate driver-side
+		// stalls from renderer-side gaps in the status + log.
+		if (api.onAsioInputStats) {
+			session.unsubscribeStats = api.onAsioInputStats((stats) => {
+				if (stats.sessionId !== session.sessionId || session.stopped) return;
+				session.nativeBufferSwitchCount = stats.bufferSwitchCount;
+				session.nativeFramesReceived = stats.framesReceived;
+				session.nativeDroppedFrames = stats.droppedFrames;
+				session.nativeRunning = stats.running;
+			});
+		}
 		session.unsubscribeFrame = api.onAsioInputFrame((frame) => {
 			this.scheduleAsioFrame(session, frame);
 		});
@@ -2429,15 +2733,23 @@ class StudioEngineFacade {
 			if (error.sessionId !== session.sessionId || session.stopped) return;
 			this.lastError =
 				`ASIO入力エラー（${session.driverName}）: ${error.message}（既定デバイスへは切り替えません）`;
-			recordDebugAction(`ASIO入力エラー: driver=${session.driverName} ${error.message}`);
+			// Error phase is retained on the strip until the next
+			// selection (lastError alone gets overwritten).
+			this.lastError = `${this.lastError}。${ASIO_STALL_CONTENTION_HINT}`;
+			this.setAsioPhase('error', session.driverId, session.driverName, this.lastError);
+			recordDebugAction(
+				`ASIO入力エラー: driver=${session.driverName} ${error.message} frames=${session.framesReceived} stall=${session.stallCount} resync=${session.resyncCount} dropped=${session.nativeDroppedFrames ?? '不明'}`,
+			);
 			if (this.asioInputs.get(trackId) === session) {
 				this.stopInputStream(trackId);
 			} else {
 				// Error raced the attach below: tear down directly so
 				// no dead session is registered as connected.
 				session.stopped = true;
+				if (session.watchdog) clearInterval(session.watchdog);
 				session.unsubscribeFrame();
 				session.unsubscribeError();
+				session.unsubscribeStats();
 				stopNative();
 			}
 		});
@@ -2448,27 +2760,36 @@ class StudioEngineFacade {
 			this.attachInputStream(trackId, destination.stream);
 		} catch (e) {
 			session.stopped = true;
+			if (session.watchdog) clearInterval(session.watchdog);
 			session.unsubscribeFrame();
 			session.unsubscribeError();
+			session.unsubscribeStats();
 			stopNative();
-			throw e;
+			throw failConnect(
+				`ASIO入力接続失敗（${session.driverName}）: ${e instanceof Error ? e.message : String(e)}（既定デバイスへは切り替えません）`,
+			);
 		}
 		if (session.stopped || !this.inputStreams.has(trackId)) {
 			session.stopped = true;
+			if (session.watchdog) clearInterval(session.watchdog);
 			session.unsubscribeFrame();
 			session.unsubscribeError();
+			session.unsubscribeStats();
 			stopNative();
 			this.stopInputStream(trackId);
-			throw new Error(
+			throw failConnect(
 				this.lastError ??
 					`ASIO入力接続失敗（${session.driverName}）: 入力へ接続できませんでした（既定デバイスへは切り替えません）`,
 			);
 		}
 		this.asioInputs.set(trackId, session);
+		this.setAsioPhase('connected', driverId, session.driverName);
+		session.watchdog = setInterval(() => this.asioWatchdogTick(session), 500);
 		recordDebugAction(
-			`ASIO入力捕捉実ドライバ: driver=${session.driverName} driverId=${driverId} ` +
-				`channels=${started.inputChannelNames?.join(', ') || '不明'} ` +
-				`sampleRate=48000 nativeSampleRate=${started.nativeSampleRate} bufferSize=${started.bufferSize}`,
+			`ASIO切替完了: ${switchFrom ?? '未接続'} → ${session.driverName} ` +
+				`driverId=${driverId} channels=${started.inputChannelNames?.join(', ') || '不明'}（先頭2ch捕捉） ` +
+				`sampleRate=48000 nativeSampleRate=${started.nativeSampleRate} bufferSize=${started.bufferSize} ` +
+				`（音あり/無音はフレーム実測で表示します）`,
 		);
 	}
 
@@ -2492,6 +2813,14 @@ class StudioEngineFacade {
 		const stale = () => this.inputConnectGenerations.get(kind) !== generation;
 		// Remember the selection even before a graph exists; ensurePreview
 		// reapplies it when the graph is built.
+		if (kind === 'extra-stereo' && asioDriverId === null && this.asioPhase !== 'idle') {
+			// Switching away from ASIO is named too, and the strip
+			// status clears instead of showing a stale ASIO state.
+			recordDebugAction(
+				`ASIO切替: ${this.asioStatusDriverName ?? 'ASIO'} → ${source}（ASIOセッションを停止します）`,
+			);
+			this.setAsioPhase('idle', this.asioStatusDriverId, this.asioStatusDriverName);
+		}
 		this.desiredInputSources.set(kind, source);
 		const live = getLiveStudioMixer();
 		if (kind === 'fixed-mono' && live?.mode === 'publish') {
@@ -2510,7 +2839,15 @@ class StudioEngineFacade {
 			this.stopInputStream(trackId);
 			return;
 		}
-		if (!live) return;
+		if (!live) {
+			if (asioDriverId !== null) {
+				this.setAsioPhase('waiting', asioDriverId, this.asioStatusDriverName);
+				recordDebugAction(
+					`ASIO待機中: driverId=${asioDriverId} ミキサー未起動のため未接続（起動時に接続します）`,
+				);
+			}
+			return;
+		}
 		if (asioDriverId !== null) return this.joinAsioConnect(source, asioDriverId, stale);
 		if (source === 'アプリ音声（ステレオ）') return this.connectAppAudio();
 		if (kind === 'fixed-mono' && source === 'マイク（モノラル）') {

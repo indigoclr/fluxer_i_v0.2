@@ -538,6 +538,32 @@ const api: ElectronAPI = {
 		ipcRenderer.on('asio-input:error', handler);
 		return () => ipcRenderer.removeListener('asio-input:error', handler);
 	},
+	onAsioInputStats: (
+		callback: (stats: {
+			sessionId: number;
+			running: boolean;
+			bufferSwitchCount: number;
+			framesReceived: number;
+			droppedFrames: number;
+			nativeSampleRate: number;
+			resetRequested: boolean;
+		}) => void,
+	): (() => void) => {
+		const handler = (
+			_event: Electron.IpcRendererEvent,
+			stats: {
+				sessionId: number;
+				running: boolean;
+				bufferSwitchCount: number;
+				framesReceived: number;
+				droppedFrames: number;
+				nativeSampleRate: number;
+				resetRequested: boolean;
+			},
+		) => callback(stats);
+		ipcRenderer.on('asio-input:stats', handler);
+		return () => ipcRenderer.removeListener('asio-input:stats', handler);
+	},
 	discordApiRequest: (req: {path: string; method?: string; token: string; body?: string}) =>
 		ipcRenderer.invoke('discord-api-request', req),
 	discordVoiceJoin: (args: {token: string; guildId: string; channelId: string; selfMute?: boolean; selfDeaf?: boolean}) =>

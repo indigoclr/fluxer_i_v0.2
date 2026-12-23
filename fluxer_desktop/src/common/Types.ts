@@ -502,6 +502,7 @@ export interface ElectronAPI {
 	getAsioStats?: (args: {sessionId: number}) => Promise<{sessionId: number; running: boolean; bufferSwitchCount: number; framesReceived: number; droppedFrames: number; nativeSampleRate: number; resetRequested: boolean} | null>;
 	onAsioInputFrame?: (callback: (frame: {sessionId: number; sampleRate: 48000; channels: 2; samples: ArrayBuffer}) => void) => () => void;
 	onAsioInputError?: (callback: (error: {sessionId: number; message: string}) => void) => () => void;
+	onAsioInputStats?: (callback: (stats: {sessionId: number; running: boolean; bufferSwitchCount: number; framesReceived: number; droppedFrames: number; nativeSampleRate: number; resetRequested: boolean}) => void) => () => void;
 	discordApiRequest?: (req: {path: string; method?: string; token: string; body?: string}) => Promise<{status: number; body: unknown}>;
 	discordVoiceJoin?: (args: {token: string; guildId: string; channelId: string; selfMute?: boolean; selfDeaf?: boolean}) => Promise<DiscordVoiceState>;
 	discordVoiceConnectGateway?: (args: {token: string; guildId?: string}) => Promise<DiscordVoiceState>;

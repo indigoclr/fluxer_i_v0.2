@@ -148,3 +148,128 @@ export function assessAsioSupport(env) {
 	}
 	return {state: 'available', drivers, reason: null};
 }
+
+// --- ASIO signal state (add45, io build38前実機「ASIO選んでも何が
+// 起こってるかわからない・音が乗るときと乗らないときがある」) --------
+// The selector alone cannot distinguish: still opening, opened but the
+// driver never calls bufferSwitch (no frames), frames arriving but the
+// captured first two channels silent (wrong channels routed), frames
+// with real signal, a stalled session, or an error. This classifier is
+// the single vocabulary the strip status line and the debug log share,
+// fed only by measured counters (IPC frames, recent peak, native
+// bufferSwitch/dropped stats, jitter resyncs) — never by selection.
+// Instability is reported as measured facts (stall episodes, native
+// dropped frames, renderer resync drops), not as a guessed cause.
+export const ASIO_SIGNAL_THRESHOLD_DBFS = -60;
+export const ASIO_STALL_MS = 2000;
+
+export function classifyAsioSignal(input) {
+	const phase = input?.phase ?? 'idle';
+	const frames = Number.isFinite(input?.framesReceived) ? input.framesReceived : 0;
+	const ageMs = Number.isFinite(input?.lastFrameAgeMs) ? input.lastFrameAgeMs : null;
+	const peak = Number.isFinite(input?.recentPeakDbfs) ? input.recentPeakDbfs : -Infinity;
+	const dropped = Number.isFinite(input?.nativeDroppedFrames) ? input.nativeDroppedFrames : 0;
+	const resyncs = Number.isFinite(input?.resyncCount) ? input.resyncCount : 0;
+	const stalls = Number.isFinite(input?.stallCount) ? input.stallCount : 0;
+	const unstable = dropped > 0 || resyncs > 0 || stalls > 0;
+	const instability = [];
+	if (stalls > 0) instability.push(`フレーム停止${stalls}回`);
+	if (dropped > 0) instability.push(`ドライバ側破棄${dropped}フレーム`);
+	if (resyncs > 0) instability.push(`遅延再同期${resyncs}回`);
+	if (phase === 'error') {
+		return {state: 'error', label: 'エラー', unstable, instability, detail: input?.error ?? '不明なエラー'};
+	}
+	if (phase === 'connecting') {
+		return {state: 'connecting', label: '接続中…', unstable, instability, detail: 'ドライバを開いています'};
+	}
+	if (phase === 'waiting') {
+		return {state: 'waiting', label: '待機中', unstable, instability, detail: 'ミキサー起動後に接続します'};
+	}
+	if (phase !== 'connected') {
+		return {state: 'idle', label: '未接続', unstable, instability, detail: 'ASIOセッションがありません'};
+	}
+	if (frames === 0) {
+		const waited = Number.isFinite(input?.connectedForMs) ? input.connectedForMs : 0;
+		if (waited >= ASIO_STALL_MS) {
+			return {
+				state: 'no-frames',
+				label: 'フレーム未着',
+				unstable: true,
+				instability,
+				detail: '接続済みだがドライバから音声フレームが届いていません（OBS・DAW等の他アプリ占有・機器側設定を確認）',
+			};
+		}
+		return {state: 'connecting', label: '接続済み・フレーム待ち', unstable, instability, detail: '最初のフレームを待っています'};
+	}
+	if (ageMs !== null && ageMs >= ASIO_STALL_MS) {
+		return {
+			state: 'stalled',
+			label: 'フレーム停止',
+			unstable: true,
+			instability,
+			detail: `最後のフレームから${(ageMs / 1000).toFixed(1)}秒経過（OBS・DAW等の競合・機器切断の可能性。再接続で復旧を試せます）`,
+		};
+	}
+	if (peak >= ASIO_SIGNAL_THRESHOLD_DBFS) {
+		return {
+			state: unstable ? 'signal-unstable' : 'signal',
+			label: unstable ? '音あり（不安定）' : '音あり',
+			unstable,
+			instability,
+			detail: `ピーク${peak.toFixed(1)}dBFS`,
+		};
+	}
+	return {
+		state: unstable ? 'silent-unstable' : 'silent',
+		label: unstable ? '無音（不安定）' : '無音',
+		unstable,
+		instability,
+		detail: 'フレームは届いていますが捕捉チャンネルが無音です（機器側のルーティング・入力先を確認）',
+	};
+}
+
+// One-line measured summary shared by the strip tooltip and debug log:
+// driver, captured channels (first two, named), native rate -> 48kHz,
+// buffer size, frame/native counters and the classified state.
+export function formatAsioStatus(status) {
+	if (!status || status.phase === 'idle') return 'ASIO: 未接続';
+	const signal = status.signal ?? classifyAsioSignal(status);
+	const parts = [`ASIO ${signal.label}`];
+	if (status.driverName) parts.push(`driver=${status.driverName}`);
+	const channels = Array.isArray(status.inputChannelNames) ? status.inputChannelNames.filter(Boolean) : [];
+	if (channels.length > 0) parts.push(`ch=${channels.join(', ')}（先頭2ch捕捉）`);
+	else if (Number.isFinite(status.inputChannels)) parts.push(`入力${status.inputChannels}ch中先頭2ch捕捉`);
+	if (Number.isFinite(status.nativeSampleRate) && status.nativeSampleRate > 0) {
+		parts.push(
+			status.nativeSampleRate === 48000
+				? '48000Hz'
+				: `${status.nativeSampleRate}Hz→48000Hz変換`,
+		);
+	}
+	if (Number.isFinite(status.bufferSize) && status.bufferSize > 0) parts.push(`buffer=${status.bufferSize}`);
+	if (Number.isFinite(status.framesReceived)) parts.push(`frames=${status.framesReceived}`);
+	if (Number.isFinite(status.nativeBufferSwitchCount)) {
+		parts.push(`bufferSwitch=${status.nativeBufferSwitchCount}`);
+	}
+	if (signal.instability?.length > 0) parts.push(signal.instability.join('・'));
+	if (signal.detail) parts.push(signal.detail);
+	return parts.join(' / ');
+}
+
+// ASIO driver contention (add45追補, OBS起動競合切り分け): ASIO
+// drivers are exclusive per device. OBS (obs-asio), a DAW or TotalMix
+// holding the same driver — or holding it at a different sample rate /
+// buffer size — makes init/createBuffers/start fail, or frames stop
+// when the other app starts. These stages are named as a contention
+// *possibility* with the separation procedure; the culprit app is
+// never asserted from the error alone.
+const ASIO_CONTENTION_STAGES = ['stage=init', 'stage=create-buffers', 'stage=start', 'stage=driver-start-timeout'];
+
+export function asioContentionGuidance(text) {
+	const value = typeof text === 'string' ? text : '';
+	if (!ASIO_CONTENTION_STAGES.some((stage) => value.includes(stage))) return null;
+	return '同じASIOドライバをOBS・DAW等の他アプリが占有している可能性があります（ASIOは排他）。他アプリ側のASIO入力を止めるか閉じ、サンプルレート／バッファサイズを揃えてから再接続してください';
+}
+
+export const ASIO_STALL_CONTENTION_HINT =
+	'OBS・DAW等が同じASIOドライバを開いた競合、機器切断、レート変更の可能性があります。他アプリ側を止めて再接続で切り分けてください';

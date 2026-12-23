@@ -42,8 +42,9 @@ test('ASIO配線: connectInputDeviceがdevice:asio:<CLSID>を受け単一入口�
 	assert.doesNotMatch(connect, /getUserMedia/);
 	assert.match(connect, /ASIO入力接続失敗/);
 	assert.match(connect, /既定デバイスへは切り替えません/);
-	// デバッグログへ実ドライバ名・チャンネル名を記録する。
-	assert.match(connect, /ASIO入力捕捉実ドライバ: driver=\$\{session\.driverName\}/);
+	// デバッグログへ実ドライバ名・チャンネル名を記録する
+	// (add45: 切替完了行へ統合し旧→新も名指し)。
+	assert.match(connect, /ASIO切替完了: .*\$\{session\.driverName\}/);
 	assert.match(connect, /channels=\$\{started\.inputChannelNames/);
 });
 
@@ -66,7 +67,10 @@ test('ASIOフレーム: ジッタ吸収カーソルと遅延上限の再同期�
 
 test('ASIO世代・停止: 二重開始禁止、stale停止、stopInputStreamで購読解除', () => {
 	// 同一ドライバ接続中は再開始しない。接続中への再選択はpendingへ合流。
-	assert.match(engine, /existing\.driverId === driverId && !existing\.stopped\) return/);
+	// add45保証移行: 同一ドライバ維持はフレームが流れている間だけ。
+	// 停止したセッションの再選択は再接続する（無言no-op禁止）。
+	assert.match(engine, /existing\.driverId === driverId && !existing\.stopped\) \{/);
+	assert.match(engine, /if \(ageMs < ASIO_STALL_MS\) return;/);
 	assert.match(engine, /asioPendingConnects\.get\('extra-stereo'\)/);
 	assert.match(engine, /pendingAsio\?\.source === source\) return pendingAsio.promise/);
 	// 世代ガード: 開いている間に新しい選択が来たら即停止して接続しない。

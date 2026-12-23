@@ -42,3 +42,71 @@ export function assessAsioSupport(env: {
 	nativeBridge: boolean;
 	drivers?: unknown;
 }): AsioSupportAssessment;
+
+export const ASIO_SIGNAL_THRESHOLD_DBFS: number;
+export const ASIO_STALL_MS: number;
+
+export type AsioSignalState =
+	| 'idle'
+	| 'waiting'
+	| 'connecting'
+	| 'no-frames'
+	| 'stalled'
+	| 'silent'
+	| 'silent-unstable'
+	| 'signal'
+	| 'signal-unstable'
+	| 'error';
+
+export interface AsioSignalAssessment {
+	state: AsioSignalState;
+	label: string;
+	unstable: boolean;
+	instability: Array<string>;
+	detail: string;
+}
+
+export interface AsioStatusSnapshot {
+	phase: 'idle' | 'waiting' | 'connecting' | 'connected' | 'error';
+	driverId: string | null;
+	driverName: string | null;
+	sessionId: number | null;
+	inputChannels: number | null;
+	inputChannelNames: Array<string>;
+	bufferSize: number | null;
+	nativeSampleRate: number | null;
+	framesReceived: number;
+	samplesReceived: number;
+	lastFrameAgeMs: number | null;
+	connectedForMs: number | null;
+	recentPeakDbfs: number;
+	peakDbfs: number;
+	stallCount: number;
+	resyncCount: number;
+	invalidFrameCount: number;
+	nativeBufferSwitchCount: number | null;
+	nativeFramesReceived: number | null;
+	nativeDroppedFrames: number | null;
+	nativeRunning: boolean | null;
+	error: string | null;
+	signal: AsioSignalAssessment;
+}
+
+export function classifyAsioSignal(input: {
+	phase?: string;
+	framesReceived?: number;
+	lastFrameAgeMs?: number | null;
+	connectedForMs?: number | null;
+	recentPeakDbfs?: number;
+	nativeDroppedFrames?: number | null;
+	resyncCount?: number;
+	stallCount?: number;
+	error?: string | null;
+}): AsioSignalAssessment;
+
+export function formatAsioStatus(
+	status: Partial<AsioStatusSnapshot> & {phase: AsioStatusSnapshot['phase']},
+): string;
+
+export function asioContentionGuidance(text: string | null | undefined): string | null;
+export const ASIO_STALL_CONTENTION_HINT: string;
