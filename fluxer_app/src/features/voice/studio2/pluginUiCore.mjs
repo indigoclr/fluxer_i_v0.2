@@ -130,6 +130,27 @@ export function vstFailureGuidance(error, hasClassId) {
 		};
 	}
 	const message = String(error ?? '');
+	// add43 (io build36, Waves以外): -2147467262 = 0x80004002 =
+	// kNoInterface. The plugin answered that it does not implement the
+	// interface the host asked for (未実装インターフェース応答). That is
+	// a host/plugin interface mismatch, not an authorization verdict, so
+	// it is classified before the possible-authorization patterns even
+	// if the message also mentions a licence.
+	if (/-2147467262|kNoInterface|0x80004002/i.test(message)) {
+		return {
+			kind: 'host-error',
+			text: 'プラグインが、ホストが求めた入口（インターフェース）を実装していないという応答です（kNoInterface / -2147467262）。認可が通っていないとは判定していません。ホスト側の接続の問題として再試行してください。解消しない場合は stage と結果コードが切り分け情報になります。',
+		};
+	}
+	// add43 crash isolation: the separate VST3 host process crashed,
+	// timed out or was restarted. Audio bypasses; the renderer spends
+	// at most one automatic reconnect. Never an authorization verdict.
+	if (/stage=hostCrash|stage=hostTimeout|stage=hostRestarted/.test(message)) {
+		return {
+			kind: 'host-error',
+			text: 'プラグイン用ホストが停止／応答なしになりました（音声は素通りします）。自動再接続は最大1回です。認可とは判定していません。解消しない場合は再試行してください。',
+		};
+	}
 	if (/未認可|ライセンス|authoriz|licen[cs]e|stage=enumerate|stage=classNotFound|0クラス/i.test(message)) {
 		return {
 			kind: 'possible-authorization',

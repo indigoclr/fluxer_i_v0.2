@@ -18,6 +18,34 @@ pub const K_RESULT_FALSE: Tresult = 1;
 pub const K_NO_INTERFACE: Tresult = -2147467262; // 0x80004002
 pub const K_NOT_IMPLEMENTED: Tresult = -2147467263; // 0x80004001
 pub const K_INVALID_ARGUMENT: Tresult = -2147024809; // 0x80070057
+pub const K_INTERNAL_ERROR: Tresult = -2147467259; // 0x80004005
+pub const K_NOT_INITIALIZED: Tresult = -2147418113; // 0x8000FFFF
+pub const K_OUT_OF_MEMORY: Tresult = -2147024882; // 0x8007000E
+
+/// Human-readable tresult: symbolic name + hex + signed decimal, e.g.
+/// `kNoInterface (0x80004002 / -2147467262)`. kNoInterface is what
+/// queryInterface returns for an unimplemented interface; surfacing the
+/// name keeps stage errors from being misread as an authorization
+/// verdict (authorization state stays unknown from the code alone).
+pub fn tresult_decode(result: Tresult) -> String {
+    let name = match result {
+        K_RESULT_OK => "kResultOk",
+        K_RESULT_FALSE => "kResultFalse",
+        K_NO_INTERFACE => "kNoInterface",
+        K_NOT_IMPLEMENTED => "kNotImplemented",
+        K_INVALID_ARGUMENT => "kInvalidArgument",
+        K_INTERNAL_ERROR => "kInternalError",
+        K_NOT_INITIALIZED => "kNotInitialized",
+        K_OUT_OF_MEMORY => "kOutOfMemory",
+        _ => "unknownTresult",
+    };
+    format!("{name} (0x{:08X} / {result})", result as u32)
+}
+
+/// Private restart_flags bit: IComponentHandler2::requestOpenEditor.
+/// Not a Steinberg RestartFlags value; the renderer polls restartFlags
+/// and opens the editor when this bit is set.
+pub const RESTART_REQUEST_OPEN_EDITOR: i32 = 1 << 16;
 
 /// DECLARE_UID(l1,l2,l3,l4) byte order: each 32-bit word big-endian.
 pub const fn tuid(l1: u32, l2: u32, l3: u32, l4: u32) -> Tuid {
@@ -51,6 +79,9 @@ pub const IID_PLUG_FRAME: Tuid = tuid(0x367FAF01, 0xAFA9461D, 0x8D4DA2A0, 0xED08
 pub const IID_MESSAGE: Tuid = tuid(0x8235B9E7, 0x752F4AC7, 0x9FE21B76, 0xE8A0A0B6);
 pub const IID_ATTRIBUTE_LIST: Tuid = tuid(0x1E5FCF7C, 0xBA81458C, 0xA7B48C85, 0x4A2F3E1D);
 pub const IID_BSTREAM: Tuid = tuid(0xC3BF6EA2, 0x30994752, 0x9B6BF990, 0x1EE33E9B);
+pub const IID_COMPONENT_HANDLER2: Tuid = tuid(0xF040B4B3, 0xA36045EC, 0xABCDC045, 0xB4D5A2CC);
+pub const IID_COMPONENT_HANDLER3: Tuid = tuid(0x69F11617, 0xD26B400D, 0xA4B6B964, 0x7B6EBBAB);
+pub const IID_EVENT_LIST: Tuid = tuid(0x3A2C4214, 0x346349FE, 0xB2C4F397, 0xB9695A44);
 
 pub fn tuid_to_hex(id: &Tuid) -> String {
     id.iter().map(|b| format!("{b:02X}")).collect()
@@ -480,6 +511,8 @@ unsafe extern "system" fn support_is_supported(_this: *mut c_void, iid: *const T
     const SUPPORTED: &[Tuid] = &[
         IID_HOST_APPLICATION,
         IID_COMPONENT_HANDLER,
+        IID_COMPONENT_HANDLER2,
+        IID_COMPONENT_HANDLER3,
         IID_PLUG_FRAME,
         IID_MESSAGE,
         IID_ATTRIBUTE_LIST,
@@ -547,8 +580,12 @@ unsafe extern "system" fn host_create_instance(
         unsafe { message_release(msg as *mut c_void) };
         return K_RESULT_OK;
     }
+    // Unknown class: SDK HostApplication returns kResultFalse with a null
+    // object. Returning kNoInterface here propagated into some plugins'
+    // initialize(), failing instantiation for a class the host simply
+    // does not vend.
     unsafe { *obj = std::ptr::null_mut() };
-    K_NO_INTERFACE
+    K_RESULT_FALSE
 }
 
 // IMessage + IAttributeList combined object.
@@ -979,6 +1016,8 @@ pub struct ParamEdit {
 #[repr(C)]
 pub struct ComponentHandler {
     pub vtable: *const ComponentHandlerVtable,
+    pub handler2_vtable: *const ComponentHandler2Vtable,
+    pub handler3_vtable: *const ComponentHandler3Vtable,
     pub refs: RefCount,
     pub edits: std::sync::Arc<std::sync::Mutex<Vec<ParamEdit>>>,
     pub restart_flags: std::sync::Arc<std::sync::Mutex<i32>>,
@@ -992,6 +1031,48 @@ pub struct ComponentHandlerVtable {
     pub end_edit: unsafe extern "system" fn(*mut c_void, u32) -> Tresult,
     pub restart_component: unsafe extern "system" fn(*mut c_void, i32) -> Tresult,
 }
+
+/// IComponentHandler2: setDirty / requestOpenEditor / group edits.
+/// Plugins that query this during initialize and get kNoInterface may
+/// abort; answering it (and honouring requestOpenEditor via a private
+/// restart bit) keeps them loading.
+#[repr(C)]
+pub struct ComponentHandler2Vtable {
+    pub base: FUnknownVtable,
+    pub set_dirty: unsafe extern "system" fn(*mut c_void, u8) -> Tresult,
+    pub request_open_editor: unsafe extern "system" fn(*mut c_void, *const c_char) -> Tresult,
+    pub start_group_edit: unsafe extern "system" fn(*mut c_void) -> Tresult,
+    pub finish_group_edit: unsafe extern "system" fn(*mut c_void) -> Tresult,
+}
+
+/// IComponentHandler3: context menus. Returning null declines the menu.
+#[repr(C)]
+pub struct ComponentHandler3Vtable {
+    pub base: FUnknownVtable,
+    pub create_context_menu:
+        unsafe extern "system" fn(*mut c_void, *mut c_void, u32) -> *mut c_void,
+}
+
+static HANDLER2_VTABLE: ComponentHandler2Vtable = ComponentHandler2Vtable {
+    base: FUnknownVtable {
+        query_interface: handler2_query_interface,
+        add_ref: handler2_add_ref,
+        release: handler2_release,
+    },
+    set_dirty: handler2_set_dirty,
+    request_open_editor: handler2_request_open_editor,
+    start_group_edit: handler2_start_group_edit,
+    finish_group_edit: handler2_finish_group_edit,
+};
+
+static HANDLER3_VTABLE: ComponentHandler3Vtable = ComponentHandler3Vtable {
+    base: FUnknownVtable {
+        query_interface: handler3_query_interface,
+        add_ref: handler3_add_ref,
+        release: handler3_release,
+    },
+    create_context_menu: handler3_create_context_menu,
+};
 
 static HANDLER_VTABLE: ComponentHandlerVtable = ComponentHandlerVtable {
     base: FUnknownVtable {
@@ -1011,6 +1092,8 @@ pub fn new_component_handler(
 ) -> *mut ComponentHandler {
     Box::into_raw(Box::new(ComponentHandler {
         vtable: &HANDLER_VTABLE,
+        handler2_vtable: &HANDLER2_VTABLE,
+        handler3_vtable: &HANDLER3_VTABLE,
         refs: RefCount::new(),
         edits,
         restart_flags,
@@ -1026,14 +1109,82 @@ unsafe extern "system" fn handler_query_interface(
         return K_INVALID_ARGUMENT;
     }
     let iid = unsafe { *iid };
+    let handler = this as *mut ComponentHandler;
     if iid == IID_FUNKNOWN || iid == IID_COMPONENT_HANDLER {
-        unsafe { (*(this as *mut ComponentHandler)).refs.add() };
+        unsafe { (*handler).refs.add() };
         unsafe { *obj = this };
+        K_RESULT_OK
+    } else if iid == IID_COMPONENT_HANDLER2 {
+        unsafe { (*handler).refs.add() };
+        unsafe { *obj = &mut (*handler).handler2_vtable as *mut _ as *mut c_void };
+        K_RESULT_OK
+    } else if iid == IID_COMPONENT_HANDLER3 {
+        unsafe { (*handler).refs.add() };
+        unsafe { *obj = &mut (*handler).handler3_vtable as *mut _ as *mut c_void };
         K_RESULT_OK
     } else {
         unsafe { *obj = std::ptr::null_mut() };
         K_NO_INTERFACE
     }
+}
+unsafe fn handler_from2(this: *mut c_void) -> *mut ComponentHandler {
+    unsafe { (this as *mut *const ComponentHandler2Vtable).sub(1) as *mut ComponentHandler }
+}
+unsafe fn handler_from3(this: *mut c_void) -> *mut ComponentHandler {
+    unsafe { (this as *mut *const ComponentHandler3Vtable).sub(2) as *mut ComponentHandler }
+}
+unsafe extern "system" fn handler2_query_interface(
+    this: *mut c_void,
+    iid: *const Tuid,
+    obj: *mut *mut c_void,
+) -> Tresult {
+    let handler = unsafe { handler_from2(this) };
+    unsafe { handler_query_interface(handler as *mut c_void, iid, obj) }
+}
+unsafe extern "system" fn handler2_add_ref(this: *mut c_void) -> u32 {
+    unsafe { handler_add_ref(handler_from2(this) as *mut c_void) }
+}
+unsafe extern "system" fn handler2_release(this: *mut c_void) -> u32 {
+    unsafe { handler_release(handler_from2(this) as *mut c_void) }
+}
+unsafe extern "system" fn handler2_set_dirty(_this: *mut c_void, _state: u8) -> Tresult {
+    K_RESULT_OK
+}
+unsafe extern "system" fn handler2_request_open_editor(
+    this: *mut c_void,
+    _name: *const c_char,
+) -> Tresult {
+    let handler = unsafe { handler_from2(this) };
+    *unsafe { (*handler).restart_flags.lock().unwrap() } |= RESTART_REQUEST_OPEN_EDITOR;
+    K_RESULT_OK
+}
+unsafe extern "system" fn handler2_start_group_edit(_this: *mut c_void) -> Tresult {
+    K_RESULT_OK
+}
+unsafe extern "system" fn handler2_finish_group_edit(_this: *mut c_void) -> Tresult {
+    K_RESULT_OK
+}
+unsafe extern "system" fn handler3_query_interface(
+    this: *mut c_void,
+    iid: *const Tuid,
+    obj: *mut *mut c_void,
+) -> Tresult {
+    let handler = unsafe { handler_from3(this) };
+    unsafe { handler_query_interface(handler as *mut c_void, iid, obj) }
+}
+unsafe extern "system" fn handler3_add_ref(this: *mut c_void) -> u32 {
+    unsafe { handler_add_ref(handler_from3(this) as *mut c_void) }
+}
+unsafe extern "system" fn handler3_release(this: *mut c_void) -> u32 {
+    unsafe { handler_release(handler_from3(this) as *mut c_void) }
+}
+unsafe extern "system" fn handler3_create_context_menu(
+    _this: *mut c_void,
+    _controller: *mut c_void,
+    _param_id: u32,
+) -> *mut c_void {
+    // Decline: no host context menu.
+    std::ptr::null_mut()
 }
 unsafe extern "system" fn handler_add_ref(this: *mut c_void) -> u32 {
     unsafe { (*(this as *mut ComponentHandler)).refs.add() }
@@ -1351,4 +1502,187 @@ unsafe extern "system" fn param_queue_add_point(
         unsafe { *index = (unsafe { (*queue).points.len() } - 1) as i32 };
     }
     K_RESULT_OK
+}
+
+// Empty IEventList for ProcessData: plugins must never receive null
+// input/output event lists (some dereference them unconditionally and
+// fail process() with kNoInterface-style errors).
+#[repr(C)]
+pub struct EmptyEventList {
+    pub vtable: *const EventListVtable,
+    pub refs: RefCount,
+}
+
+#[repr(C)]
+pub struct EventListVtable {
+    pub base: FUnknownVtable,
+    pub get_event_count: unsafe extern "system" fn(*mut c_void) -> i32,
+    pub get_event: unsafe extern "system" fn(*mut c_void, i32, *mut c_void) -> Tresult,
+    pub add_event: unsafe extern "system" fn(*mut c_void, *mut c_void) -> Tresult,
+}
+
+static EVENT_LIST_VTABLE: EventListVtable = EventListVtable {
+    base: FUnknownVtable {
+        query_interface: event_list_query_interface,
+        add_ref: event_list_add_ref,
+        release: event_list_release,
+    },
+    get_event_count: event_list_count,
+    get_event: event_list_get,
+    add_event: event_list_add,
+};
+
+pub fn new_empty_event_list() -> *mut EmptyEventList {
+    Box::into_raw(Box::new(EmptyEventList {
+        vtable: &EVENT_LIST_VTABLE,
+        refs: RefCount::new(),
+    }))
+}
+
+unsafe extern "system" fn event_list_query_interface(
+    this: *mut c_void,
+    iid: *const Tuid,
+    obj: *mut *mut c_void,
+) -> Tresult {
+    if obj.is_null() || iid.is_null() {
+        return K_INVALID_ARGUMENT;
+    }
+    let iid = unsafe { *iid };
+    if iid == IID_FUNKNOWN || iid == IID_EVENT_LIST {
+        unsafe { (*(this as *mut EmptyEventList)).refs.add() };
+        unsafe { *obj = this };
+        K_RESULT_OK
+    } else {
+        unsafe { *obj = std::ptr::null_mut() };
+        K_NO_INTERFACE
+    }
+}
+unsafe extern "system" fn event_list_add_ref(this: *mut c_void) -> u32 {
+    unsafe { (*(this as *mut EmptyEventList)).refs.add() }
+}
+unsafe extern "system" fn event_list_release(this: *mut c_void) -> u32 {
+    let list = this as *mut EmptyEventList;
+    let remaining = unsafe { (*list).refs.sub() };
+    if remaining == 0 {
+        drop(unsafe { Box::from_raw(list) });
+    }
+    remaining
+}
+unsafe extern "system" fn event_list_count(_this: *mut c_void) -> i32 {
+    0
+}
+unsafe extern "system" fn event_list_get(
+    _this: *mut c_void,
+    _index: i32,
+    _event: *mut c_void,
+) -> Tresult {
+    K_RESULT_FALSE
+}
+unsafe extern "system" fn event_list_add(_this: *mut c_void, _event: *mut c_void) -> Tresult {
+    K_RESULT_FALSE
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tresult_decode_names_codes() {
+        assert_eq!(tresult_decode(K_RESULT_OK), "kResultOk (0x00000000 / 0)");
+        assert_eq!(tresult_decode(K_RESULT_FALSE), "kResultFalse (0x00000001 / 1)");
+        assert_eq!(
+            tresult_decode(K_NO_INTERFACE),
+            "kNoInterface (0x80004002 / -2147467262)"
+        );
+        assert_eq!(
+            tresult_decode(K_NOT_IMPLEMENTED),
+            "kNotImplemented (0x80004001 / -2147467263)"
+        );
+        assert_eq!(
+            tresult_decode(K_INVALID_ARGUMENT),
+            "kInvalidArgument (0x80070057 / -2147024809)"
+        );
+        assert!(tresult_decode(12345).starts_with("unknownTresult (0x00003039 / 12345)"));
+    }
+
+    #[test]
+    fn handler2_and_3_query_interface() {
+        let edits = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let flags = std::sync::Arc::new(std::sync::Mutex::new(0i32));
+        let handler = new_component_handler(edits, flags.clone());
+        unsafe {
+            let h2 = query_interface(handler as *mut c_void, &IID_COMPONENT_HANDLER2);
+            assert!(!h2.is_null());
+            let vt2 = *(h2 as *const *const ComponentHandler2Vtable);
+            assert_eq!(((*vt2).set_dirty)(h2, 1), K_RESULT_OK);
+            assert_eq!(((*vt2).start_group_edit)(h2), K_RESULT_OK);
+            assert_eq!(((*vt2).finish_group_edit)(h2), K_RESULT_OK);
+            assert_eq!(
+                ((*vt2).request_open_editor)(h2, std::ptr::null()),
+                K_RESULT_OK
+            );
+            assert_eq!(*flags.lock().unwrap(), RESTART_REQUEST_OPEN_EDITOR);
+            // Cross-query back to handler / handler3 from handler2 pointer.
+            let back = query_interface(h2, &IID_COMPONENT_HANDLER);
+            assert_eq!(back, handler as *mut c_void);
+            release(back);
+            let h3 = query_interface(h2, &IID_COMPONENT_HANDLER3);
+            assert!(!h3.is_null());
+            let vt3 = *(h3 as *const *const ComponentHandler3Vtable);
+            assert!(((*vt3).create_context_menu)(h3, std::ptr::null_mut(), 0).is_null());
+            release(h3);
+            release(h2);
+            release(handler as *mut c_void);
+        }
+    }
+
+    #[test]
+    fn host_create_instance_unknown_is_result_false() {
+        let host = new_host_application();
+        unsafe {
+            let unknown = tuid(1, 2, 3, 4);
+            let mut obj: *mut c_void = 0x1 as *mut c_void;
+            let result = host_create_instance(host as *mut c_void, &unknown, &unknown, &mut obj);
+            assert_eq!(result, K_RESULT_FALSE);
+            assert!(obj.is_null());
+            // isPlugInterfaceSupported covers handler2/3.
+            let support = query_interface(host as *mut c_void, &IID_PLUG_INTERFACE_SUPPORT);
+            assert!(!support.is_null());
+            let svt = *(support as *const *const PlugInterfaceSupportVtable);
+            assert_eq!(
+                ((*svt).is_interface_supported)(support, &IID_COMPONENT_HANDLER2),
+                K_RESULT_OK
+            );
+            assert_eq!(
+                ((*svt).is_interface_supported)(support, &IID_COMPONENT_HANDLER3),
+                K_RESULT_OK
+            );
+            release(support);
+            release(host as *mut c_void);
+        }
+    }
+
+    #[test]
+    fn empty_event_list_behaviour() {
+        let list = new_empty_event_list();
+        unsafe {
+            let vt = *(list as *const *const EventListVtable);
+            assert_eq!(((*vt).get_event_count)(list as *mut c_void), 0);
+            assert_eq!(
+                ((*vt).get_event)(list as *mut c_void, 0, std::ptr::null_mut()),
+                K_RESULT_FALSE
+            );
+            assert_eq!(
+                ((*vt).add_event)(list as *mut c_void, std::ptr::null_mut()),
+                K_RESULT_FALSE
+            );
+            let q = query_interface(list as *mut c_void, &IID_EVENT_LIST);
+            assert_eq!(q, list as *mut c_void);
+            release(q);
+            let f = query_interface(list as *mut c_void, &IID_FUNKNOWN);
+            assert_eq!(f, list as *mut c_void);
+            release(f);
+            release(list as *mut c_void);
+        }
+    }
 }

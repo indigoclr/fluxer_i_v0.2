@@ -97,7 +97,7 @@ test('(2) VST3状態なし挿入がNull変換で死なない (全層)', () => {
 	// Renderer omits absent state; IPC boundary normalizes null away.
 	assert.match(engine, /componentState: slot\.vstState\?\.componentState \?\? undefined/);
 	assert.doesNotMatch(engine, /componentState: slot\.vstState\?\.componentState \?\? null/);
-	assert.match(vstScan, /typeof args\.componentState === 'string' && args\.componentState \? args\.componentState : undefined/);
+	assert.match(vstScan, /typeof args\.componentState === 'string' && args\.componentState/, 'add43: main境界でnull正規化 (省略フィールド化)');
 	assert.doesNotMatch(vstScan, /componentState: args\.componentState \?\? null/);
 	// Native host accepts missing/undefined/null/string alike.
 	assert.match(hostLib, /pub component_state: Option<Either<String, Null>>/);

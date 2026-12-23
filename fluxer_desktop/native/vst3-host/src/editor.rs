@@ -8,7 +8,7 @@
 #[cfg(windows)]
 mod win {
     use std::ffi::c_void;
-    use std::sync::Once;
+    use std::sync::{mpsc, Once, OnceLock};
 
     type Hwnd = *mut c_void;
     type Hinstance = *mut c_void;
@@ -73,6 +73,138 @@ mod win {
         fn LoadCursorW(instance: Hinstance, name: *const u16) -> *mut c_void;
         fn GetModuleHandleW(name: *const u16) -> Hinstance;
         fn SetForegroundWindow(hwnd: Hwnd) -> i32;
+        fn GetMessageW(msg: *mut Msg, hwnd: Hwnd, min: u32, max: u32) -> i32;
+        fn TranslateMessage(msg: *const Msg) -> i32;
+        fn DispatchMessageW(msg: *const Msg) -> isize;
+        fn PeekMessageW(msg: *mut Msg, hwnd: Hwnd, min: u32, max: u32, remove: u32) -> i32;
+        fn PostThreadMessageW(thread_id: u32, msg: u32, wparam: usize, lparam: isize) -> i32;
+        fn GetCurrentThreadId() -> u32;
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct Point {
+        x: i32,
+        y: i32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct Msg {
+        hwnd: Hwnd,
+        message: u32,
+        wparam: usize,
+        lparam: isize,
+        time: u32,
+        pt: Point,
+        private: u32,
+    }
+
+    // Dedicated editor UI thread: editor windows are created, shown,
+    // resized and destroyed there and its message loop keeps them (and
+    // plugin authorization popups parented to them) responsive even
+    // when the host process has no other pumping loop, e.g. after the
+    // host moves out of the Electron main process.
+    const WM_FLUXER_EDITOR_COMMAND: u32 = 0x8000 + 1; // WM_APP + 1
+
+    enum EditorCommand {
+        Create {
+            title: String,
+            client_width: i32,
+            client_height: i32,
+            reply: mpsc::Sender<usize>,
+        },
+        Show {
+            window: usize,
+        },
+        Destroy {
+            window: usize,
+        },
+        Resize {
+            window: usize,
+            client_width: i32,
+            client_height: i32,
+        },
+    }
+
+    fn ui_thread_id() -> Option<u32> {
+        static UI_THREAD: OnceLock<Option<u32>> = OnceLock::new();
+        *UI_THREAD.get_or_init(|| {
+            let (ready_tx, ready_rx) = mpsc::channel::<u32>();
+            let spawned = std::thread::Builder::new()
+                .name("fluxer-vst3-editor-ui".to_string())
+                .spawn(move || {
+                    // Force the message queue into existence before
+                    // reporting readiness, so PostThreadMessage cannot
+                    // race queue creation.
+                    let mut msg = Msg::default();
+                    unsafe { PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, 0) };
+                    let _ = ready_tx.send(unsafe { GetCurrentThreadId() });
+                    loop {
+                        let got = unsafe {
+                            GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0)
+                        };
+                        if got <= 0 {
+                            break;
+                        }
+                        if msg.message == WM_FLUXER_EDITOR_COMMAND {
+                            let command = unsafe {
+                                Box::from_raw(msg.lparam as *mut EditorCommand)
+                            };
+                            run_editor_command(*command);
+                            continue;
+                        }
+                        unsafe {
+                            TranslateMessage(&msg);
+                            DispatchMessageW(&msg);
+                        }
+                    }
+                });
+            match spawned {
+                Ok(_) => ready_rx.recv().ok(),
+                Err(_) => None,
+            }
+        })
+    }
+
+    fn post_command(command: EditorCommand) -> bool {
+        let Some(thread_id) = ui_thread_id() else {
+            return false;
+        };
+        let boxed = Box::into_raw(Box::new(command));
+        let posted = unsafe {
+            PostThreadMessageW(thread_id, WM_FLUXER_EDITOR_COMMAND, 0, boxed as isize)
+        };
+        if posted == 0 {
+            drop(unsafe { Box::from_raw(boxed) });
+            return false;
+        }
+        true
+    }
+
+    fn run_editor_command(command: EditorCommand) {
+        match command {
+            EditorCommand::Create {
+                title,
+                client_width,
+                client_height,
+                reply,
+            } => {
+                let window = create_editor_window_on_ui_thread(&title, client_width, client_height);
+                let _ = reply.send(window);
+            }
+            EditorCommand::Show { window } => show_editor_window_on_ui_thread(window),
+            EditorCommand::Destroy { window } => {
+                if window != 0 {
+                    unsafe { DestroyWindow(window as Hwnd) };
+                }
+            }
+            EditorCommand::Resize {
+                window,
+                client_width,
+                client_height,
+            } => resize_host_window_on_ui_thread(window, client_width, client_height),
+        }
     }
 
     const WS_OVERLAPPEDWINDOW: u32 = 0x00CF0000;
@@ -134,7 +266,7 @@ mod win {
         (rect.right - rect.left, rect.bottom - rect.top)
     }
 
-    pub fn create_editor_window(title: &str, client_width: i32, client_height: i32) -> usize {
+    fn create_editor_window_on_ui_thread(title: &str, client_width: i32, client_height: i32) -> usize {
         ensure_class();
         let (width, height) = frame_size(client_width, client_height);
         let mut title_w: Vec<u16> = title.encode_utf16().collect();
@@ -158,7 +290,7 @@ mod win {
         hwnd as usize
     }
 
-    pub fn show_editor_window(window: usize) {
+    fn show_editor_window_on_ui_thread(window: usize) {
         if window != 0 {
             unsafe {
                 ShowWindow(window as Hwnd, SW_SHOW);
@@ -167,13 +299,7 @@ mod win {
         }
     }
 
-    pub fn destroy_editor_window(window: usize) {
-        if window != 0 {
-            unsafe { DestroyWindow(window as Hwnd) };
-        }
-    }
-
-    pub fn resize_host_window(window: usize, client_width: i32, client_height: i32) {
+    fn resize_host_window_on_ui_thread(window: usize, client_width: i32, client_height: i32) {
         if window == 0 {
             return;
         }
@@ -189,6 +315,44 @@ mod win {
                 SWP_NOMOVE | SWP_NOZORDER,
             )
         };
+    }
+
+    pub fn create_editor_window(title: &str, client_width: i32, client_height: i32) -> usize {
+        let (reply_tx, reply_rx) = mpsc::channel::<usize>();
+        let command = EditorCommand::Create {
+            title: title.to_string(),
+            client_width,
+            client_height,
+            reply: reply_tx,
+        };
+        if !post_command(command) {
+            return 0;
+        }
+        // Synchronous HWND hand-back: the caller attaches the plugin
+        // view to this handle immediately.
+        reply_rx.recv().unwrap_or(0)
+    }
+
+    pub fn show_editor_window(window: usize) {
+        if window != 0 {
+            post_command(EditorCommand::Show { window });
+        }
+    }
+
+    pub fn destroy_editor_window(window: usize) {
+        if window != 0 {
+            post_command(EditorCommand::Destroy { window });
+        }
+    }
+
+    pub fn resize_host_window(window: usize, client_width: i32, client_height: i32) {
+        if window != 0 {
+            post_command(EditorCommand::Resize {
+                window,
+                client_width,
+                client_height,
+            });
+        }
     }
 }
 

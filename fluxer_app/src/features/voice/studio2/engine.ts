@@ -774,6 +774,14 @@ interface VstInsertRuntime {
 	bypassed: boolean;
 }
 
+// add43 crash isolation: the VST3 host runs in a separate process, so a
+// hung/crashed plugin (io build36: Waves unresponsive) surfaces as one of
+// these stage tags instead of taking the app down. They are host errors,
+// never an authorization verdict.
+function isVstHostIsolationError(message: string): boolean {
+	return /stage=hostCrash|stage=hostTimeout|stage=hostRestarted/.test(message);
+}
+
 export interface SafetyValveTrackState {
 	kind: EngineTrackConfig['kind'];
 	muted: boolean; // latched by the safety valve (manual reset only)
@@ -794,6 +802,12 @@ export class StudioMixerGraph {
 	private insertSignature = '';
 	private lastConfigs: Array<EngineTrackConfig> = [];
 	private vstInserts = new Map<string, VstInsertRuntime>();
+	// add43: automatic-reconnect budget, keyed by slot+signature so it
+	// survives the dispose/rebuild cycle. The per-runtime autoRetried flag
+	// alone reset on every rebuild, which would retry a persistently
+	// crashing host forever. Cleared by manual retry and by a sustained
+	// run of successful process blocks (see startVstInsert).
+	private vstAutoRetryUsed = new Set<string>();
 	private insertMetricNodes = new Map<string, {input: AnalyserNode; output: AnalyserNode; reduction: () => number}>();
 	private insertParamUpdaters = new Map<string, (param: (id: string, def: number) => number) => void>();
 	private directRoute = new Map<string, 'master' | 'bus' | 'none'>();
@@ -1226,6 +1240,7 @@ export class StudioMixerGraph {
 				processorOptions: {channels: runtime.channels},
 			});
 			let blocksSinceRestartPoll = 0;
+			let successfulProcessBlocks = 0;
 			worklet.port.onmessage = (event: MessageEvent) => {
 				const data = event.data as {type: string; seq?: number; channels: number; buffer: ArrayBuffer};
 				if (data.type !== 'block') return;
@@ -1243,11 +1258,34 @@ export class StudioMixerGraph {
 						.vstRestartFlags?.({instanceId})
 						.then((flags) => {
 							const RESTART_RELOAD_MASK = 0b11;
-							if ((flags & RESTART_RELOAD_MASK) !== 0 && this.vstInserts.get(key) === runtime) {
+							// add43 private bit: IComponentHandler2.requestOpenEditor
+							// (the plugin asks the host to open its editor, e.g. for
+							// authorization). Not a VST3 RestartFlags value; the
+							// native host sets 1 << 16 and the renderer opens the
+							// editor through the existing vstOpenEditor path.
+							const REQUEST_OPEN_EDITOR_BIT = 1 << 16;
+							if (this.vstInserts.get(key) !== runtime) return;
+							if ((flags & RESTART_RELOAD_MASK) !== 0) {
+								// Reload wins: the instance is about to be disposed,
+								// so opening its editor would race the rebuild.
 								this.retryVstInsert(key.split('.')[0], Number(key.split('.')[1]));
+								return;
+							}
+							if ((flags & REQUEST_OPEN_EDITOR_BIT) !== 0) {
+								void this.openVstEditorOnRequest(runtime, slot.plugin);
 							}
 						})
-						.catch(() => {
+						.catch((error: unknown) => {
+							const message = error instanceof Error ? error.message : String(error);
+							if (isVstHostIsolationError(message) && this.vstInserts.get(key) === runtime) {
+								// Host process died/timed out: surface it and bypass
+								// instead of polling a dead instance silently.
+								runtime.status = 'error';
+								runtime.error = message;
+								worklet.port.postMessage({type: 'bypass', value: true});
+								this.scheduleVstAutoRetry(key, runtime);
+								return;
+							}
 							/* older host without restartFlags: manual retry remains */
 						});
 				}
@@ -1263,11 +1301,23 @@ export class StudioMixerGraph {
 						const expected = 1024 * data.channels * 4;
 						const buffer = processed.byteLength === expected ? processed : new ArrayBuffer(expected);
 						worklet.port.postMessage({type: 'processed', seq, buffer}, [buffer]);
+						// A sustained run earns back the one automatic reconnect:
+						// an immediate crash loop never reaches this count, so
+						// the retry stays bounded (add43).
+						if (++successfulProcessBlocks === 512) {
+							this.vstAutoRetryUsed.delete(`${key}|${runtime.signature}`);
+						}
 					})
 					.catch((error: unknown) => {
 						runtime.status = 'error';
 						runtime.error = error instanceof Error ? error.message : String(error);
 						worklet.port.postMessage({type: 'bypass', value: true});
+						// Host isolation failure mid-stream (stage=hostCrash /
+						// hostTimeout / hostRestarted): audio already bypasses
+						// above; spend the single automatic reconnect on it.
+						if (isVstHostIsolationError(runtime.error)) {
+							this.scheduleVstAutoRetry(key, runtime);
+						}
 					});
 			};
 			runtime.worklet = worklet;
@@ -1293,18 +1343,60 @@ export class StudioMixerGraph {
 			runtime.status = 'error';
 			runtime.error = `ホスト接続エラー: ${error instanceof Error ? error.message : String(error)}`;
 			// One automatic reconnect: a transient host/IPC failure
-			// otherwise stayed as a permanent connection error until
-			// manual retry. Bounded to once per runtime.
-			const rt = runtime as VstInsertRuntime & {autoRetried?: boolean};
-			if (!rt.autoRetried) {
-				rt.autoRetried = true;
-				window.setTimeout(() => {
-					if (this.vstInserts.get(key) === runtime && runtime.status === 'error') {
-						this.disposeVstInsert(key, runtime);
-						this.rebuildInserts(this.lastConfigs);
-					}
-				}, 2000);
+			// (including a host-isolation stage=hostCrash/hostTimeout/
+			// hostRestarted during instantiate) otherwise stayed as a
+			// permanent connection error until manual retry.
+			this.scheduleVstAutoRetry(key, runtime);
+		}
+	}
+
+	// add43: the single automatic reconnect, shared by instantiate
+	// failure, process-path host isolation errors and restart-flags
+	// host isolation errors. Bounded twice: the per-runtime autoRetried
+	// flag stops duplicate scheduling for one runtime, and the
+	// slot+signature budget (vstAutoRetryUsed) survives the
+	// dispose/rebuild cycle so a host that crashes on every start is
+	// retried once, not forever. Manual retryVstInsert and a sustained
+	// successful run replenish the budget.
+	private scheduleVstAutoRetry(key: string, runtime: VstInsertRuntime): void {
+		const rt = runtime as VstInsertRuntime & {autoRetried?: boolean};
+		if (rt.autoRetried) return;
+		const budgetKey = `${key}|${runtime.signature}`;
+		if (this.vstAutoRetryUsed.has(budgetKey)) return;
+		rt.autoRetried = true;
+		this.vstAutoRetryUsed.add(budgetKey);
+		window.setTimeout(() => {
+			if (this.vstInserts.get(key) === runtime && runtime.status === 'error') {
+				this.disposeVstInsert(key, runtime);
+				this.rebuildInserts(this.lastConfigs);
 			}
+		}, 2000);
+	}
+
+	// add43: IComponentHandler2.requestOpenEditor arrived via the
+	// restart-flags private bit (1 << 16). Open through the same
+	// vstOpenEditor path as the panel button. A failure is recorded on
+	// runtime.error only: the audio path keeps running, because an
+	// editor that will not open must not bypass a working plugin.
+	private async openVstEditorOnRequest(runtime: VstInsertRuntime, pluginName: string): Promise<void> {
+		if (runtime.instanceId === null || !runtime.hasEditor) {
+			runtime.error = 'プラグインがエディタ表示を求めましたが、開けるエディタがありません';
+			return;
+		}
+		const api = getElectronAPI();
+		if (!api?.vstOpenEditor) {
+			runtime.error = 'デスクトップ版でのみVST3エディタを開けます';
+			return;
+		}
+		try {
+			const opened = await api.vstOpenEditor({
+				instanceId: runtime.instanceId,
+				title: pluginName.replace(/^VST3:?/, '') || 'VST3',
+			});
+			if (!opened) runtime.error = 'プラグインエディタを開けませんでした';
+			else if (runtime.status !== 'error') runtime.error = null;
+		} catch (error) {
+			runtime.error = error instanceof Error ? error.message : String(error);
 		}
 	}
 
@@ -1366,6 +1458,11 @@ export class StudioMixerGraph {
 	retryVstInsert(trackId: string, slotIndex: number, clearState = false): void {
 		const key = `${trackId}.${slotIndex}`;
 		const runtime = this.vstInserts.get(key);
+		// Explicit retry (panel button or plugin restartComponent reload)
+		// replenishes the one automatic reconnect for this slot (add43).
+		for (const budgetKey of [...this.vstAutoRetryUsed]) {
+			if (budgetKey.startsWith(`${key}|`)) this.vstAutoRetryUsed.delete(budgetKey);
+		}
 		if (clearState) {
 			// Explicit retry starts without saved state: restoring an
 			// unauthorized state looped authorization failure.

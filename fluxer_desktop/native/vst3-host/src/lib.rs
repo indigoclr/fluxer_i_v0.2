@@ -260,7 +260,8 @@ fn open_factory(module_path: &str) -> std::result::Result<Factory, String> {
             loader::unload(handle);
             unsafe { release(host as *mut c_void) };
             return Err(format!(
-                "stage=hostContext setHostContext結果 {result}（ホストコンテキストを設定できません）"
+                "stage=hostContext setHostContext結果 {}（ホストコンテキストを設定できません）",
+                tresult_decode(result)
             ));
         }
     }
@@ -520,6 +521,77 @@ fn bus_channel_counts(component: &ComPtr, direction: i32) -> Vec<i32> {
     buses
 }
 
+/// createInstance with kNoInterface fallbacks: some factories refuse to
+/// create directly as the requested interface but vend FUnknown (or, for
+/// components, IAudioProcessor) and answer queryInterface afterwards.
+/// On total failure the original result code is returned for staging.
+unsafe fn create_instance_with_fallback(
+    factory: *mut c_void,
+    factory_vtable: *const PluginFactoryVtable,
+    cid: &Tuid,
+    iid: &Tuid,
+    extra_fallback_iid: Option<&Tuid>,
+) -> std::result::Result<ComPtr, Tresult> {
+    let mut ptr: *mut c_void = std::ptr::null_mut();
+    let result = unsafe { ((*factory_vtable).create_instance)(factory, cid, iid, &mut ptr) };
+    if result == K_RESULT_OK && !ptr.is_null() {
+        return Ok(ComPtr(ptr));
+    }
+    if !ptr.is_null() {
+        unsafe { release(ptr) };
+    }
+    if result != K_NO_INTERFACE {
+        return Err(result);
+    }
+    let mut fallbacks: Vec<&Tuid> = vec![&IID_FUNKNOWN];
+    if let Some(extra) = extra_fallback_iid {
+        fallbacks.push(extra);
+    }
+    for fallback_iid in fallbacks {
+        let mut fallback_ptr: *mut c_void = std::ptr::null_mut();
+        let created = unsafe {
+            ((*factory_vtable).create_instance)(factory, cid, fallback_iid, &mut fallback_ptr)
+        };
+        if created == K_RESULT_OK && !fallback_ptr.is_null() {
+            let base = ComPtr(fallback_ptr);
+            let queried = unsafe { base.query(iid) };
+            if !queried.is_null() {
+                return Ok(queried);
+            }
+        } else if !fallback_ptr.is_null() {
+            unsafe { release(fallback_ptr) };
+        }
+    }
+    Err(result)
+}
+
+/// initialize(host) with a null-context retry on kNoInterface: a plugin
+/// that queries an unimplemented host interface during initialize and
+/// propagates kNoInterface often initializes fine with no context.
+/// terminate() runs between attempts; the original code is reported.
+unsafe fn initialize_with_fallback(
+    initialize: unsafe extern "system" fn(*mut c_void, *mut c_void) -> Tresult,
+    terminate: unsafe extern "system" fn(*mut c_void) -> Tresult,
+    this: *mut c_void,
+    host: *mut c_void,
+) -> Tresult {
+    let result = unsafe { initialize(this, host) };
+    if result == K_RESULT_OK {
+        return result;
+    }
+    if result != K_NO_INTERFACE {
+        return result;
+    }
+    unsafe { terminate(this) };
+    let retry = unsafe { initialize(this, std::ptr::null_mut()) };
+    if retry == K_RESULT_OK {
+        K_RESULT_OK
+    } else {
+        unsafe { terminate(this) };
+        result
+    }
+}
+
 #[napi(js_name = "instantiate")]
 pub fn instantiate(args: InstantiateArgs) -> Result<Vst3InstanceInfo> {
     // Serialize factory entry: licence engines inside shells are not
@@ -547,31 +619,46 @@ pub fn instantiate(args: InstantiateArgs) -> Result<Vst3InstanceInfo> {
         })?;
     let name = class.name.clone();
     let factory_vtable = unsafe { *(factory.factory.0 as *const *const PluginFactoryVtable) };
-    let mut component_ptr: *mut c_void = std::ptr::null_mut();
-    let result = unsafe {
-        ((*factory_vtable).create_instance)(
+    let component = unsafe {
+        create_instance_with_fallback(
             factory.factory.0,
+            factory_vtable,
             &cid,
             &IID_COMPONENT,
-            &mut component_ptr,
+            Some(&IID_AUDIO_PROCESSOR),
         )
-    };
-    if result != K_RESULT_OK || component_ptr.is_null() {
-        return Err(Error::from_reason(format!(
-            "stage=createInstance プラグインを起動できません（結果 {result}）"
-        )));
     }
-    let component = ComPtr(component_ptr);
+    .map_err(|result| {
+        Error::from_reason(format!(
+            "stage=createInstance プラグインを起動できません（結果 {}）",
+            tresult_decode(result)
+        ))
+    })?;
     let comp_vt = unsafe { component_vtable(&component) };
     // Documented order: createInstance -> setIoMode -> initialize.
     // kAdvanced (1) is the DAW mode; without it some shells initialize
     // in a restricted mode where licence/editor behaviour differs.
     // A refusal is not fatal by itself: initialize decides.
     unsafe { ((*comp_vt).set_io_mode)(component.0, 1) };
-    let result = unsafe { ((*comp_vt).initialize)(component.0, factory.host as *mut c_void) };
+    let result = unsafe {
+        initialize_with_fallback(
+            (*comp_vt).initialize,
+            (*comp_vt).terminate,
+            component.0,
+            factory.host as *mut c_void,
+        )
+    };
     if result != K_RESULT_OK {
+        // Cleanup: initialize_with_fallback already terminated after a
+        // failed null-context retry; for other codes terminate here so
+        // no half-initialized component (or its licence session) leaks.
+        if result != K_NO_INTERFACE {
+            unsafe { ((*comp_vt).terminate)(component.0) };
+        }
+        drop(component);
         return Err(Error::from_reason(format!(
-            "stage=initialize プラグイン初期化に失敗しました（結果 {result}）"
+            "stage=initialize プラグイン初期化に失敗しました（結果 {}）",
+            tresult_decode(result)
         )));
     }
     let processor = unsafe { component.query(&IID_AUDIO_PROCESSOR) };
@@ -589,21 +676,27 @@ pub fn instantiate(args: InstantiateArgs) -> Result<Vst3InstanceInfo> {
         let result =
             unsafe { ((*comp_vt).get_controller_class_id)(component.0, &mut controller_cid) };
         if result == K_RESULT_OK {
-            let mut controller_ptr: *mut c_void = std::ptr::null_mut();
             let created = unsafe {
-                ((*factory_vtable).create_instance)(
+                create_instance_with_fallback(
                     factory.factory.0,
+                    factory_vtable,
                     &controller_cid,
                     &IID_EDIT_CONTROLLER,
-                    &mut controller_ptr,
+                    None,
                 )
             };
-            if created == K_RESULT_OK && !controller_ptr.is_null() {
-                controller = ComPtr(controller_ptr);
+            if let Ok(created_controller) = created {
+                controller = created_controller;
                 controller_separate = true;
                 let ctrl_vt = unsafe { controller_vtable(&controller) };
-                let initialized =
-                    unsafe { ((*ctrl_vt).initialize)(controller.0, factory.host as *mut c_void) };
+                let initialized = unsafe {
+                    initialize_with_fallback(
+                        (*ctrl_vt).initialize,
+                        (*ctrl_vt).terminate,
+                        controller.0,
+                        factory.host as *mut c_void,
+                    )
+                };
                 if initialized != K_RESULT_OK {
                     // A controller that failed to initialize must not be
                     // presented as a working editor (hasEditor) or receive
@@ -737,9 +830,15 @@ pub fn instantiate(args: InstantiateArgs) -> Result<Vst3InstanceInfo> {
     };
     let result = unsafe { ((*proc_vt).setup_processing)(processor.0, &mut setup) };
     if result != K_RESULT_OK {
+        if controller_separate && !controller.is_null() {
+            let ctrl_vt = unsafe { controller_vtable(&controller) };
+            unsafe { ((*ctrl_vt).terminate)(controller.0) };
+        }
         unsafe { ((*comp_vt).terminate)(component.0) };
+        unsafe { release(handler as *mut c_void) };
         return Err(Error::from_reason(format!(
-            "stage=setupProcessing setupProcessingに失敗しました（結果 {result}）"
+            "stage=setupProcessing setupProcessingに失敗しました（結果 {}）",
+            tresult_decode(result)
         )));
     }
     // Restore state after bus negotiation and setupProcessing, before
@@ -877,6 +976,11 @@ pub fn process_block(instance_id: u32, channels: i32, interleaved: Buffer) -> Re
     }
     let edits: Vec<ParamEdit> = instance.edits.lock().unwrap().drain(..).collect();
     let param_changes = new_param_changes(&edits);
+    // Never hand the plugin null event/parameter lists: some processors
+    // dereference them unconditionally. Empty lists decline cleanly.
+    let output_param_changes = new_param_changes(&[]);
+    let input_events = new_empty_event_list();
+    let output_events = new_empty_event_list();
     // ProcessContext: playing, sample rate set; rest zeroed.
     let mut context = [0u8; 256];
     context[0..4].copy_from_slice(&2u32.to_le_bytes()); // kPlaying
@@ -890,17 +994,21 @@ pub fn process_block(instance_id: u32, channels: i32, interleaved: Buffer) -> Re
         inputs: in_buffers.as_mut_ptr(),
         outputs: out_buffers.as_mut_ptr(),
         input_parameter_changes: param_changes as *mut c_void,
-        output_parameter_changes: std::ptr::null_mut(),
-        input_events: std::ptr::null_mut(),
-        output_events: std::ptr::null_mut(),
+        output_parameter_changes: output_param_changes as *mut c_void,
+        input_events: input_events as *mut c_void,
+        output_events: output_events as *mut c_void,
         process_context: context.as_mut_ptr() as *mut c_void,
     };
     let proc_vt = unsafe { processor_vtable(&instance.processor) };
     let result = unsafe { ((*proc_vt).process)(instance.processor.0, &mut data) };
     unsafe { release(param_changes as *mut c_void) };
+    unsafe { release(output_param_changes as *mut c_void) };
+    unsafe { release(input_events as *mut c_void) };
+    unsafe { release(output_events as *mut c_void) };
     if result != K_RESULT_OK {
         return Err(Error::from_reason(format!(
-            "プラグイン処理に失敗しました（process結果 {result}）"
+            "stage=process プラグイン処理に失敗しました（process結果 {}）",
+            tresult_decode(result)
         )));
     }
     // Latency may change via restartComponent(kLatencyChanged=1<<3).
@@ -966,8 +1074,9 @@ pub fn open_editor(instance_id: u32, title: String) -> Result<bool> {
         unsafe { ((*view_vt).is_platform_type_supported)(view.0, platform.as_ptr()) };
     if supported != K_RESULT_OK {
         return Err(Error::from_reason(format!(
-            "このOSのエディタ形式（{}）に対応していません",
-            editor::platform_view_type()
+            "stage=isPlatformTypeSupported このOSのエディタ形式（{}）に対応していません（結果 {}）",
+            editor::platform_view_type(),
+            tresult_decode(supported)
         )));
     }
     let mut rect = ViewRect { left: 0, top: 0, right: 800, bottom: 600 };
@@ -987,7 +1096,8 @@ pub fn open_editor(instance_id: u32, title: String) -> Result<bool> {
     if attached != K_RESULT_OK {
         editor::destroy_editor_window(window);
         return Err(Error::from_reason(format!(
-            "エディタをウィンドウへ接続できません（attached結果 {attached}）"
+            "stage=attached エディタをウィンドウへ接続できません（attached結果 {}）",
+            tresult_decode(attached)
         )));
     }
     let mut size = ViewRect { left: 0, top: 0, right: width, bottom: height };

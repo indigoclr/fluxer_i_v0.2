@@ -159,7 +159,7 @@ test('plugin popup surfaces a profile save failure instead of showing unsaved va
 test('VST host calls setIoMode(kAdvanced) before initialize', () => {
 	const instantiateFn = hostLib.slice(hostLib.indexOf('pub fn instantiate'), hostLib.indexOf('pub fn process_block'));
 	const ioModeAt = instantiateFn.indexOf('set_io_mode');
-	const initializeAt = instantiateFn.indexOf('initialize)(component.0');
+	const initializeAt = instantiateFn.indexOf('initialize_with_fallback('); // add43: kNoInterfaceフォールバック経由
 	assert.ok(ioModeAt >= 0, 'setIoMode is called');
 	assert.ok(initializeAt > ioModeAt, 'setIoMode runs before component initialize');
 });

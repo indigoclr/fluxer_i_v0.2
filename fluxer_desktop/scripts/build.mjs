@@ -44,6 +44,8 @@ const ACCOUNT_ENGINE_CORE_SOURCE = path.join(APP_SRC_DIR, 'features', 'account_e
 const ACCOUNT_ENGINE_OUTPUT_FILE_NAME = 'AccountEngine.cjs';
 const FAVORITES_COPIER_SOURCE = path.join(SRC_DIR, 'engine', 'FavoritesCopierMain.ts');
 const FAVORITES_COPIER_OUTPUT_FILE_NAME = 'FavoritesCopier.cjs';
+const VST3_HOST_SOURCE = path.join(SRC_DIR, 'engine', 'Vst3HostMain.ts');
+const VST3_HOST_OUTPUT_FILE_NAME = 'Vst3Host.cjs';
 const requireModule = createRequire(import.meta.url);
 const isProduction =
 	process.env.NODE_ENV === 'production' ||
@@ -951,6 +953,24 @@ async function buildFavoritesCopier() {
 	console.log('Favorites copier build complete.');
 }
 
+async function buildVst3Host() {
+	console.log('Building VST3 host...');
+	await esbuild.build({
+		entryPoints: [VST3_HOST_SOURCE],
+		bundle: true,
+		platform: 'node',
+		target: 'node22',
+		format: 'cjs',
+		outfile: path.join(DIST_DIR, 'engine', VST3_HOST_OUTPUT_FILE_NAME),
+		minify: isProduction,
+		sourcemap: true,
+		external: ['@fluxer/vst3-host'],
+		tsconfig: DESKTOP_TSCONFIG,
+		define: {'process.env.NODE_ENV': JSON.stringify(isProduction ? 'production' : 'development')},
+	});
+	console.log('VST3 host build complete.');
+}
+
 async function buildPreload() {
 	console.log('Building preload scripts...');
 	await Promise.all([
@@ -1011,7 +1031,7 @@ async function build() {
 	if (modulesEnabled) {
 		prunePackedRendererModules();
 	}
-	await Promise.all([buildMain(), buildPreload(), buildAccountEngine(), buildFavoritesCopier()]);
+	await Promise.all([buildMain(), buildPreload(), buildAccountEngine(), buildFavoritesCopier(), buildVst3Host()]);
 	assertBuildChannelDefined();
 	copySplashAssets();
 	writeBuildInfo();

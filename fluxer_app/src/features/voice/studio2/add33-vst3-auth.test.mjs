@@ -51,7 +51,8 @@ test('native Rust exports every host function under its JS name', () => {
 });
 
 test('loadHost completeness check covers every host function', () => {
-	const scan = readRoot('fluxer_desktop/src/main/Vst3Scan.ts');
+	// add43: native読込は別プロセス (Vst3HostMain) へ移行。完全性検査もそちら。
+	const scan = readRoot('fluxer_desktop/src/engine/Vst3HostMain.ts');
 	const check = scan.slice(scan.indexOf('hostModule = requireModule'), scan.indexOf('hostLoadError ='));
 	for (const name of HOST_FUNCTIONS) {
 		assert.match(check, new RegExp(`!hostModule\\.${name}\\b`), `completeness checks ${name}`);
@@ -59,10 +60,12 @@ test('loadHost completeness check covers every host function', () => {
 });
 
 test('restart-flags IPC never silently reports 0 for a missing export', () => {
+	// add43: main IPCは子へ委譲し、欠落は子側で表面化する (無言0禁止は維持)。
 	const scan = readRoot('fluxer_desktop/src/main/Vst3Scan.ts');
 	const handler = scan.slice(scan.indexOf("'vst3-restart-flags'"));
 	assert.doesNotMatch(handler, /restartFlags \?[^:]*: 0/, 'no silent 0 fallback');
-	assert.match(handler, /throw new Error\('VST3ホストにrestartFlagsがありません/, 'missing export is surfaced');
+	const child = readRoot('fluxer_desktop/src/engine/Vst3HostMain.ts');
+	assert.match(child, /throw new Error\('VST3ホストにrestartFlagsがありません/, 'missing export is surfaced');
 });
 
 test('preload exposes the restart-flags channel the renderer polls', () => {
@@ -89,11 +92,11 @@ test('documented call order is wired in instantiate', () => {
 	const lib = readRoot('fluxer_desktop/native/vst3-host/src/lib.rs');
 	const inst = lib.slice(lib.indexOf('pub fn instantiate'), lib.indexOf('pub fn process_block'));
 	const order = [
-		'create_instance',
+		'create_instance_with_fallback(', // add43: kNoInterfaceフォールバック
 		'set_io_mode',
-		'((*comp_vt).initialize)',
+		'(*comp_vt).initialize,', // add43: initialize_with_fallback経由
 		'get_controller_class_id',
-		'((*ctrl_vt).initialize)',
+		'(*ctrl_vt).initialize,',
 		'set_component_handler',
 		'((*cp_vt).connect)(component_cp.0, controller_cp.0)',
 		'((*cp_vt2).connect)(controller_cp.0, component_cp.0)',
