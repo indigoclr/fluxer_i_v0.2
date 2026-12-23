@@ -47,8 +47,45 @@ pub fn tresult_decode(result: Tresult) -> String {
 /// and opens the editor when this bit is set.
 pub const RESTART_REQUEST_OPEN_EDITOR: i32 = 1 << 16;
 
-/// DECLARE_UID(l1,l2,l3,l4) byte order: each 32-bit word big-endian.
+/// DECLARE_UID(l1,l2,l3,l4) byte order (add44, io build37: the
+/// -2147467262 kNoInterface error persisted for every non-Waves maker).
+///
+/// The SDK's INLINE_UID is platform-dependent: COM_COMPATIBLE is 1 on
+/// Windows, where a TUID is a COM GUID in memory -- l1 little-endian,
+/// l2 as two little-endian 16-bit halves (high half first), l3/l4
+/// big-endian. Elsewhere every word is big-endian. This host used the
+/// flat big-endian form on Windows too, so every IID it handed a plugin
+/// (IComponent in createInstance, IPluginFactory2/3 in queryInterface,
+/// IAudioProcessor, IEditController, and every host-side interface the
+/// plugin queries back) mismatched the plugin's own IID bytes and was
+/// answered kNoInterface (0x80004002 / -2147467262) before any plugin
+/// code ran. Enumeration still worked because countClasses/getClassInfo
+/// need no IID (the Factory2 query silently failed and fell back), and
+/// class IDs round-trip as raw bytes, which masked the defect through
+/// scan. Authorization state was never observable through this error.
 pub const fn tuid(l1: u32, l2: u32, l3: u32, l4: u32) -> Tuid {
+    if cfg!(windows) {
+        tuid_com(l1, l2, l3, l4)
+    } else {
+        tuid_flat(l1, l2, l3, l4)
+    }
+}
+
+/// COM GUID memory layout (Windows INLINE_UID).
+pub const fn tuid_com(l1: u32, l2: u32, l3: u32, l4: u32) -> Tuid {
+    let a = l1.to_le_bytes();
+    let b = ((l2 >> 16) as u16).to_le_bytes();
+    let c = (l2 as u16).to_le_bytes();
+    let d = l3.to_be_bytes();
+    let e = l4.to_be_bytes();
+    [
+        a[0], a[1], a[2], a[3], b[0], b[1], c[0], c[1], d[0], d[1], d[2], d[3], e[0], e[1], e[2],
+        e[3],
+    ]
+}
+
+/// Flat layout (non-Windows INLINE_UID): each word big-endian.
+pub const fn tuid_flat(l1: u32, l2: u32, l3: u32, l4: u32) -> Tuid {
     let mut out = [0u8; 16];
     let words = [l1, l2, l3, l4];
     let mut i = 0;
@@ -1603,6 +1640,39 @@ mod tests {
             "kInvalidArgument (0x80070057 / -2147024809)"
         );
         assert!(tresult_decode(12345).starts_with("unknownTresult (0x00003039 / 12345)"));
+    }
+
+    #[test]
+    fn tuid_windows_com_layout_matches_guid_bytes() {
+        // add44: FUnknown must equal the COM IUnknown GUID
+        // {00000000-0000-0000-C000-000000000046} in memory on Windows.
+        assert_eq!(
+            tuid_com(0x00000000, 0x00000000, 0xC0000000, 0x00000046),
+            [
+                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00,
+                0x00, 0x00, 0x46
+            ]
+        );
+        // IComponent {E831FF31-F2D5-4301-928E-BBEE25697802} in memory.
+        assert_eq!(
+            tuid_com(0xE831FF31, 0xF2D54301, 0x928EBBEE, 0x25697802),
+            [
+                0x31, 0xFF, 0x31, 0xE8, 0xD5, 0xF2, 0x01, 0x43, 0x92, 0x8E, 0xBB, 0xEE, 0x25,
+                0x69, 0x78, 0x02
+            ]
+        );
+        // The flat form is a different byte string: using it on Windows
+        // is exactly the kNoInterface defect.
+        assert_ne!(
+            tuid_com(0xE831FF31, 0xF2D54301, 0x928EBBEE, 0x25697802),
+            tuid_flat(0xE831FF31, 0xF2D54301, 0x928EBBEE, 0x25697802)
+        );
+        // tuid() selects the platform layout.
+        if cfg!(windows) {
+            assert_eq!(IID_COMPONENT, tuid_com(0xE831FF31, 0xF2D54301, 0x928EBBEE, 0x25697802));
+        } else {
+            assert_eq!(IID_COMPONENT, tuid_flat(0xE831FF31, 0xF2D54301, 0x928EBBEE, 0x25697802));
+        }
     }
 
     #[test]

@@ -253,17 +253,15 @@ fn open_factory(module_path: &str) -> std::result::Result<Factory, String> {
     let factory3 = unsafe { factory.query(&IID_PLUGIN_FACTORY3) };
     if !factory3.is_null() {
         let vtable = unsafe { *(factory3.0 as *const *const PluginFactory3Vtable) };
-        let result = unsafe { ((*vtable).set_host_context)(factory3.0, host as *mut c_void) };
+        // Non-fatal on refusal (add44): until the TUID byte-order fix
+        // this query never succeeded on Windows, so setHostContext was
+        // dead code there. A plugin that declines the host context
+        // (kNotImplemented / kResultFalse) must still enumerate and
+        // instantiate; shells that need the context (WaveShell) accept
+        // it, and if they do not, enumeration/instantiate staging
+        // reports the real outcome instead of a load-time hard fail.
+        let _result = unsafe { ((*vtable).set_host_context)(factory3.0, host as *mut c_void) };
         drop(factory3);
-        if result != K_RESULT_OK {
-            drop(factory);
-            loader::unload(handle);
-            unsafe { release(host as *mut c_void) };
-            return Err(format!(
-                "stage=hostContext setHostContext結果 {}（ホストコンテキストを設定できません）",
-                tresult_decode(result)
-            ));
-        }
     }
     Ok(Factory {
         module: LoadedModule { handle },

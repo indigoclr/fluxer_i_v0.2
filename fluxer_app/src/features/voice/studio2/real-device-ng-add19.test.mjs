@@ -32,7 +32,11 @@ test('native host calls Factory2/3 through their own interface vtables and relea
 	assert.match(lib, /\*const \*const PluginFactory2Vtable/);
 	assert.match(lib, /drop\(factory3\)/);
 	assert.match(lib, /drop\(factory2\)/);
-	assert.match(lib, /stage=hostContext/);
+	// add44: setHostContext refusal is non-fatal (the TUID fix makes
+	// this call live on Windows for the first time); the guarantee
+	// moved from a stage error to enumeration/instantiate staging.
+	assert.match(lib, /set_host_context/);
+	assert.doesNotMatch(lib, /stage=hostContext/);
 	// Fixture vends distinct interface pointers/vtables like a real shell.
 	const fixture = readRoot('fluxer_desktop/native/vst3-host/test-fixture/fake-vst3.c');
 	assert.match(fixture, /fact2_vtable/);
